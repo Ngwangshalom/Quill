@@ -13,8 +13,8 @@ when
   answer.status != 200 -> say "The rate service answered {answer.status}."
   else -> say "Rates for {price}:"
 
-today = answer.body as Rates
+latest = answer.body as Rates
   on Invalid -> say "The rate service answered in a shape this program doesn't know."
-say "  {in_euros(price, today)}"
-say "  {in_pounds(price, today)}"
-say "Rates from {today.date}."
+say "  {in_euros(price, latest)}"
+say "  {in_pounds(price, latest)}"
+say "Rates from {latest.date}."

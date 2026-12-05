@@ -6,7 +6,7 @@ Quill is a programming language where intent is clear, failures are explicit, an
 
 The words stay close to English. `when` chooses a path. `found` and `missing` both have to be handled. `fails` and `on` name a failure and what to do about it. `check` is a test written next to the code. Those words are Quill's voice.
 
-A bank withdrawal is one kind of service. An account, a booking, an order, a school record, and a job that can fail are others. Asking a model is the same kind of care: the answer may be missing, and the call may fail. Quill can [serve requests](web.md), [read and write JSON](json.md), [call other services](http.md), and [ask a model](ai.md). Storing rows in a database is the next step.
+A bank withdrawal is one kind of service. An account, a booking, an order, a school record, and a job that can fail are others. Asking a model is the same kind of care: the answer may be missing, and the call may fail. Quill can [serve requests](web.md), [read and write JSON](json.md), [call other services](http.md), [ask a model](ai.md), [keep its data in a database](database.md), and work with [dates and times](dates.md) in any time zone. [Putting It Online](online.md) shows how to serve it to the world.
 
 ```quill
 price = 12.50
@@ -36,6 +36,7 @@ Many languages let small mistakes slip through until a program is already runnin
 - **A missing answer has to be handled.** `maybe` says a value might not be there. `found` and `missing` are both required.
 - **A failure has to be handled.** `fails Declined` names it, `fail Declined` leaves with it, and the caller writes `on Declined`.
 - **Functions state their rules.** `require amount > 0 USD` says what a function needs, and `ensure result >= 0 USD` says what it promises. `guests: number where 1..500` gives a parameter its range. When one is broken, the program stops and says which value broke it.
+- **Data, time and place are built in.** `bring db` keeps rows in a SQLite file, and every row read back is checked against its type. `now in "Asia/Dubai"`, `today + 3 days` and `days between start and end` handle time zones and calendars for you. `bring math` works out the distance between two map pins.
 - **Nothing changes by accident.** A value can only change if you mark it with `var`, so every change is visible when you read the code.
 - **Mistakes are found before anything runs.** If you add text to a number, Quill tells you before the program starts.
 - **Errors teach.** Every error says what went wrong, why, and usually what you probably meant.

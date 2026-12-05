@@ -555,6 +555,22 @@ impl Describer<'_> {
             }
             ExprKind::PickFrom { .. } => format!("one item drawn from the list, {kind}"),
             ExprKind::Hash { .. } => format!("the text hashed to hex letters, {kind}"),
+            ExprKind::Clock { part, .. } => {
+                let what = match part {
+                    crate::clock::Part::Today => "the date now",
+                    crate::clock::Part::Now => "the time now",
+                    crate::clock::Part::Date => "a date on the calendar",
+                    crate::clock::Part::Time => "a moment, shown in its time zone",
+                    crate::clock::Part::Duration(_) => {
+                        "a length of time, to add to a date or a time"
+                    }
+                    crate::clock::Part::Between(_) => {
+                        "how many whole units go from the first value to the second"
+                    }
+                    crate::clock::Part::InZone => "the same moment, shown in another time zone",
+                };
+                format!("{what}, {kind}")
+            }
             ExprKind::Call { name, .. } => format!("a call of {name}, {kind}"),
             ExprKind::Money { .. } => kind,
             ExprKind::Found(_) => format!("a maybe that holds a value, {kind}"),

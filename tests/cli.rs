@@ -1026,3 +1026,155 @@ fn the_sample_programs_in_the_repository_still_work() {
         assert!(output.status.success(), "{path}: {}", stderr(&output));
     }
 }
+
+const SHOP: &str = "bring db\npermit read \"data\"\npermit write \"data\"\n\n\
+type Booking\n  name: text\n  fee: USD\n  paid: true/false\n\n\
+fn setup()\n  fails DatabaseFailed\n  made = try change(\"data/shop.db\", \"create table if not exists bookings (id integer primary key, name text unique, fee text, paid boolean)\")\n\n\
+fn unpaid() -> list of Booking\n  fails DatabaseFailed, Invalid\n  return try query(\"data/shop.db\", \"select name, fee, paid from bookings where paid = :paid order by id\", record paid = false) as list of Booking\n\n\
+setup()\n  on DatabaseFailed -> say \"no database\"\n\
+amina = Booking name = \"Amina\", fee = 1500.50 USD, paid = false\n\
+added = change(\"data/shop.db\", \"insert into bookings (name, fee, paid) values (:name, :fee, :paid)\", amina)\n  on DatabaseFailed -> 0\n\
+say \"added {added}\"\n\
+owing = unpaid()\n  on DatabaseFailed -> say \"can't read\"\n  on Invalid -> say \"bad rows\"\n\
+say sum fee of owing\n\
+bad = query(\"data/shop.db\", \"select * from bookingz\")\n  on DatabaseFailed -> say \"x\"\n";
+
+#[test]
+fn a_database_saves_rows_and_reads_them_back_as_a_type() {
+    let dir = std::env::temp_dir().join(format!("quill-cli-db-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("shop.quill"), SHOP).unwrap();
+    let first = quill_in(&dir, &["run", "shop.quill"]);
+    assert_eq!(stdout(&first), "added 1\n1500.50 USD\n");
+    // A mistake in the SQL stops the program and says what SQLite said.
+    assert!(stderr(&first).contains("no such table: bookingz"));
+    // The name is unique, so the second run can't add Amina again: DatabaseFailed.
+    let second = quill_in(&dir, &["run", "shop.quill"]);
+    assert_eq!(stdout(&second), "added 0\n1500.50 USD\n");
+    assert!(dir.join("data/shop.db").is_file());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_failure_of_the_call_read_with_as_reaches_its_on_and_try() {
+    // Before, a missing file under `as` stopped with an internal mistake.
+    let source = "permit read \".\"\n\ntype P\n  x: number\n\n\
+fn load() -> P\n  fails FileMissing, Invalid\n  return try read_file(\"nope.json\") as P\n\n\
+p = read_file(\"nope.json\") as P\n  on Invalid -> P x = 0\n  on FileMissing -> P x = 9\nsay p.x\n\
+q = load()\n  on FileMissing -> say \"no file\"\n  on Invalid -> say \"bad\"\n";
+    let output = run_program(source);
+    assert_eq!(
+        stdout(&output),
+        "9\nno file\n",
+        "stderr: {}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_record_inside_a_call_still_lets_on_follow() {
+    let source = "type B\n  n: number\n\nfn f(b: B) -> number\n  fails Nope\n  return b.n\n\n\
+x = f(B n = 4)\n  on Nope -> 0\nsay x\n";
+    let output = run_program(source);
+    assert_eq!(stdout(&output), "4\n", "stderr: {}", stderr(&output));
+}
+
+const CLOCK: &str = "say today\nsay today in \"Asia/Dubai\"\nsay now in \"Asia/Dubai\"\n\
+show = time \"2026-12-05 20:00\" in \"Asia/Dubai\"\nsay show in \"Europe/London\"\n\
+say show.weekday\nsay date \"2026-01-31\" + 1 month\nsay show - 90 minutes\n\
+say days between today and date \"2026-12-25\"\nsay hours between now and show\n\
+weeks = 2\nsay today + weeks weeks\n\
+say replace \"-\" with \" \" in \"a-b\"\n\
+type Offer\n  name: text\n  ends: time\n  starts_on: date\n\
+o = \"\\{\\\"name\\\": \\\"Dinner\\\", \\\"ends\\\": \\\"2026-12-06T22:00:00+04:00\\\", \\\"starts_on\\\": \\\"2026-12-01\\\"\\}\" as Offer\n  on Invalid -> say \"bad\"\n\
+say json(o)\noffers = list o\nsay count of offers where ends > now\n";
+
+#[test]
+fn dates_and_times_follow_the_fixed_clock_and_zones() {
+    let output = run_with_settings(CLOCK, &[("QUILL_NOW", "2026-12-04T22:00:00Z".to_string())]);
+    assert_eq!(
+        stdout(&output),
+        // 22:00 in UTC is already the 5th in Dubai.
+        "2026-12-04\n2026-12-05\n2026-12-05 02:00 Asia/Dubai\n2026-12-05 16:00 Europe/London\n\
+Saturday\n2026-02-28\n2026-12-05 18:30 Asia/Dubai\n21\n18\n2026-12-18\na b\n\
+{\"name\":\"Dinner\",\"ends\":\"2026-12-06T18:00:00+00:00\",\"starts_on\":\"2026-12-01\"}\n1\n",
+        "stderr: {}",
+        stderr(&output)
+    );
+    let wrong = run_with_settings("say now\n", &[("QUILL_NOW", "soon".to_string())]);
+    assert!(stderr(&wrong).contains("QUILL_NOW is \"soon\""));
+}
+
+#[test]
+fn dates_and_times_are_saved_in_a_database_and_read_back() {
+    let source = "bring db\npermit read \"data\"\npermit write \"data\"\n\n\
+type Show\n  name: text\n  starts: time\n  on_sale: date\n\n\
+made = change(\"data/s.db\", \"create table shows (name text, starts text, on_sale text)\")\n  on DatabaseFailed -> 0\n\
+gala = Show name = \"Gala\", starts = time \"2026-12-05 20:00\" in \"Asia/Dubai\", on_sale = date \"2026-11-01\"\n\
+added = change(\"data/s.db\", \"insert into shows values (:name, :starts, :on_sale)\", gala)\n  on DatabaseFailed -> 0\n\
+shows = query(\"data/s.db\", \"select * from shows\") as list of Show\n  on DatabaseFailed -> say \"no\"\n  on Invalid -> say \"bad\"\n\
+first = shows at 1\nsay first.starts in \"Asia/Dubai\"\nsay first.on_sale\n";
+    let output = run_program(source);
+    assert_eq!(
+        stdout(&output),
+        "2026-12-05 20:00 Asia/Dubai\n2026-11-01\n",
+        "stderr: {}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_service_can_keep_its_routes_in_brought_files() {
+    let dir = std::env::temp_dir().join(format!("quill-cli-modules-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("bookings")).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write(
+        "bookings/types.quill",
+        "type Booking\n  venue: text\n  guests: number where 1..500\n",
+    );
+    write(
+        "bookings/rules.quill",
+        "bring \"types.quill\"\n\n--- example: seats_left(Booking venue = \"Hall\", guests = 120) == 380\n\
+         fn seats_left(booking: Booking) -> number\n  return 500 - booking.guests\n",
+    );
+    write(
+        "bookings/routes.quill",
+        "bring web\nbring \"rules.quill\"\n\nroute POST \"/bookings\"\n  booking = request.body as Booking\n\
+         \x20   on Invalid -> respond 400, \"That isn't a booking.\"\n  respond 201, record seats_left = seats_left(booking)\n",
+    );
+    write(
+        "server.quill",
+        "bring web\nbring \"bookings/routes.quill\"\nallow origin \"https://kopsala.app\"\n\n\
+         route GET \"/health\"\n  respond 200, \"ok\"\n",
+    );
+    let checked = quill_in(&dir, &["check", "server.quill"]);
+    assert!(checked.status.success(), "stderr: {}", stderr(&checked));
+    let tested = quill_in(&dir, &["test", "bookings"]);
+    assert!(tested.status.success(), "stderr: {}", stderr(&tested));
+
+    // The program you run says bring web too.
+    write("plain.quill", "bring \"bookings/routes.quill\"\n");
+    let plain = quill_in(&dir, &["check", "plain.quill"]);
+    assert!(stderr(&plain).contains("plain.quill serves it, so plain.quill needs bring web too"));
+
+    // So does the file that writes the route.
+    write(
+        "bookings/bare.quill",
+        "route GET \"/x\"\n  respond 200, \"x\"\n",
+    );
+    write("bare.quill", "bring web\nbring \"bookings/bare.quill\"\n");
+    let bare = quill_in(&dir, &["check", "bare.quill"]);
+    assert!(
+        stderr(&bare).contains("bookings/bare.quill writes route GET /x, so it needs bring web")
+    );
+
+    // One route for each method and path, across files.
+    write("twice.quill", "bring web\nbring \"bookings/routes.quill\"\n\nroute POST \"/bookings\"\n  respond 200, \"x\"\n");
+    let twice = quill_in(&dir, &["check", "twice.quill"]);
+    assert!(
+        stderr(&twice).contains("route POST /bookings is already written in bookings/routes.quill")
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

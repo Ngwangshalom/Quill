@@ -305,12 +305,15 @@ fn execute(
                     .shapes
                     .get(index)
                     .ok_or_else(|| internal(span, "a reading as a kind that wasn't compiled"))?;
-                let Value::Text(text) = pop(&mut stack, span)? else {
-                    return Err(internal(span, "as read something that isn't text"));
-                };
-                match crate::json::read(&text, shape) {
-                    Ok(value) => stack.push(value),
-                    Err(_) => stack.push(Value::Failure("Invalid".to_string())),
+                match pop(&mut stack, span)? {
+                    Value::Text(text) => match crate::json::read(&text, shape) {
+                        Ok(value) => stack.push(value),
+                        Err(_) => stack.push(Value::Failure("Invalid".to_string())),
+                    },
+                    // `query(...) as list of Booking` when the query failed: the failure
+                    // goes on to the `on` or `try` of the whole line.
+                    failure @ Value::Failure(_) => stack.push(failure),
+                    _ => return Err(internal(span, "as read something that isn't text")),
                 }
             }
             Op::Ask(index) => {
@@ -446,6 +449,16 @@ fn execute(
                 args.reverse();
                 let value = pop(&mut stack, span)?;
                 stack.push(text_tool(tool, value, args, span)?);
+            }
+            Op::Clock { part, count } => {
+                let mut args = Vec::with_capacity(count);
+                for _ in 0..count {
+                    args.push(pop(&mut stack, span)?);
+                }
+                args.reverse();
+                let value = crate::clock::run(part, args)
+                    .map_err(|message| Diagnostic::new(span, message))?;
+                stack.push(value);
             }
             Op::Random => {
                 let high = pop_number(&mut stack, span)?;
@@ -787,11 +800,44 @@ fn calculate(op: Op, left: Value, right: Value, span: Span) -> Result<Value, Dia
                 currency,
             })
         }
+        // `booking.starts + 2 hours`, `today - 1 week`, `3 days + today`.
+        (moment @ (Value::Date(_) | Value::Time(_)), Value::Duration { count, unit })
+            if matches!(op, Op::Add | Op::Subtract) =>
+        {
+            shift(&moment, count, unit, op == Op::Subtract, span)
+        }
+        (Value::Duration { count, unit }, moment @ (Value::Date(_) | Value::Time(_)))
+            if op == Op::Add =>
+        {
+            shift(&moment, count, unit, false, span)
+        }
         _ => Err(internal(
             span,
             "a calculation on values that can't be combined",
         )),
     }
+}
+
+/// `moment` moved by a duration. A date moves by days, weeks, months or years.
+fn shift(
+    moment: &Value,
+    count: i64,
+    unit: crate::clock::Unit,
+    back: bool,
+    span: Span,
+) -> Result<Value, Diagnostic> {
+    if matches!(moment, Value::Date(_)) && !unit.moves_a_date() {
+        return Err(Diagnostic::new(
+            span,
+            format!(
+                "A date has no time of day, so it can't move by {count} {}.\n\
+                 Move a date by days, weeks, months or years, or use a time, \
+                 like now + 2 hours.",
+                unit.word(count)
+            ),
+        ));
+    }
+    crate::clock::shift(moment, count, unit, back).map_err(|message| Diagnostic::new(span, message))
 }
 
 /// Whether `left op right` is true. `None` if the values can't be compared.
@@ -821,7 +867,15 @@ fn compare(op: Comparison, left: &Value, right: &Value) -> Option<bool> {
                         currency: right_code,
                     },
                 ) if left_code == right_code => (left, right),
-                _ => return None,
+                _ => {
+                    let order = crate::clock::compare(left, right)?;
+                    return Some(match op {
+                        Comparison::Less => order.is_lt(),
+                        Comparison::LessEqual => order.is_le(),
+                        Comparison::Greater => order.is_gt(),
+                        _ => order.is_ge(),
+                    });
+                }
             };
             Some(match op {
                 Comparison::Less => left < right,
@@ -1304,7 +1358,7 @@ fn order_of(left: &Value, right: &Value) -> std::cmp::Ordering {
             .to_lowercase()
             .cmp(&right.to_lowercase())
             .then_with(|| left.cmp(right)),
-        _ => std::cmp::Ordering::Equal,
+        _ => crate::clock::compare(left, right).unwrap_or(std::cmp::Ordering::Equal),
     }
 }
 
@@ -1359,6 +1413,10 @@ fn gather(source: Value, field: &str, nested: &str, span: Span) -> Result<Value,
 }
 
 fn record_field(record: &Value, name: &str, span: Span) -> Result<Value, Diagnostic> {
+    if matches!(record, Value::Date(_) | Value::Time(_)) {
+        return crate::clock::field(record, name)
+            .ok_or_else(|| internal(span, "a field a date or time doesn't have"));
+    }
     let Value::Record(fields) = record else {
         return Err(internal(span, "a field of something that isn't a record"));
     };
@@ -2120,6 +2178,15 @@ fn withdraw(balance: USD, amount: USD) -> USD
             .starts_with("split shares out whole cents, but 10.005 USD"));
         let shares = run_source("n = 0 - 3\nsay split 10 USD by list n, 1\n").unwrap_err();
         assert!(shares.message.contains("the shares are list -3, 1"));
+    }
+
+    #[test]
+    fn round_half_up_matches_javascript() {
+        let source = "fee = 12345 AED * 0.001\nsay round fee to cents\nsay round half up fee to cents\nsay round half up 10.124 USD to cents\nsay round half up 0 - 2.5\nsay round half up 2.5\nhalf = 3\nsay half\n";
+        assert_eq!(
+            run_source(source).unwrap(),
+            "12.34 AED\n12.35 AED\n10.12 USD\n-2\n3\n3\n"
+        );
     }
 
     #[test]

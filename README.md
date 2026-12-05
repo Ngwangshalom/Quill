@@ -18,7 +18,7 @@
 
 ---
 
-> ⚠️ **Quill is in early development.** The design is being written down, and the interpreter runs the first features so far: `say`, values, `var` / `set`, exact arithmetic, `{values}` inside text, `when`, `for` loops, `get` and `sum`, lists, records, `check` and doc examples, functions (`fn`, `return`), money (`100 USD`), `maybe`, failures (`fails`, `on`, `try`), and contracts (`require`, `ensure`, `where`). Nothing here is ready for production. If you care about how a language should feel, this is the best moment to help shape it.
+> ⚠️ **Quill is in early development.** The design is being written down, and the interpreter already runs a lot of it: values, exact arithmetic and money, `when`, loops, lists, records and types, functions, `maybe`, failures, contracts, tests, JSON, web requests and services, AI models, a SQLite database, and dates and times. Nothing here is ready for production yet. If you care about how a language should feel, this is the best moment to help shape it.
 
 ## Why Quill?
 
@@ -26,23 +26,26 @@ Quill is a programming language where intent is clear, failures are explicit, an
 
 The syntax stays human-readable. `when`, `found`, `missing`, `fails`, `on`, and `check` are the words that give Quill its voice.
 
-Quill can call web services and ask AI models, each behind a `permit`, and serve its own routes with `bring web`. A database is next. That is the path to a service you can deploy.
+Quill can call web services and ask AI models, each behind a `permit`, serve its own routes with `bring web`, and keep its data in a SQLite database with `bring db`. That is the path to a service you can deploy.
 
 What works now:
 
 - **Code reads like what it means.** Indentation-based, no semicolons, no braces.
-- **Money is exact.** `100 USD + 50 USD` is `150 USD`. `0.1 + 0.2` is `0.3`. Dollars and euros cannot be added; `convert 100 USD to EUR at 0.92` changes one at the rate you write. `split 100 USD into 3` gives `33.34, 33.33, 33.33`, so no cent is lost, and `round total to cents` rounds the way banks do.
+- **Money is exact.** `100 USD + 50 USD` is `150 USD`. `0.1 + 0.2` is `0.3`. Dollars and euros cannot be added; `convert 100 USD to EUR at 0.92` changes one at the rate you write. `split 100 USD into 3` gives `33.34, 33.33, 33.33`, so no cent is lost, and `round total to cents` rounds the way banks do (`round half up` matches JavaScript when you need it to).
 - **Ask for the data.** `sum fee of roster` adds each fee. `get fee of roster` takes that field. `get place of desk.bookings` reads a field of a list on a record. `students where score >= 50` keeps only the records that match, and `sum fee of roster where paid == false` adds what is still owed. `count of students where paid == false` says how many still owe, `average score of students` gives the class average, and `students sorted by highest score` ranks them. A missing amount is left out. `for` remains when each record needs its own step.
 - **Text tools read like English.** `trim name`, `uppercase code`, `length of name`, `email contains "@"`, `code starts with "INV"`, `replace "-" with " " in code`, `split line by ","`, and `join names with ", "`.
 - **Chance tools for draws and tokens.** `random 1..1000` draws a whole number, `pick from names` chooses one item, `hash secret` is SHA-256 as hex, and `seed 42` makes the draws the same every run so checks can use them.
 - **Nothing is missing by surprise.** There is no `null`. A `maybe` says the value might be missing, and both cases have to be handled.
+- **Data that lasts.** `bring db` keeps rows in a SQLite file built into Quill. `change(file, "insert ... values (:name, :fee)", booking)` saves a record, values never pasted into the SQL, and `query(...) as list of Booking` reads rows back and checks each one against the type. A busy file or a duplicate key is `DatabaseFailed`, which has to be handled.
+- **Dates and times that know where they are.** `today`, `now in "Asia/Dubai"`, `time "2026-12-05 20:00" in "Asia/Dubai"`, `show - 2 hours`, `today + 1 month`, and `days between today and show.date`. Every time zone is built in, and `QUILL_NOW` fixes the clock for tests.
+- **Square roots and angles.** `bring math` adds `sqrt`, `sin`, `cos`, `atan2` and `radians`, for things like the kilometres between two map pins.
 - **Ask a model, and trust the answer.** `ask "Rate this review: {text}" as Review` asks Claude, or any OpenAI-compatible model, and checks the answer against every rule of `Review`. A model that fails or breaks the rules is a failure the program handles.
 - **Call other services.** `bring http`, then `fetch(url)` or `post(url, json(order))`. The host needs a `permit net`, and `NetworkDown` has to be handled.
 - **JSON you can trust.** `body as Booking` reads JSON and checks every field and rule before the program uses it, or fails with `Invalid`. `json(booking)` writes it back.
-- **Programs grow across files.** `bring billing` uses the functions and types written in billing.quill. A mistake in a brought file names that file.
+- **Programs grow across files.** `bring billing` uses the functions and types written in billing.quill. A service can keep each part in its own folder, `bookings/types.quill`, `rules.quill` and `routes.quill`, brought into one server. A mistake in a brought file names that file.
 - **Failures are part of the function.** `fails Declined` names the failure, `fail Declined` leaves with it, and the caller handles it with `on` (stop, or carry on with a value in its place) or passes it on with `try`.
 - **Functions state their rules.** `require` says what a function needs and `ensure` says what it promises. `where 1..500` gives a parameter its range. A broken one stops the program and names the value that broke it.
-- **Errors teach.** Every error explains what went wrong, why, and how to fix it. `quill explain` shows how Quill read the code.
+- **Errors teach.** Every error explains what went wrong, why, and how to fix it, in color in a terminal. `quill explain` shows how Quill read the code.
 - **Tests live with the code.** `check` lines are tests, and examples in doc comments run as tests too.
 
 None of these ideas is new on its own. Quill's goal is to make them work together, in one language a person can read and a team can trust.
@@ -282,6 +285,20 @@ The call on line 9 gave withdraw a value it doesn't accept. Check the value befo
 
 Proving contracts before the program runs comes later.
 
+### Dates and times
+
+```quill
+show = time "2026-12-05 20:00" in "Asia/Dubai"
+reminder = show - 2 hours
+
+say "Doors open {show.weekday} at {show.hour}:00."
+say "Remind guests at {reminder}."
+say "That show is {days between today and show.date} days away."
+say show in "Europe/London"
+```
+
+A time is one moment, shown in a time zone, so the same show is 16:00 in London. `today + 3 days`, `1 month` after 31 January (28 February), and a date read from JSON or a database all work the way a calendar does.
+
 ### Permissions
 
 A program can only reach the network, files or settings it has been granted.
@@ -310,26 +327,35 @@ fn with_vat(price: USD) -> USD
 ### A small web API
 
 ```quill
-use web
-use db
-
-permit net "localhost:5432"
+bring web
+bring db
+permit read "data"
+permit write "data"
 
 type Booking
-  id: Int
-  venue: Text
-  guests: Int where 1..500
+  venue: text
+  guests: number where 1..500
+
+made = change("data/shop.db", "create table if not exists bookings (id integer primary key, venue text, guests integer)")
+  on DatabaseFailed -> say "The database can't be opened."
 
 route GET "/bookings/{id}"
-  when db.find(Booking, id)
-    found b -> respond 200, b
-    missing -> respond 404, "Booking not found"
+  rows = query("data/shop.db", "select venue, guests from bookings where id = :id", record id = id) as list of Booking
+    on DatabaseFailed -> respond 503, "The database is busy. Try again."
+    on Invalid -> respond 500, "A saved booking doesn't fit Booking."
+  when
+    count of rows == 0 -> respond 404, "Booking not found"
+    else -> respond 200, rows at 1
 
 route POST "/bookings"
   booking = request.body as Booking
-    on Invalid err -> respond 400, err.message
-  respond 201, db.save(booking)
+    on Invalid -> respond 400, "That isn't a booking."
+  added = change("data/shop.db", "insert into bookings (venue, guests) values (:venue, :guests)", booking)
+    on DatabaseFailed -> respond 503, "The database is busy. Try again."
+  respond 201, booking
 ```
+
+The bookings live in a SQLite file next to the program, built into Quill. Values reach the SQL only through `:venue`-style names, never pasted into it, and every row read back is checked against `Booking`. The book's chapter [Putting It Online](https://ngwangshalom.github.io/Quill/online.html) takes a service like this to a hosting service, your own server, or Docker.
 
 ## Errors that teach
 
@@ -407,7 +433,7 @@ Quill is for backend engineering, financial software, automation, reliable busin
 - [x] Functions (`fn double(n: number) -> number`, `return`, and calls)
 
 **Safety**
-- [x] Type checker with friendly errors
+- [x] Type checker with friendly errors, in color in a terminal
 - [x] `maybe`, `found`, `missing`, and exhaustive `when`
 - [x] `fails`, `fail`, `on` and `try`
 - [x] `quill explain`
@@ -416,7 +442,7 @@ Quill is for backend engineering, financial software, automation, reliable busin
 - [x] Bytecode compiler and virtual machine
 - [x] `check` tests and executable doc examples
 - [x] Exact `Decimal` numbers
-- [x] Money (`100 USD + 50 USD`; mixed currencies are a mistake)
+- [x] Money (`100 USD + 50 USD`; mixed currencies are a mistake; `round half up` to match JavaScript)
 - [x] Ranges on parameters (`guests: number where 1..500`)
 - [x] Types with rules on their fields (`type Booking`, `guests: number where 1..500`)
 - [x] `require` / `ensure` contracts (runtime)
@@ -424,8 +450,13 @@ Quill is for backend engineering, financial software, automation, reliable busin
 **Ecosystem**
 - [x] Permissions (`permit`), files, and settings
 - [x] `web` module: HTTP server and routing (`bring web`, `route`, `respond`, `allow origin`)
-- [ ] `db` module: PostgreSQL and SQLite
+- [x] Services split into folders, with routes in brought files
+- [x] `db` module: SQLite, built in (`bring db`, `query`, `change`)
+- [ ] `db` module: PostgreSQL
+- [x] Dates and times with time zones built in (`today`, `now in "Asia/Dubai"`, `+ 3 days`, `days between`)
+- [x] `math` module: square roots and angles (`sqrt`, `sin`, `cos`, `atan2`, `radians`)
 - [x] AI module: type-checked model calls (`ask ... as Review`), Claude and OpenAI-compatible
+- [x] A guide to putting a service online (hosting services, your own server, Docker)
 - [x] Syntax highlighting for VS Code and Cursor ([editors/vscode](editors/vscode))
 - [ ] Browser playground (WebAssembly)
 - [ ] Package manager

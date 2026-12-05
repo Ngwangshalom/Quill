@@ -20,6 +20,8 @@ pub enum Shape {
     Number,
     Bool,
     Money(String),
+    Date,
+    Time,
     Maybe(Box<Shape>),
     List(Box<Shape>),
     Record(Vec<FieldShape>),
@@ -44,6 +46,8 @@ fn shape_inside(kind: &SigKind, types: &[KnownType], inside: &mut Vec<String>) -
         SigKind::Number => Shape::Number,
         SigKind::Bool => Shape::Bool,
         SigKind::Money(code) => Shape::Money(code.clone()),
+        SigKind::Date => Shape::Date,
+        SigKind::Time => Shape::Time,
         SigKind::Maybe(inner) => Shape::Maybe(Box::new(shape_inside(inner, types, inside))),
         SigKind::List(inner) => Shape::List(Box::new(shape_inside(inner, types, inside))),
         SigKind::Named(name) => {
@@ -74,6 +78,18 @@ fn shape_inside(kind: &SigKind, types: &[KnownType], inside: &mut Vec<String>) -
 
 /// Reads `text` as `shape`. The `Err` says why it doesn't fit.
 pub fn read(text: &str, shape: &Shape) -> Result<Value, String> {
+    // A date or time on its own may come without JSON's quotes, as from a form field.
+    if matches!(shape, Shape::Date | Shape::Time | Shape::Maybe(_))
+        && serde_json::from_str::<Json>(text).is_err()
+    {
+        let inner = match shape {
+            Shape::Maybe(inner) => inner.as_ref(),
+            other => other,
+        };
+        if matches!(inner, Shape::Date | Shape::Time) {
+            return convert(&Json::String(text.trim().to_string()), shape, "the value");
+        }
+    }
     let json: Json =
         serde_json::from_str(text).map_err(|err| format!("the text isn't JSON ({err})"))?;
     convert(&json, shape, "the value")
@@ -97,6 +113,16 @@ fn convert(json: &Json, shape: &Shape, place: &str) -> Result<Value, String> {
             amount: exact(text.trim(), place)?,
             currency: code.clone(),
         }),
+        (Shape::Date, Json::String(text)) => crate::clock::parse_date(text)
+            .map(Value::Date)
+            .map_err(|_| format!("{place} is \"{text}\", which isn't a date like \"2026-12-04\"")),
+        (Shape::Time, Json::String(text)) => crate::clock::parse_time(text, None)
+            .map(|moment| Value::Time(Box::new(moment)))
+            .map_err(|_| {
+                format!(
+                    "{place} is \"{text}\", which isn't a time like \"2026-12-04T18:30:00+04:00\""
+                )
+            }),
         (Shape::List(item), Json::Array(items)) => items
             .iter()
             .enumerate()
@@ -161,6 +187,8 @@ fn describe(shape: &Shape) -> String {
         Shape::Number => "a number".to_string(),
         Shape::Bool => "true or false".to_string(),
         Shape::Money(code) => format!("an amount in {code}"),
+        Shape::Date => "a date like \"2026-12-04\"".to_string(),
+        Shape::Time => "a time like \"2026-12-04T18:30:00+04:00\"".to_string(),
         Shape::Maybe(inner) => format!("{} or null", describe(inner)),
         Shape::List(_) => "a list".to_string(),
         Shape::Record(_) => "an object with fields".to_string(),
@@ -200,6 +228,9 @@ fn to_json(value: &Value) -> Json {
         Value::Found(inner) => to_json(inner),
         Value::Missing => Json::Null,
         Value::Failure(name) => Json::String(name.clone()),
+        Value::Date(date) => Json::String(date.to_string()),
+        Value::Time(moment) => Json::String(crate::clock::exchanged_time(moment)),
+        Value::Duration { .. } => Json::String(value.to_string()),
     }
 }
 

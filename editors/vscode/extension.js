@@ -27,6 +27,7 @@ const DARK = {
   rule: "#6AA8C8",
   money: "#8FD3B5",
   chance: "#E6A07A",
+  clock: "#8DBF6A",
   module: "#A8C0D8",
   permit: "#C47848",
   askModel: "#E57BE0",
@@ -59,6 +60,7 @@ const LIGHT = {
   rule: "#1A5270",
   money: "#2E7A5C",
   chance: "#9A4E28",
+  clock: "#3E6A1E",
   module: "#3D5270",
   permit: "#8C4E20",
   askModel: "#8E2C8A",
@@ -70,7 +72,7 @@ const LIGHT = {
   escape: "#C45C12",
 };
 
-const PALETTE_MARK = { dark: "#E6A07A", light: "#9A4E28" };
+const PALETTE_MARK = { dark: "#8DBF6A", light: "#3E6A1E" };
 
 const SCOPE = {
   say: "keyword.other.say.quill",
@@ -93,6 +95,7 @@ const SCOPE = {
   rule: "keyword.other.rule.quill",
   money: "keyword.other.money.quill",
   chance: "keyword.other.chance.quill",
+  clock: "keyword.other.clock.quill",
   module: "keyword.other.module.quill",
   permit: "keyword.other.permit.quill",
   askModel: "keyword.other.ask-model.quill",

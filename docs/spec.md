@@ -85,7 +85,7 @@ A name can't start with a digit: `2x` is a mistake.
 These words have a meaning in Quill and can't be used as names:
 
 ```
-say  check  var  set  when  else  for  in  list  record  of  at  get  sum  with  fn  return  maybe  found  missing  fails  fail  on  try  require  ensure  where  type  round  split  convert  bring  permit  allow  as  ask  route  respond  true  false  and  or  not
+say  check  var  set  when  else  for  in  list  record  of  at  get  sum  with  fn  return  maybe  found  missing  fails  fail  on  try  require  ensure  where  type  round  split  convert  today  now  bring  permit  allow  as  ask  route  respond  true  false  and  or  not
 ```
 
 ## 4. Kinds of values
@@ -99,6 +99,9 @@ Every value has a kind. The checker knows the kind of every value before the pro
 | **true/false** | `true`, `false`, `total > 10` | conditions |
 | **list** | `list "coding", "reading"`, `list of text` | values in order, all one kind |
 | **record** | `record city = "Anytown"` | named fields kept together |
+| **date** | `today`, `date "2026-12-04"` | a day on the calendar (§8.19) |
+| **time** | `now`, `time "2026-12-04 18:30" in "Asia/Dubai"` | a moment, shown in a time zone (§8.19) |
+| **duration** | `3 days`, `90 minutes` | a length of time, to move a date or a time (§8.19) |
 
 A name keeps the kind of the value it was created with for the whole program (§7.4).
 
@@ -114,7 +117,7 @@ say 100 * 1.05     -- 105.00
 ```
 
 - A number holds up to **38 digits** in total, before and after the point. A number written with more digits is a mistake, and a calculation whose result would need more stops the program with an error (§10.2).
-- **Adding, subtracting and multiplying are always exact.**
+- **Adding and subtracting are always exact. Multiplying is exact** whenever the exact answer fits in 38 digits. When it doesn't, and it has more than 20 digits after the point, it keeps as many of those as fit, up to 20, and the last is rounded half to even, as in dividing. An answer whose whole part needs more than 38 digits stops the program.
 - **Dividing** keeps up to **20 digits** after the point. When the answer needs more, the last digit is rounded half to even: `1 / 3` is `0.33333333333333333333`, and `2 / 3` is `0.66666666666666666667`.
 - **The remainder** `a % b` has the sign of `a`: `7 % 3` is `1` and `-7 % 3` is `-1`. It works on decimals too: `7.5 % 2` is `1.5`.
 
@@ -143,6 +146,9 @@ Comparing ignores trailing zeros: `0.10 == 0.1` is `true`.
 - true/false: the word `true` or `false`.
 - list: the items separated by commas, or `an empty list` when there are none. `list "coding", "reading"` is shown as `coding, reading`.
 - record: one field per line, as `name: value`.
+- date: year-month-day, `2026-12-04`.
+- time: the date, the hour and minute, and the zone, `2026-12-04 18:30 Asia/Dubai`; seconds are shown when there are any (`18:30:15`). A zone with no name is shown as its offset, `+04:00`.
+- duration: the count and the unit, `3 days`, `1 hour`.
 
 ## 5. Writing values
 
@@ -682,14 +688,14 @@ This shows `150 USD`.
 - "Cents" below means the currency's smallest unit (§4.3).
 
 ```
-round [ "up" | "down" ] VALUE [ "to" ( "cents" | VALUE "places" ) ]
+round [ "up" | "down" | "half" "up" ] VALUE [ "to" ( "cents" | VALUE "places" ) ]
 split VALUE "into" VALUE
 split VALUE "by" VALUE
 VALUE "%" "of" VALUE
 convert VALUE "to" CURRENCY "at" VALUE
 ```
 
-- `round VALUE` rounds a number or money to a whole number. `to N places` keeps `N` digits after the point, with `N` a whole number from 0 to 20; the result has exactly `N` digits. `to cents` is for money and keeps the currency's smallest unit. Plain `round` goes to the nearest value, and exactly half goes to the even digit (`10.125` → `10.12`, `10.135` → `10.14`). `round up` goes to the next larger value, and `round down` to the next smaller one (`round up -2.1` is `-2`).
+- `round VALUE` rounds a number or money to a whole number. `to N places` keeps `N` digits after the point, with `N` a whole number from 0 to 20; the result has exactly `N` digits. `to cents` is for money and keeps the currency's smallest unit. Plain `round` goes to the nearest value, and exactly half goes to the even digit (`10.125` → `10.12`, `10.135` → `10.14`). `round up` goes to the next larger value, and `round down` to the next smaller one (`round up -2.1` is `-2`). `round half up` goes to the nearest value, and exactly half goes to the larger value, as JavaScript's `Math.round` does (`12.345` → `12.35`, `10.124` → `10.12`, `-2.5` → `-2`).
 - `split AMOUNT into COUNT` gives a list of `COUNT` amounts in whole cents that add up to `AMOUNT`. `COUNT` is a whole number, at least 1. Each part is `AMOUNT / COUNT` rounded down to cents, and the cents left over go one each to the first parts: `split 100 USD into 3` is `33.34 USD, 33.33 USD, 33.33 USD`.
 - `split AMOUNT by SHARES` gives one amount for each number in the list `SHARES`, in proportion to it. Shares are zero or more, and at least one is above zero. Each part is rounded down to cents, and the cents left over go one each to the first parts.
 - `split` needs an amount with no part smaller than a cent; otherwise the program stops. Round it first.
@@ -697,7 +703,7 @@ convert VALUE "to" CURRENCY "at" VALUE
 - `P% of VALUE` is `VALUE * P / 100`, for a number or money. `P` is a number.
 - `convert AMOUNT to CURRENCY at RATE` is money in `CURRENCY`: `AMOUNT * RATE`. `RATE` is a number above zero. Converting to the same currency is a mistake.
 - These are mistakes found before running: `round` of something that isn't a number or money; `to cents` on a number; places that aren't a whole number from 0 to 20; `split` of something that isn't money, `into` a count that isn't a whole number of at least 1, or `by` something that isn't a list of numbers; `% of` a value that isn't a number or money; `convert` of something that isn't money, to the same currency, at a rate that isn't a number or is a written value of zero or less. When those values are only known while running, the same mistakes stop the program (§10.2).
-- `round`, `split` and `convert` are reserved words (§3.2). `up`, `down`, `to`, `cents`, `places`, `into` and `by` are ordinary names everywhere else.
+- `round`, `split` and `convert` are reserved words (§3.2). `up`, `down`, `half`, `to`, `cents`, `places`, `into` and `by` are ordinary names everywhere else.
 
 ### 8.8 Maybe
 
@@ -787,11 +793,12 @@ bring "shared/money.quill"
 ```
 
 - `bring NAME` reads `NAME.quill` in the folder of the file that writes it. `bring "PATH"` reads the file at `PATH`, counted from that folder, with `/` between folders; it must end in `.quill`. `bring` goes at the top level of a file.
-- A brought file holds `fn`, `type` and `bring` lines, comments, and its own tests. Its functions and types can be used by name in the program, as if written above its first line. Its `check` and `--- example:` lines run only when that file itself is run or tested. Any other line in a brought file is a mistake.
+- A brought file holds `fn`, `type`, `route` (§8.17) and `bring` lines, comments, and its own tests. Its functions and types can be used by name in the program, as if written above its first line. Its routes are served when the program is run, with the program's own routes. Its `check` and `--- example:` lines run only when that file itself is run or tested. Any other line in a brought file is a mistake, including `permit` (§8.13) and `allow origin` (§8.17), which belong to the program that is run.
+- A file that writes `route` brings `web` itself, and so does the program that is run when any file it brings writes one.
 - A file brought twice, directly or through other files, is read once. Files that bring each other in a circle are a mistake.
-- A function or type name written in two different files is a mistake.
+- A function or type name written in two different files is a mistake, and so is a route with the same method and path.
 - A problem in a brought file is reported with that file's name and line.
-- `web`, `db`, `ai` and `http` name Quill's modules. `bring web` brings the module, not a file.
+- `web`, `db`, `ai`, `http` and `math` name Quill's modules. `bring web` brings the module, not a file. The functions a module gives, like `fetch` (§8.15) and `query` (§8.18), exist only in a program that brings it; elsewhere their names are free for values and functions.
 
 ### 8.13 Permits, files and settings
 
@@ -829,7 +836,7 @@ booking = body as Booking
 say json(booking)
 ```
 
-- `TEXT as KIND` reads JSON text as `KIND`, any kind a function can name (§8.6). It is a call that can fail with `Invalid`, so it needs `on Invalid` or `try` (§8.9). `as` follows a value, like `.` and `at`.
+- `TEXT as KIND` reads JSON text as `KIND`, any kind a function can name (§8.6). It is a call that can fail with `Invalid`, so it needs `on Invalid` or `try` (§8.9). `as` follows a value, like `.` and `at`. When `TEXT` is itself a call that can fail, like `read_file(path) as Booking` or `query(...) as list of Booking`, the line fails with that call's failures too, and one `on` block or `try` handles them all.
 - A JSON number or text such as `"500.00"` is read as money of the kind's currency, digit for digit. Numbers are never read through floating point; a number with an exponent, like `1e3`, is `Invalid`.
 - An object is read as a record of a type: every field of the type must be there, except `maybe` fields, which may be `null` or left out and are then `missing`. Fields the type doesn't name are left out. Each field's range (§8.11) must hold. A JSON array is read as `list of KIND`.
 - Anything else that doesn't fit is `Invalid`: text that isn't JSON, a value of another kind, a missing field, or a value outside a range.
@@ -901,6 +908,83 @@ allow "origin" TEXT
 - `Request`, `Response` and `Headers` are types the web module gives; a program can't write types with those names.
 - `quill run` runs the program's top level, then answers requests on port `PORT` (8080 when the setting isn't set) until it is stopped. Many requests are answered at once. A request runs the route whose method and path match. A path no route has is answered `404`; a path a route has with another method `405`. A body larger than 1 048 576 bytes is answered `413` and is not read. A route that stops the program (§10.2) is answered `500`, its problem is shown where the server runs, and the server keeps answering. Each request prints one log line without the query, like `POST /orders 201 12ms`. When the chosen port is already in use, Quill stops and names a free port to try, like `PORT=49152`. `quill check` and `quill test` don't serve.
 
+### 8.18 A database: `bring db`
+
+```quill
+bring db
+permit read "data"
+permit write "data"
+
+type Booking
+  name: text
+  paid: true/false
+
+made = change("data/shop.db", "create table if not exists bookings (id integer primary key, name text, paid boolean)")
+  on DatabaseFailed -> say "no database"
+unpaid = query("data/shop.db", "select name, paid from bookings where paid = :paid", record paid = false) as list of Booking
+  on DatabaseFailed -> say "no database"
+  on Invalid -> say "a row that isn't a Booking"
+```
+
+| Function | Does | Gives back | Permit |
+|---|---|---|---|
+| `query(file: text, sql: text, values: record)` | runs one SQL statement that only reads | the rows as JSON text: an array with one object per row, a field per column | `permit read` |
+| `change(file: text, sql: text, values: record)` | runs one SQL statement that changes the database or its tables | how many rows it changed, a number | `permit write` |
+
+- Each needs `bring db` (§8.12) and a permit (§8.13) covering `file`, a SQLite database file counted from the program's folder. `change` makes the file, and its folders, when they don't exist. Each call opens the file and closes it again.
+- `values` is a record. Each `:NAME` in the SQL is filled with the field `NAME` of `values`, bound by SQLite and never written into the SQL text. Fields the SQL doesn't name are ignored. `values` may be left out when the SQL has no `:NAME`. A `?`, `@NAME` or `$NAME` placeholder is a mistake.
+- Values are stored as: text as text; a whole number as an integer; any other number, and money, as exact text (`"0.10"`, `"1500.50"`, money with every digit of its smallest unit); `true`/`false` as `1`/`0`; `missing` as `null`; a `found` value as its value. A list or record is a mistake.
+- Rows are read as: an integer as a JSON number; a real as a JSON number; text as a JSON string; `null` as `null`; `1` and `0` in a column whose declared type contains `bool` as `true` and `false`. Binary data is a mistake. Read the text with `as` (§8.14), which reads money and numbers from exact text, so `query(...) as list of Booking` checks every row.
+- Both fail with `DatabaseFailed` for what a correct program can meet while it runs: the file doesn't exist (for `query`) or can't be opened, made or written; it is locked by another connection for more than 5 seconds; it isn't a database or is damaged; a row breaks a constraint of the table, such as `primary key`, `unique`, `not null` or `check`.
+- These stop the program (§10.2) with SQLite's own words: SQL that SQLite can't prepare (a syntax error, a table or column that doesn't exist), more than one statement, empty SQL, `query` given SQL that changes the database, a `:NAME` with no field in `values`, `values` that aren't a record, and a value that can't be stored. `values` written in the call whose kind isn't a record is found before running.
+- `query` and `change` exist only in a program that brings `db`. Elsewhere they are ordinary names.
+
+### 8.19 Dates and times
+
+```quill
+show = time "2026-12-05 20:00" in "Asia/Dubai"
+say days between today and show.date
+say show - 2 hours
+say now in "Europe/London"
+```
+
+```
+"today" [ "in" VALUE ]
+"now" [ "in" VALUE ]
+"date" TEXT
+"time" TEXT [ "in" VALUE ]
+VALUE UNIT
+UNIT "between" VALUE "and" VALUE
+VALUE "in" VALUE
+UNIT = second(s) | minute(s) | hour(s) | day(s) | week(s) | month(s) | year(s)
+```
+
+- A **date** is a day of the proleptic Gregorian calendar, from the year -9999 to 9999, with no time of day and no zone. A **time** is a moment, to the nanosecond, with the time zone it is shown in. A **duration** is a whole count, positive or negative, of one unit.
+- `today` is the date now in UTC, and `today in ZONE` the date now in `ZONE`. `now` is the time now, shown in UTC; `now in ZONE` is shown in `ZONE`. `today` and `now` are reserved words (§3.2).
+- `ZONE` is text naming a zone of the IANA time zone database, which is built into Quill: `"Asia/Dubai"`, `"Europe/London"`, `"UTC"`. A zone written in the code that Quill doesn't know is a mistake found before running, with the closest name suggested; one known only while running stops the program (§10.2).
+- `date TEXT` reads `YYYY-MM-DD`. `time TEXT` reads `YYYY-MM-DD HH:MM` or `YYYY-MM-DD HH:MM:SS` (a `T` may stand for the space) as a clock reading in UTC, or in `ZONE` with `in ZONE`. A clock reading that happens twice when clocks go back is the earlier moment; one that is skipped when clocks go forward is moved forward by the gap. Without `in`, `TEXT` may also carry an offset (`2026-12-04T18:30:00+04:00`, or `Z`), and is then that moment shown in UTC, or a zone (`2026-12-04T18:30:00+04:00[Asia/Dubai]`), and is then shown in that zone. Text written in the code that can't be read is a mistake found before running; text known only while running stops the program. `date` and `time` are words only before text, and stay free as names.
+- `VALUE UNIT`, where `VALUE` is a whole number, is a duration. A number that isn't whole is a mistake. Unit words are words only right after a value, or before `between`, and stay free as names.
+- `DATE + DURATION`, `DURATION + DATE` and `DATE - DURATION` give a date; the duration's unit is days, weeks, months or years, and other units are a mistake. The same with a time give a time, in the same zone. Months and years move on the calendar and keep the day, which becomes the month's last day when the month is shorter (`2026-01-31` + `1 month` is `2026-02-28`). Days and weeks on a time move the clock reading by calendar days in the time's zone; hours, minutes and seconds move the moment by exact amounts. Going past the calendar's range stops the program. Subtracting two dates or two times is a mistake; the suggestion counts with `between`. Any other calculation with a date, time or duration is a mistake.
+- `UNIT between A and B` is a number: the whole units from `A` to `B`, negative when `B` is earlier, with any part left out. For two dates, `UNIT` is days. For two times, it is days (of 24 hours), hours, minutes or seconds, counted between the moments. Months and years are a mistake, since their length varies.
+- `TIME in ZONE` is the same moment, shown in `ZONE`. `in` on a date is a mistake. Inside `replace OLD with NEW in TEXT`, the `in` belongs to `replace`.
+- Fields: a date has `year`, `month` (1 to 12) and `day` (1 to 31), numbers, and `weekday`, text from `"Monday"` to `"Sunday"`. A time has those, read in its zone, and `hour` (0 to 23), `minute`, `second`, numbers, `date`, a date, and `zone`, text such as `"Asia/Dubai"`. Any other field is a mistake, with the closest name suggested.
+- `==` and `!=` compare two dates as days, two times as moments (`time "2026-12-04 14:00" in "Asia/Dubai" == time "2026-12-04 10:00"` is `true`), and two durations by count and unit. `<`, `<=`, `>` and `>=` order two dates or two times, and `sorted by` puts them in order, earliest first. Comparing a date with a time is a mistake.
+- `date` and `time` are kinds for parameters, results and fields (§8.6, §8.11). In JSON (§8.14) a date is the text `"2026-12-04"`; a time is written with its offset, `"2026-12-04T18:30:00+04:00"`, and is read from text with an offset or `Z` (shown in UTC) or with a zone in brackets (shown in that zone). `TEXT as date` and `TEXT as time` also read plain text without JSON's quotes. A duration is written as text, like `"3 days"`, and can't be read. In a database (§8.18) dates and times are saved as that same text, and a duration is a mistake.
+- `QUILL_NOW`, when set, is the moment `today` and `now` read, written with an offset like `2026-12-04T10:00:00Z`; it is for tests. A value that can't be read stops the program.
+
+### 8.20 Square roots and angles: `bring math`
+
+| Function | Gives |
+|---|---|
+| `sqrt(n: number)` | the square root of `n`; `n` below zero stops the program |
+| `sin(angle: number)`, `cos(angle: number)`, `tan(angle: number)` | the sine, cosine, tangent of `angle`, in radians |
+| `asin(n: number)`, `acos(n: number)` | the angle in radians whose sine or cosine is `n`; `n` outside -1 through 1 stops the program |
+| `atan2(y: number, x: number)` | the angle in radians from the positive x axis to the point (`x`, `y`), from -π through π |
+| `radians(degrees: number)` | `degrees` in radians |
+
+- Each needs `bring math` (§8.12), and gives a number. They exist only in a program that brings `math`.
+- The answer is worked out in 64-bit floating point and given as a Quill number rounded half to even to 15 digits after the point, without trailing zeros: `sqrt(2)` is `1.414213562373095`, `sqrt(16)` is `4`, and `cos(radians(90))` is `0`. An answer too large for a Quill number stops the program.
+
 ## 9. Tests: `check` and doc examples
 
 ### 9.1 `check`
@@ -940,6 +1024,8 @@ fn with_vat(price: USD) -> USD
 `check` lines run whenever the program runs. `quill test` (§11) runs every file in a folder that contains tests.
 
 ## 10. When Quill finds mistakes
+
+Problems are written to standard error. When it is a terminal and the setting `NO_COLOR` isn't set, the word `Problem` and the `^` marker are red and `Did you mean:` is green; the text is otherwise the same.
 
 ### 10.1 Before running
 
@@ -1020,7 +1106,6 @@ The README describes these features. They are part of Quill's design but not of 
 | Feature | README section |
 |---|---|
 | `require` and `ensure` proven before running (static verification) | Contracts |
-| Database: `bring db` | A small web API |
 
 ## 13. Grammar summary
 
@@ -1048,7 +1133,7 @@ function    = "fn" NAME "(" [ parameter { "," parameter } ] ")" [ "->" kind ] NE
 header      = ( "fails" NAME { "," NAME } | "require" value | "ensure" value ) NEWLINE ;
 parameter   = NAME ":" kind [ "where" bound ".." bound ] ;
 bound       = [ "-" ] NUMBER [ CURRENCY ] ;
-kind        = "text" | "number" | "true/false" | CURRENCY | TYPE | "maybe" kind | "list" "of" kind ;
+kind        = "text" | "number" | "true/false" | "date" | "time" | CURRENCY | TYPE | "maybe" kind | "list" "of" kind ;
 match       = "when" value NEWLINE INDENT catch { catch } DEDENT ;
 catch       = ( "found" NAME | "missing" ) "->" statement ;
 fail        = "fail" NAME ;
@@ -1065,11 +1150,15 @@ not         = "not" not | comparison ;
 comparison  = sum [ COMPARE sum | ( "contains" | "starts" "with" | "ends" "with" ) sum ] ;
 sum         = product { ( "+" | "-" ) product } ;
 product     = negative { ( "*" | "/" | "%" ) negative | "%" "of" negative } ;
-negative    = "-" negative | atom { "." NAME | "at" sum } ;
-atom        = TEXT | NUMBER | "true" | "false" | NAME | call | "(" value ")" | list | record | typed | ask | total | count | average | text_tool | chance_tool | when_value | money ;
-money       = "round" [ "up" | "down" ] sum [ "to" ( "cents" | negative "places" ) ]
+negative    = "-" negative | atom { "." NAME | "at" sum | UNIT | "in" atom } ;
+atom        = TEXT | NUMBER | "true" | "false" | NAME | call | "(" value ")" | list | record | typed | ask | total | count | average | text_tool | chance_tool | clock | when_value | money ;
+money       = "round" [ "up" | "down" | "half" "up" ] sum [ "to" ( "cents" | negative "places" ) ]
             | "split" sum ( "into" | "by" ) sum
             | "convert" sum "to" CURRENCY "at" negative ;
+clock       = ( "today" | "now" ) [ "in" atom ]
+            | "date" TEXT
+            | "time" TEXT [ "in" atom ]
+            | UNIT "between" sum "and" sum ;
 chance_tool = "random" sum ".." sum
             | "pick" "from" sum
             | "hash" sum ;
@@ -1087,6 +1176,8 @@ record      = "record" ( NEWLINE INDENT field { field } DEDENT | field { "," fie
 field       = NAME "=" value ;
 
 COMPARE     = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
+UNIT        = "second" | "seconds" | "minute" | "minutes" | "hour" | "hours" | "day" | "days"
+            | "week" | "weeks" | "month" | "months" | "year" | "years" ;
 TEXT        = '"' { character | escape | "{" value "}" } '"'
             | '"""' { character | escape | "{" value "}" } '"""' ;
 NUMBER      = digit { digit } [ "." digit { digit } ] ;

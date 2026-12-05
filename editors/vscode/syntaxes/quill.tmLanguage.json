@@ -26,6 +26,7 @@
     { "include": "#rule" },
     { "include": "#money" },
     { "include": "#chance" },
+    { "include": "#clock" },
     { "include": "#module" },
     { "include": "#permit" },
     { "include": "#ask-model" },
@@ -226,6 +227,26 @@
         {
           "match": "\\bpick\\b(?=[ \\t]+from\\b)",
           "name": "keyword.other.chance.quill"
+        }
+      ]
+    },
+    "clock": {
+      "patterns": [
+        {
+          "match": "\\b(today|now)\\b",
+          "name": "keyword.other.clock.quill"
+        },
+        {
+          "match": "\\b(date|time)\\b(?=[ \\t]+\")",
+          "name": "keyword.other.clock.quill"
+        },
+        {
+          "match": "(?<=\\d )(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)\\b",
+          "name": "keyword.other.clock.quill"
+        },
+        {
+          "match": "\\b(?:days|hours|minutes|seconds)[ \\t]+between\\b",
+          "name": "keyword.other.clock.quill"
         }
       ]
     },

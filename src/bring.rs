@@ -15,7 +15,7 @@ use crate::lexer::{self, Piece, Token, TokenKind};
 use crate::parser::{self, Program, Statement};
 
 /// Quill's own modules. `bring web` names one of these, not a file.
-pub const MODULES: [&str; 4] = ["web", "db", "ai", "http"];
+pub const MODULES: [&str; 5] = ["web", "db", "ai", "http", "math"];
 
 /// A file of the program, so problems can show its lines.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +52,24 @@ impl Loader {
         let main = self.parse(0)?;
         let mut statements = self.bring_all(0, &main)?;
         self.no_name_twice(&statements, &main.statements)?;
+        // Running the program serves every route it brings, so it says bring web too.
+        if !brings_web(&main) {
+            if let Some((route, span)) = statements.iter().find_map(route_of) {
+                return Err(vec![Diagnostic::new(
+                    span,
+                    format!(
+                        "{} writes {route}, and {} serves it, so {} needs bring web too.\n\
+                         The program you run says at its top that it serves requests. \
+                         Add bring web to {}.",
+                        self.files[span.file].path,
+                        self.name(0),
+                        self.name(0),
+                        self.name(0)
+                    ),
+                )
+                .suggest("bring web")]);
+            }
+        }
         statements.extend(main.statements);
         Ok(Program { statements })
     }
@@ -117,8 +135,23 @@ impl Loader {
             let nested = self.bring_all(index, &brought);
             self.open.pop();
             statements.extend(nested?);
+            let has_web = brings_web(&brought);
             for statement in brought.statements {
                 match statement {
+                    // A file of routes says itself that it serves requests.
+                    Statement::Function { .. } if !has_web && route_of(&statement).is_some() => {
+                        let (route, span) = route_of(&statement).unwrap_or_default();
+                        return Err(vec![Diagnostic::new(
+                            span,
+                            format!(
+                                "{} writes {route}, so it needs bring web at its top.\n\
+                                 Each file says what it uses, so a reader of this file sees \
+                                 that it serves requests.",
+                                self.files[index].path
+                            ),
+                        )
+                        .suggest("bring web")]);
+                    }
                     Statement::Function { .. } | Statement::Type { .. } => {
                         statements.push(statement)
                     }
@@ -273,6 +306,24 @@ impl Loader {
         let mut seen: HashMap<String, Span> = HashMap::new();
         let mut problems = Vec::new();
         for statement in brought.iter().chain(main) {
+            if let Some((route, span)) = route_of(statement) {
+                match seen.get(&route) {
+                    Some(first) if first.file != span.file => problems.push(Diagnostic::new(
+                        span,
+                        format!(
+                            "{route} is already written in {} on line {}.\n\
+                             Each method and path has one route, across every file the program \
+                             brings. Change the method or the path of one of them.",
+                            self.files[first.file].path, first.line
+                        ),
+                    )),
+                    Some(_) => {}
+                    None => {
+                        seen.insert(route, span);
+                    }
+                }
+                continue;
+            }
             let (name, span, word) = match statement {
                 Statement::Function {
                     name, name_span, ..
@@ -378,4 +429,21 @@ pub fn render(problems: &[Diagnostic], files: &[File]) -> String {
         text.push_str(&format!("\nQuill found {} problems.\n", problems.len()));
     }
     text
+}
+
+/// Whether a file writes `bring web`.
+fn brings_web(program: &Program) -> bool {
+    program.statements.iter().any(|statement| {
+        matches!(statement, Statement::Bring { target, quoted: false, .. } if target == "web")
+    })
+}
+
+/// `route GET /path` and where it is written, when the statement is a route.
+fn route_of(statement: &Statement) -> Option<(String, Span)> {
+    match statement {
+        Statement::Function {
+            name, name_span, ..
+        } if name.starts_with(parser::ROUTE) => Some((name.clone(), *name_span)),
+        _ => None,
+    }
 }

@@ -27,6 +27,8 @@ Did you mean:  say greeting
 3. **Why** it's a problem, in the next sentence.
 4. **Did you mean:** what Quill thinks you meant, when it can tell. Often you can copy it straight into your program.
 
+In a terminal, **Problem** and the `^^^` under the spot are red, and **Did you mean:** is green, so the parts stand out at a glance. The words are the same without color, which is what you get when the output goes to a file or another program, or when the setting `NO_COLOR` is set.
+
 ## Quill checks before it runs
 
 Before running anything, Quill reads your whole program and checks it. If it finds mistakes, it shows **all** of them and runs **nothing**, so a program never stops halfway through because of a typo on line 50:

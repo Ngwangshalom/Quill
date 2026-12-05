@@ -11,6 +11,8 @@
 //!   later example in the same chapter, so those can `bring billing`.
 //! - An ```` ```output ```` block right after an example is exactly what it
 //!   prints: what `say` shows, then any problem report.
+//! - The clock reads 10:00 UTC on Friday 4 December 2026 (`QUILL_NOW`), so examples
+//!   with `today` and `now` print the same every time.
 //!
 //! After an intended change to Quill's output, refresh the output blocks with
 //!
@@ -77,6 +79,8 @@ fn every_example_in_the_book_works() {
                 .args(["run", &example.file_name])
                 .current_dir(&dir)
                 .env("QUILL_NO_EDITOR_SETUP", "1")
+                // Examples with `today` and `now` print the same every time.
+                .env("QUILL_NOW", "2026-12-04T10:00:00Z")
                 .output()
                 .expect("quill should start");
             let printed = format!(

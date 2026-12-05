@@ -79,10 +79,15 @@ impl Decimal {
         Ok(Decimal { units, scale })
     }
 
+    /// Exact when the answer fits in 38 digits. When it doesn't, but has more than
+    /// `DIVISION_DIGITS` digits after the point, those are rounded half to even, as
+    /// dividing does: `sin(x) * sin(x) * cos(y)` keeps 20 places instead of stopping.
     pub fn checked_mul(self, other: Decimal) -> Result<Decimal, MathError> {
         let (a, b) = (self.trimmed(), other.trimmed());
-        let units = a.units.checked_mul(b.units).ok_or(MathError::TooLarge)?;
         let scale = a.scale + b.scale;
+        let Some(units) = a.units.checked_mul(b.units) else {
+            return wide_product(a.units, b.units, scale);
+        };
         // Keep the precision people wrote: 0.10 * 3 is 0.30, not 0.3.
         let wanted = self.scale.max(other.scale);
         Decimal { units, scale }.with_scale_at_least(wanted)
@@ -154,6 +159,12 @@ impl Decimal {
                 self.units.div_euclid(divisor) + i128::from(self.units.rem_euclid(divisor) != 0)
             }
             Rounding::Down => self.units.div_euclid(divisor),
+            // The divisor is a power of ten, so half of it is exact: 10.125 + 0.005 = 10.13.
+            Rounding::HalfUp => self
+                .units
+                .checked_add(divisor / 2)
+                .ok_or(MathError::TooLarge)?
+                .div_euclid(divisor),
         };
         Ok(Decimal {
             units,
@@ -224,6 +235,9 @@ pub enum Rounding {
     Up,
     /// To the next smaller value.
     Down,
+    /// To the nearest value. Exactly half goes to the larger value, like JavaScript's
+    /// `Math.round`: 2.5 becomes 3, and -2.5 becomes -2.
+    HalfUp,
 }
 
 /// How many digits a currency's smallest unit has. Most have cents (2). Some, like the
@@ -296,6 +310,66 @@ fn align(a: Decimal, b: Decimal) -> Result<(i128, i128, u32), MathError> {
     Ok((widen(a)?, widen(b)?, scale))
 }
 
+/// `left * right / 10^scale`, worked out in 256 bits and rounded half to even to the
+/// most digits after the point, up to `DIVISION_DIGITS`, that fit in a Quill number.
+fn wide_product(left: i128, right: i128, scale: u32) -> Result<Decimal, MathError> {
+    let negative = (left < 0) != (right < 0);
+    let product = multiply_wide(left.unsigned_abs(), right.unsigned_abs());
+    for digits in (0..=DIVISION_DIGITS.min(scale)).rev() {
+        let mut value = product;
+        let (mut last, mut sticky) = (0, false);
+        for _ in 0..scale - digits {
+            sticky |= last != 0;
+            last = divide_by_ten(&mut value);
+        }
+        if value[2] != 0 || value[3] != 0 {
+            continue;
+        }
+        let mut units = (u128::from(value[1]) << 64) | u128::from(value[0]);
+        if last > 5 || (last == 5 && (sticky || units % 2 == 1)) {
+            units += 1;
+        }
+        let Ok(units) = i128::try_from(units) else {
+            continue;
+        };
+        let units = if negative { -units } else { units };
+        return Ok(Decimal {
+            units,
+            scale: digits,
+        }
+        .trimmed());
+    }
+    Err(MathError::TooLarge)
+}
+
+/// `a * b` as four 64-bit limbs, the lowest first.
+fn multiply_wide(a: u128, b: u128) -> [u64; 4] {
+    let a = [a as u64, (a >> 64) as u64];
+    let b = [b as u64, (b >> 64) as u64];
+    let mut out = [0u64; 4];
+    for (i, &x) in a.iter().enumerate() {
+        let mut carry: u128 = 0;
+        for (j, &y) in b.iter().enumerate() {
+            let sum = u128::from(out[i + j]) + u128::from(x) * u128::from(y) + carry;
+            out[i + j] = sum as u64;
+            carry = sum >> 64;
+        }
+        out[i + 2] = carry as u64;
+    }
+    out
+}
+
+/// Divides the limbs by ten in place and gives back the remainder.
+fn divide_by_ten(value: &mut [u64; 4]) -> u8 {
+    let mut rest: u128 = 0;
+    for limb in value.iter_mut().rev() {
+        let current = (rest << 64) | u128::from(*limb);
+        *limb = (current / 10) as u64;
+        rest = current % 10;
+    }
+    rest as u8
+}
+
 fn pow10(exponent: u32) -> Option<i128> {
     10i128.checked_pow(exponent)
 }
@@ -338,6 +412,27 @@ mod tests {
     }
 
     #[test]
+    fn a_long_product_keeps_twenty_places() {
+        let x = d("0.123456789012345");
+        let product = x
+            .checked_mul(x)
+            .unwrap()
+            .checked_mul(x)
+            .unwrap()
+            .checked_mul(x)
+            .unwrap();
+        // x * x * x needs 45 places, so it keeps 20; times x again is exact.
+        assert_eq!(product.to_string(), "0.00023230572289117642340707549198185");
+        assert_eq!(
+            d("-0.123456789012345").checked_mul(x).unwrap().to_string(),
+            "-0.015241578753238669120562399025"
+        );
+        let big = d("99999999999999999999");
+        assert_eq!(big.checked_mul(big), Err(MathError::TooLarge));
+        assert_eq!(d("2.5").checked_mul(d("4")).unwrap().to_string(), "10.0");
+    }
+
+    #[test]
     fn rounding_follows_its_rule() {
         let round = |x: &str, places, rule| d(x).round_to(places, rule).unwrap().to_string();
         assert_eq!(round("10.125", 2, Rounding::Nearest), "10.12");
@@ -347,6 +442,12 @@ mod tests {
         assert_eq!(round("-2.1", 0, Rounding::Up), "-2");
         assert_eq!(round("-2.1", 0, Rounding::Down), "-3");
         assert_eq!(round("10.1", 2, Rounding::Nearest), "10.10");
+        assert_eq!(round("10.125", 2, Rounding::HalfUp), "10.13");
+        assert_eq!(round("10.124", 2, Rounding::HalfUp), "10.12");
+        assert_eq!(round("1234.5", 0, Rounding::HalfUp), "1235");
+        assert_eq!(round("2.5", 0, Rounding::HalfUp), "3");
+        assert_eq!(round("-2.5", 0, Rounding::HalfUp), "-2");
+        assert_eq!(round("-2.51", 0, Rounding::HalfUp), "-3");
     }
 
     #[test]

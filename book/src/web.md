@@ -12,7 +12,7 @@ route GET "/hello/{name}"
 Run it with `quill run hello.quill`, and Quill answers:
 
 ```text
-Serving 1 routes on http://localhost:8080. Press Ctrl+C to stop.
+Serving 1 route on http://localhost:8080. Press Ctrl+C to stop.
 ```
 
 Open `http://localhost:8080/hello/Amina` in a browser, and the page says `Hello, Amina!`.
@@ -173,17 +173,74 @@ route POST "/quote"
 
 The lines outside routes run once, when the program starts. Then Quill serves the routes.
 
+## A service in several files
+
+One file is fine for a few routes. A real service has many, and they're easier to find when each part of the business has its own folder with three files:
+
+- `types.quill` says what the data looks like.
+- `rules.quill` holds the decisions, as functions with their own tests.
+- `routes.quill` reads requests, calls the rules, and responds.
+
+```text
+server.quill
+bookings/
+  types.quill
+  rules.quill
+  routes.quill
+```
+
+```quill,ignore,file=bookings/types.quill
+type Booking
+  venue: text
+  guests: number where 1..500
+```
+
+```quill,ignore,file=bookings/rules.quill
+bring "types.quill"
+
+--- example: seats_left(Booking venue = "Hall", guests = 120) == 380
+fn seats_left(booking: Booking) -> number
+  return 500 - booking.guests
+```
+
+```quill,ignore,file=bookings/routes.quill
+bring web
+bring "rules.quill"
+
+route POST "/bookings"
+  booking = request.body as Booking
+    on Invalid -> respond 400, "That isn't a booking."
+  respond 201, record seats_left = seats_left(booking)
+```
+
+```quill,ignore,file=server.quill
+bring web
+bring "bookings/routes.quill"
+allow origin "https://kopsala.app"
+
+route GET "/health"
+  respond 200, "ok"
+```
+
+`quill run server.quill` serves every route: `/health` from `server.quill`, and `/bookings` from `bookings/routes.quill`. `quill test bookings` runs the examples in the rules.
+
+Three things to know:
+
+- **Each file that writes `route` says `bring web`**, and so does the file you run. A reader of any file sees that it serves requests.
+- **Permits and `allow origin` stay in the file you run.** A brought file can't give itself permits, so everything the service may touch is listed in one place.
+- **Each method and path has one route**, across every file. Two `route GET "/health"` lines are a mistake, and Quill names the file of the first.
+
 ## Growing your service
 
 A first service fits in one file. As it grows, add one idea at a time, in this order:
 
 1. **Rules in functions.** Work out prices, checks and decisions in plain `fn`s, and prove them with `--- example:` lines ([Testing](testing.md)). A route then only reads the request, calls a function, and responds.
-2. **Split into files.** Move the types and functions into their own files and [bring](bring.md) them in. Keep `bring web` and the routes in the file you run.
+2. **Split into files.** Give each part of the business a folder with its types, rules and routes, as [above](#a-service-in-several-files), and [bring](bring.md) them into the file you run.
 3. **Files and settings.** Read a config file or a secret with [permits](permits.md). The permits go in the file you run, never in a brought file.
 4. **Other services.** Call a payment service or a rates API with [`bring http`](http.md).
 5. **AI.** Ask a model with [`bring ai`](ai.md), and read its answer as a type with `ask ... as Review`, the same way a request body is read with `as`.
 
-Quill doesn't have a database yet; `bring db` is coming. Until then, a service keeps its data only while it runs, or in files it writes with `write_file`.
+A service keeps its data only while it runs, unless it saves it somewhere. The next chapter, [Saving Data in a Database](database.md), shows how to keep it in a SQLite database with `bring db`, and [Putting It Online](online.md) shows how to serve it to the world.
 
 ## Common mistakes
 

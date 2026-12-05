@@ -70,6 +70,14 @@ contexts:
       scope: keyword.other.chance.quill
     - match: '\bpick\b(?=[ \t]+from\b)'
       scope: keyword.other.chance.quill
+    - match: '\b(today|now)\b'
+      scope: keyword.other.clock.quill
+    - match: '\b(date|time)\b(?=[ \t]+")'
+      scope: keyword.other.clock.quill
+    - match: '(?<=\d )(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)\b'
+      scope: keyword.other.clock.quill
+    - match: '\b(?:days|hours|minutes|seconds)[ \t]+between\b'
+      scope: keyword.other.clock.quill
     - match: '\b(bring|route|respond)\b'
       scope: keyword.other.module.quill
     - match: '\b(permit|allow)\b'

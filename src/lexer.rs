@@ -81,6 +81,10 @@ pub enum TokenKind {
     Split,
     /// `convert 100 USD to EUR at 0.92`, with the rate written.
     Convert,
+    /// `today`, or `today in "Asia/Dubai"`: the date now.
+    Today,
+    /// `now`, or `now in "Asia/Dubai"`: the time now.
+    Now,
     True,
     False,
     And,
@@ -219,6 +223,8 @@ impl fmt::Display for TokenKind {
             TokenKind::Round => "round",
             TokenKind::Split => "split",
             TokenKind::Convert => "convert",
+            TokenKind::Today => "today",
+            TokenKind::Now => "now",
             TokenKind::True => "true",
             TokenKind::False => "false",
             TokenKind::And => "and",
@@ -808,6 +814,8 @@ impl Lexer {
             "round" => TokenKind::Round,
             "split" => TokenKind::Split,
             "convert" => TokenKind::Convert,
+            "today" => TokenKind::Today,
+            "now" => TokenKind::Now,
             "true" => TokenKind::True,
             "false" => TokenKind::False,
             "and" => TokenKind::And,

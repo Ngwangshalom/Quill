@@ -162,6 +162,18 @@ bring http talks to web services. The host needs a permit:
     on NetworkDown -> say \"offline\"
   say answer.status
 
+bring db keeps data in a SQLite file. :name in the SQL is filled from a record,
+and as checks the rows against a type:
+
+  bring db
+  permit read \"data\"
+  permit write \"data\"
+  added = change(\"data/shop.db\", \"insert into bookings (venue) values (:venue)\", hall)
+    on DatabaseFailed -> 0
+  rows = query(\"data/shop.db\", \"select venue from bookings\") as list of Booking
+    on DatabaseFailed -> say \"the database is busy\"
+    on Invalid -> say \"a row that isn't a Booking\"
+
 as reads JSON text as a kind, and json writes a value as JSON:
 
   booking = body as Booking
@@ -191,8 +203,24 @@ is a mistake. Money never loses a cent:
 
   say split 100 USD into 3              -- 33.34 USD, 33.33 USD, 33.33 USD
   say round 10.125 USD to cents         -- 10.12 USD, half to even
+  say round half up 12.345 AED to cents -- 12.35 AED, like Math.round
   say 20% of 500 USD                    -- 100 USD
   say convert 100 USD to EUR at 0.92    -- 92 EUR, at the rate you write
+
+bring math adds sqrt, sin, cos, tan, asin, acos, atan2 and radians:
+
+  bring math
+  say sqrt(3 * 3 + 4 * 4)               -- 5
+  say sin(radians(30))                  -- 0.5
+
+today and now are the date and time now, in UTC or in a zone you name. A
+duration moves them, and between counts the days or hours from one to another:
+
+  say now in \"Asia/Dubai\"
+  show = time \"2026-12-05 20:00\" in \"Asia/Dubai\"
+  say show - 2 hours                    -- 2026-12-05 18:00 Asia/Dubai
+  say days between today and show.date
+  say show.weekday                      -- Saturday
 
 maybe means the answer might be missing:
 
@@ -437,7 +465,10 @@ fn finish_files(result: Result<(), Vec<Diagnostic>>, files: &[quill::bring::File
     let Err(problems) = result else {
         return ExitCode::SUCCESS;
     };
-    eprint!("{}", quill::bring::render(&problems, files));
+    eprint!(
+        "{}",
+        quill::diagnostic::for_stderr(&quill::bring::render(&problems, files))
+    );
     ExitCode::FAILURE
 }
 
@@ -490,7 +521,10 @@ fn test(target: Option<&str>) -> ExitCode {
         match compiled {
             Err(problems) => {
                 eprintln!("{shown}");
-                eprint!("{}", quill::bring::render(&problems, &brought));
+                eprint!(
+                    "{}",
+                    quill::diagnostic::for_stderr(&quill::bring::render(&problems, &brought))
+                );
                 failed += 1;
             }
             Ok(chunk) => {
@@ -506,7 +540,13 @@ fn test(target: Option<&str>) -> ExitCode {
                     }
                     Err(problem) => {
                         eprintln!("{shown}");
-                        eprint!("{}", quill::bring::render(&[problem], &brought));
+                        eprint!(
+                            "{}",
+                            quill::diagnostic::for_stderr(&quill::bring::render(
+                                &[problem],
+                                &brought
+                            ))
+                        );
                         failed += 1;
                     }
                 }
@@ -819,7 +859,7 @@ fn finish(path: &str, source: &str, result: Result<(), Vec<Diagnostic>>) -> Exit
     if problems.len() > 1 {
         let _ = write!(report, "\nQuill found {} problems.\n", problems.len());
     }
-    eprint!("{report}");
+    eprint!("{}", quill::diagnostic::for_stderr(&report));
     ExitCode::FAILURE
 }
 
@@ -876,10 +916,11 @@ fn note(message: &str, colored: bool) -> String {
 
 /// Reports a problem that isn't tied to a line of code.
 fn fail(message: String, suggestion: Option<String>) {
-    eprintln!("Problem: {message}");
+    let mut report = format!("Problem: {message}\n");
     if let Some(suggestion) = suggestion {
-        eprintln!("\nDid you mean:  {suggestion}");
+        report.push_str(&format!("\nDid you mean:  {suggestion}\n"));
     }
+    eprint!("{}", quill::diagnostic::for_stderr(&report));
 }
 
 #[cfg(test)]

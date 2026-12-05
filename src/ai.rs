@@ -250,6 +250,11 @@ fn schema(shape: &Shape) -> Json {
         Shape::Money(code) => {
             json!({"type": "number", "description": format!("an amount in {code}")})
         }
+        Shape::Date => json!({"type": "string", "description": "a date, like 2026-12-04"}),
+        Shape::Time => json!({
+            "type": "string",
+            "description": "a time with its offset, like 2026-12-04T18:30:00+04:00"
+        }),
         Shape::Maybe(inner) => json!({"anyOf": [schema(inner), {"type": "null"}]}),
         Shape::List(item) => json!({"type": "array", "items": schema(item)}),
         Shape::Record(fields) => {

@@ -23,6 +23,7 @@
 
 use std::fmt;
 
+use crate::clock::{Part as ClockPart, Unit};
 use crate::decimal::{Decimal, Rounding};
 use crate::diagnostic::{closest_match, Diagnostic, Span};
 use crate::lexer::{Piece, Token, TokenKind};
@@ -245,6 +246,10 @@ pub enum SigKind {
     Maybe(Box<SigKind>),
     /// A record with the fields of a `type`, written by its name: `Booking`.
     Named(String),
+    /// A day on the calendar, written `date`.
+    Date,
+    /// A moment in a time zone, written `time`.
+    Time,
 }
 
 impl SigKind {
@@ -258,6 +263,8 @@ impl SigKind {
             SigKind::Money(code) => code.clone(),
             SigKind::Maybe(inner) => format!("maybe {}", inner.written()),
             SigKind::Named(name) => name.clone(),
+            SigKind::Date => "date".to_string(),
+            SigKind::Time => "time".to_string(),
         }
     }
 }
@@ -761,6 +768,14 @@ pub enum ExprKind {
         value: Box<Expr>,
         word_span: Span,
     },
+    /// Dates and times: `today`, `now in "Asia/Dubai"`, `date "2026-12-04"`,
+    /// `time "2026-12-04 18:30" in "Asia/Dubai"`, `3 days`, `days between a and b`,
+    /// and `moment in "Europe/London"`. `args` are the values, in the order written.
+    Clock {
+        part: ClockPart,
+        args: Vec<Expr>,
+        word_span: Span,
+    },
 }
 
 /// What a text tool does.
@@ -989,6 +1004,11 @@ impl Expr {
             }
             ExprKind::PickFrom { list, .. } => list.collect_names(names),
             ExprKind::Hash { value, .. } => value.collect_names(names),
+            ExprKind::Clock { args, .. } => {
+                for arg in args {
+                    arg.collect_names(names);
+                }
+            }
             ExprKind::GetWith { source, .. } => source.collect_names(names),
             ExprKind::Where {
                 list, condition, ..
@@ -1093,6 +1113,7 @@ impl fmt::Display for Expr {
                     Rounding::Nearest => {}
                     Rounding::Up => write!(f, "up ")?,
                     Rounding::Down => write!(f, "down ")?,
+                    Rounding::HalfUp => write!(f, "half up ")?,
                 }
                 write!(f, "{value}")?;
                 match to {
@@ -1197,6 +1218,32 @@ impl fmt::Display for Expr {
             ExprKind::Random { low, high, .. } => write!(f, "random {low}..{high}"),
             ExprKind::PickFrom { list, .. } => write!(f, "pick from {list}"),
             ExprKind::Hash { value, .. } => write!(f, "hash {value}"),
+            ExprKind::Clock { part, args, .. } => {
+                let arg = |at: usize| args.get(at).map(ToString::to_string).unwrap_or_default();
+                match part {
+                    ClockPart::Today | ClockPart::Now => {
+                        let word = if *part == ClockPart::Today {
+                            "today"
+                        } else {
+                            "now"
+                        };
+                        match args.first() {
+                            Some(zone) => write!(f, "{word} in {zone}"),
+                            None => write!(f, "{word}"),
+                        }
+                    }
+                    ClockPart::Date => write!(f, "date {}", arg(0)),
+                    ClockPart::Time => match args.get(1) {
+                        Some(zone) => write!(f, "time {} in {zone}", arg(0)),
+                        None => write!(f, "time {}", arg(0)),
+                    },
+                    ClockPart::Duration(unit) => write!(f, "{} {}", arg(0), unit.word(2)),
+                    ClockPart::Between(unit) => {
+                        write!(f, "{} between {} and {}", unit.word(2), arg(0), arg(1))
+                    }
+                    ClockPart::InZone => write!(f, "{} in {}", arg(0), arg(1)),
+                }
+            }
         }
     }
 }
@@ -1322,6 +1369,7 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         in_function: false,
         asking: false,
         in_route: false,
+        no_zone: false,
     };
     loop {
         match parser.peek().kind {
@@ -1369,6 +1417,9 @@ struct Parser<'a> {
     asking: bool,
     /// `true` while reading the lines under a `route`.
     in_route: bool,
+    /// `true` while reading the new text of `replace ... with NEW in TEXT`, so its
+    /// `in` belongs to the `replace`, not to a time zone.
+    no_zone: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -1411,6 +1462,11 @@ impl<'a> Parser<'a> {
 
     fn statement(&mut self) -> Result<Statement, Diagnostic> {
         let token = self.peek();
+        if self.peek_at(1).kind == TokenKind::Equals {
+            if let Some(word) = reserved_word(&token.kind) {
+                return Err(reserved_name(token.span(), &word));
+            }
+        }
         match &token.kind {
             TokenKind::Say => self.say(),
             TokenKind::Check => self.check_statement(false),
@@ -1756,6 +1812,9 @@ impl<'a> Parser<'a> {
         };
         let TokenKind::Identifier(name) = &self.peek().kind else {
             let found = self.peek();
+            if let Some(reserved) = reserved_word(&found.kind) {
+                return Err(reserved_name(found.span(), &reserved));
+            }
             let span = if self.at_end_of_line() {
                 keyword.span()
             } else {
@@ -2872,6 +2931,14 @@ impl<'a> Parser<'a> {
                 self.advance();
                 SigKind::Number
             }
+            TokenKind::Identifier(name) if name == "date" => {
+                self.advance();
+                SigKind::Date
+            }
+            TokenKind::Identifier(name) if name == "time" => {
+                self.advance();
+                SigKind::Time
+            }
             TokenKind::True
                 if self.peek_at(1).kind == TokenKind::Slash
                     && matches!(self.peek_at(2).kind, TokenKind::False) =>
@@ -3485,12 +3552,16 @@ impl<'a> Parser<'a> {
                 (first, vec![with])
             }
             TextTool::Replace => {
+                let saved = self.no_zone;
+                self.no_zone = true;
                 let new = self.expect_text_word(
                     TokenKind::With,
                     "with",
                     format!("replace {first} needs with and the new text, then in and the text to change.\nreplace \"-\" with \" \" in code changes every - in code to a space."),
                     format!("replace {first} with \" \" in code"),
-                )?;
+                );
+                self.no_zone = saved;
+                let new = new?;
                 let text = self.expect_text_word(
                     TokenKind::In,
                     "in",
@@ -3627,6 +3698,119 @@ impl<'a> Parser<'a> {
     }
 
     /// `hash secret`: SHA-256 of the text as hex.
+    /// `today` or `now`, with `in ZONE` for the date or time in that zone.
+    fn today_or_now(&mut self, part: ClockPart) -> Result<Expr, Diagnostic> {
+        let keyword = self.advance().clone();
+        let keyword_word = if part == ClockPart::Today {
+            "today"
+        } else {
+            "now"
+        };
+        let mut args = Vec::new();
+        let mut span = keyword.span();
+        if self.peek().kind == TokenKind::In {
+            let word = self.advance().clone();
+            if !starts_value(&self.peek().kind) {
+                return Err(Diagnostic::new(
+                    word.span(),
+                    format!(
+                        "in needs the name of a time zone after it.\n\
+                         {keyword_word} in \"Asia/Dubai\" is the {} in Dubai.",
+                        if part == ClockPart::Today {
+                            "date"
+                        } else {
+                            "time"
+                        }
+                    ),
+                )
+                .suggest(format!("{keyword_word} in \"Asia/Dubai\"")));
+            }
+            let zone = self.unary_value()?;
+            span = cover(span, zone.span);
+            args.push(zone);
+        }
+        Ok(Expr {
+            span,
+            kind: ExprKind::Clock {
+                part,
+                args,
+                word_span: keyword.span(),
+            },
+        })
+    }
+
+    /// `date "2026-12-04"`, `time "2026-12-04 18:30"`, or `time "..." in "Asia/Dubai"`.
+    fn clock_literal(&mut self) -> Result<Expr, Diagnostic> {
+        let keyword = self.advance().clone();
+        let is_time = is_word(&keyword, "time");
+        let saved = self.no_zone;
+        self.no_zone = true;
+        let text = self.unary_value();
+        self.no_zone = saved;
+        let text = text?;
+        let mut span = cover(keyword.span(), text.span);
+        let mut args = vec![text];
+        if is_time && self.peek().kind == TokenKind::In && starts_value(&self.peek_at(1).kind) {
+            self.advance();
+            let zone = self.unary_value()?;
+            span = cover(span, zone.span);
+            args.push(zone);
+        }
+        Ok(Expr {
+            span,
+            kind: ExprKind::Clock {
+                part: if is_time {
+                    ClockPart::Time
+                } else {
+                    ClockPart::Date
+                },
+                args,
+                word_span: keyword.span(),
+            },
+        })
+    }
+
+    /// `days between start and end`: how many whole days from one to the other.
+    fn between_expr(&mut self) -> Result<Expr, Diagnostic> {
+        let unit_token = self.advance().clone();
+        let TokenKind::Identifier(word) = unit_token.kind.clone() else {
+            unreachable!("between_expr starts at a unit word");
+        };
+        let unit = Unit::from_word(&word).unwrap_or(Unit::Day);
+        self.advance(); // between
+        let from = self.sum()?;
+        if self.peek().kind != TokenKind::And {
+            return Err(Diagnostic::new(
+                self.peek().span(),
+                format!(
+                    "{word} between needs and between the two values.\n\
+                     {word} between start and end counts from start to end."
+                ),
+            )
+            .suggest(format!("{word} between {from} and end")));
+        }
+        self.advance();
+        let to = self.sum()?;
+        if !unit.counts_between() {
+            return Err(Diagnostic::new(
+                unit_token.span(),
+                format!(
+                    "Quill counts days, hours, minutes or seconds between two values, not {word}.\n\
+                     A month or a year has no fixed length. Count the days instead."
+                ),
+            )
+            .suggest(format!("days between {from} and {to}")));
+        }
+        Ok(Expr {
+            span: cover(unit_token.span(), to.span),
+            kind: ExprKind::Clock {
+                part: ClockPart::Between(unit),
+                args: vec![from, to],
+                word_span: unit_token.span(),
+            },
+        })
+    }
+
     fn hash_expr(&mut self) -> Result<Expr, Diagnostic> {
         let keyword = self.advance().clone();
         if !starts_value(&self.peek().kind) {
@@ -3876,6 +4060,32 @@ impl<'a> Parser<'a> {
                         },
                     };
                 }
+                // `3 days`: a count and its unit.
+                TokenKind::Identifier(ref word) if Unit::from_word(word).is_some() => {
+                    let unit = Unit::from_word(word).unwrap_or(Unit::Day);
+                    let word_token = self.advance().clone();
+                    expr = Expr {
+                        span: cover(expr.span, word_token.span()),
+                        kind: ExprKind::Clock {
+                            part: ClockPart::Duration(unit),
+                            args: vec![expr],
+                            word_span: word_token.span(),
+                        },
+                    };
+                }
+                // `moment in "Europe/London"`: the same moment, shown in another zone.
+                TokenKind::In if !self.no_zone && starts_value(&self.peek_at(1).kind) => {
+                    let word = self.advance().clone();
+                    let zone = self.unary_value()?;
+                    expr = Expr {
+                        span: cover(expr.span, zone.span),
+                        kind: ExprKind::Clock {
+                            part: ClockPart::InZone,
+                            args: vec![expr, zone],
+                            word_span: word.span(),
+                        },
+                    };
+                }
                 TokenKind::LeftParen => {
                     let ExprKind::Name(name) = expr.kind.clone() else {
                         return Err(Diagnostic::new(
@@ -3999,6 +4209,22 @@ impl<'a> Parser<'a> {
                     && !is_call_after_word(self.peek(), self.peek_at(1), "hash") =>
             {
                 return self.hash_expr();
+            }
+            TokenKind::Today => return self.today_or_now(ClockPart::Today),
+            TokenKind::Now => return self.today_or_now(ClockPart::Now),
+            TokenKind::Identifier(name)
+                if (name == "date" || name == "time")
+                    && matches!(
+                        self.peek_at(1).kind,
+                        TokenKind::Text(_) | TokenKind::Template(_)
+                    ) =>
+            {
+                return self.clock_literal();
+            }
+            TokenKind::Identifier(name)
+                if Unit::from_word(name).is_some() && is_word(self.peek_at(1), "between") =>
+            {
+                return self.between_expr();
             }
             TokenKind::Identifier(name) => ExprKind::Name(name.clone()),
             TokenKind::List => return self.list_expr(),
@@ -4293,10 +4519,15 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// `round total to cents`, `round up x to 2 places`, `round down x`, or `round x`.
+    /// `round total to cents`, `round up x to 2 places`, `round down x`,
+    /// `round half up fee to cents`, or `round x`.
     fn round_expr(&mut self) -> Result<Expr, Diagnostic> {
         let keyword = self.advance().clone();
-        let rule = if is_word(self.peek(), "up") {
+        let rule = if is_word(self.peek(), "half") && is_word(self.peek_at(1), "up") {
+            self.advance();
+            self.advance();
+            Rounding::HalfUp
+        } else if is_word(self.peek(), "up") {
             self.advance();
             Rounding::Up
         } else if is_word(self.peek(), "down") {
@@ -4837,7 +5068,8 @@ impl<'a> Parser<'a> {
                         kind: ExprKind::Money { amount, currency },
                     });
                 }
-                if currency_letters(name) {
+                // `1 day` is a duration, read after the number; not a currency.
+                if currency_letters(name) && Unit::from_word(name).is_none() {
                     let code = name.to_uppercase();
                     return Err(Diagnostic::new(
                         next.span(),
@@ -5237,6 +5469,7 @@ fn template(pieces: &[Piece]) -> Result<Vec<Part>, Diagnostic> {
                     in_function: false,
                     asking: false,
                     in_route: false,
+                    no_zone: false,
                 };
                 let value = parser.expression()?;
                 let next = parser.peek();
@@ -5282,6 +5515,37 @@ fn logic(op: Logic, left: Expr, right: Expr, op_span: Span) -> Expr {
 }
 
 /// Whether a token can be the first token of a value.
+/// The word, when `kind` is one of Quill's own words like `today` or `round`.
+fn reserved_word(kind: &TokenKind) -> Option<String> {
+    if matches!(
+        kind,
+        TokenKind::Identifier(_)
+            | TokenKind::Text(_)
+            | TokenKind::Template(_)
+            | TokenKind::Number(_)
+    ) {
+        return None;
+    }
+    let word = kind.to_string();
+    (!word.is_empty() && word.chars().all(|c| c.is_ascii_lowercase())).then_some(word)
+}
+
+/// `today = 3`: one of Quill's own words used as a name.
+fn reserved_name(span: Span, word: &str) -> Diagnostic {
+    let example = match word {
+        "today" => "start_date",
+        "now" => "started",
+        _ => "my_value",
+    };
+    Diagnostic::new(
+        span,
+        format!(
+            "{word} is one of Quill's own words, so it can't name a value.\n\
+             Give the value a name that says what it holds, like {example}."
+        ),
+    )
+}
+
 fn starts_value(kind: &TokenKind) -> bool {
     matches!(
         kind,
@@ -5305,6 +5569,8 @@ fn starts_value(kind: &TokenKind) -> bool {
             | TokenKind::Split
             | TokenKind::Convert
             | TokenKind::Ask
+            | TokenKind::Today
+            | TokenKind::Now
     )
 }
 
@@ -5368,7 +5634,8 @@ fn contains_record(statement: &Statement) -> bool {
         | Statement::Fail { .. } => false,
         Statement::Seed { value, .. } => contains_record_expr(value),
         Statement::Return { value, .. } => value.as_ref().is_some_and(contains_record_expr),
-        Statement::Call { args, .. } => args.iter().any(contains_record_expr),
+        // Brackets close a call, so a record inside them can't end with an indented block.
+        Statement::Call { .. } => false,
     }
 }
 
@@ -5380,6 +5647,7 @@ fn contains_record_expr(expr: &Expr) -> bool {
             contains_record_expr(list) || contains_record_expr(index)
         }
         ExprKind::Field { record, .. } => contains_record_expr(record),
+        ExprKind::Clock { args, .. } => args.iter().any(contains_record_expr),
         ExprKind::Sum { list, .. }
         | ExprKind::Get { list, .. }
         | ExprKind::Count { list, .. }
@@ -5410,7 +5678,12 @@ fn contains_record_expr(expr: &Expr) -> bool {
         ExprKind::Where {
             list, condition, ..
         } => contains_record_expr(list) || contains_record_expr(condition),
-        ExprKind::Call { args, .. } => args.iter().any(contains_record_expr),
+        // `body as Booking` and `ask "..."` have no brackets. A call with brackets is
+        // closed by them, so a record inside can't end with an indented block.
+        ExprKind::Call { name, args, .. } if name.starts_with(AS) || name.starts_with(ASK) => {
+            args.iter().any(contains_record_expr)
+        }
+        ExprKind::Call { .. } => false,
         ExprKind::Negate(inner) | ExprKind::Not(inner) | ExprKind::Group(inner) => {
             contains_record_expr(inner)
         }
@@ -6178,6 +6451,29 @@ mod tests {
             "round up total * 2 to cents"
         );
         assert_eq!(shown("say round x to 2 places\n"), "round x to 2 places");
+        assert_eq!(
+            shown("say round half up fee to cents\n"),
+            "round half up fee to cents"
+        );
+        assert_eq!(shown("say round half\n"), "round half");
+        assert_eq!(
+            shown("say today in \"Asia/Dubai\"\n"),
+            "today in \"Asia/Dubai\""
+        );
+        assert_eq!(
+            shown("say time \"2026-12-04 18:30\" in z\n"),
+            "time \"2026-12-04 18:30\" in z"
+        );
+        assert_eq!(shown("say start + n days\n"), "start + n days");
+        assert_eq!(
+            shown("say days between a and b + 1 day\n"),
+            "days between a and b + 1 days"
+        );
+        assert_eq!(shown("say now in zone\n"), "now in zone");
+        let reserved = parse_source("var now = 3\n").unwrap_err();
+        assert!(reserved
+            .message
+            .starts_with("now is one of Quill's own words"));
         assert_eq!(shown("say split 100 USD into 3\n"), "split 100 USD into 3");
         assert_eq!(
             shown("say split fee by list 70, 30\n"),

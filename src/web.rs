@@ -288,8 +288,9 @@ pub fn serve(chunk: &Chunk, port: u16, files: &[File]) -> Result<(), String> {
         format!("Quill couldn't serve on port {port}: {err}.\n{hint}")
     })?;
     println!(
-        "Serving {} routes on http://localhost:{port}. Press Ctrl+C to stop.",
-        routes.len()
+        "Serving {} {} on http://localhost:{port}. Press Ctrl+C to stop.",
+        routes.len(),
+        if routes.len() == 1 { "route" } else { "routes" }
     );
     let _ = std::io::stdout().flush();
     let log = Mutex::new(std::io::stdout());

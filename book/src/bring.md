@@ -33,7 +33,7 @@ Amina pays 100 USD
 
 ## What a brought file holds
 
-A brought file holds **functions and types**: the pieces other files use. It can also bring files of its own.
+A brought file holds **functions and types**: the pieces other files use. It can also bring files of its own, and hold the `route`s of a [web service](web.md#a-service-in-several-files).
 
 Its tests stay with it. The `--- example:` above `deposit` runs when you test `billing.quill` with `quill test billing.quill`, not every time `app.quill` runs. That way each file proves itself, and a program that brings it doesn't repeat that work.
 

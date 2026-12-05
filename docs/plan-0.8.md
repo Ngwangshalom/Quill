@@ -44,7 +44,7 @@ name the right file; the book test harness supports `quill,part,file=NAME` block
 
 ## Still to do
 
-1. **Stage 9: database (`bring db`), SQLite only**, built into the binary
+1. ~~**Stage 9: database (`bring db`), SQLite only**~~ Done (Unreleased, 5 Dec 2026): `query(file, sql, values)` gives JSON text read with `as list of T`, `change(file, sql, values)` gives the rows changed, values bound by `:name`, `DatabaseFailed`; book `database.md`, spec §8.18., built into the binary
    (`rusqlite` with the bundled feature). Planned shape: save and find records of a
    type, and reuse `where` for queries, e.g. `bookings where paid == false`. Needs a
    `permit` for the database file. Book chapter, spec §8.18, tests, colors.
@@ -52,21 +52,21 @@ name the right file; the book test harness supports `quill,part,file=NAME` block
    list, and `allow origin`.
 3. ~~**A server ready for production.**~~ Done (Unreleased): 32 workers, 1 MB → 413,
    one log line per request without the query.
-4. **Routes in brought files, made official.** They already work (a brought
+4. ~~**Routes in brought files, made official.**~~ Done (Unreleased): spec §8.12; a file with `route` and the program run both `bring web`. They already work (a brought
    `routes.quill` is served), but spec §8.12 says a brought file holds only `fn`,
    `type` and `bring`. Allow `route` there in the spec and book; permits stay in
    the file that is run. This is what makes the Types, Rules, Routes layout work:
    one folder per module with `types.quill`, `rules.quill`, `routes.quill`.
-5. **Book chapter "Putting it online"**: from desktop to production on a VPS
+5. ~~**Book chapter "Putting it online"**~~ Done (Unreleased): `book/src/online.md`.: from desktop to production on a VPS
    (install, `git clone`, systemd, Caddy for HTTPS, firewall on `PORT`, secrets in
    `.env`, `git pull && quill check && systemctl restart` to update), on Render,
    and with Docker (`examples/myapi/Dockerfile`).
 6. **`.gitattributes`** with `*.quill linguist-detectable=false` if GitHub still
    guesses another language for `.quill` files after the rename.
-7. **Round half up**, e.g. `round half up fee to cents`, for money rules that
+7. ~~**Round half up**~~ Done (Unreleased), e.g. `round half up fee to cents`, for money rules that
    match JavaScript's `Math.round` (Kattegat's `invoices.fees.ts`: 12,345 fils ×
    10% is 1,235 there and 1,234 with Quill's half to even).
-8. **README "A small web API" section** still shows the old design (`use web`,
+8. ~~**README "A small web API" section**~~ Done (Unreleased), with `bring db`. still shows the old design (`use web`,
    `use db`, `Int`, `Text`). Rewrite it with real 0.8 code once `db` exists
    (`bring`, lowercase kinds, `route`/`respond`).
 9. **Release 0.8.0**: move "Unreleased" notes in
@@ -79,12 +79,12 @@ name the right file; the book test harness supports `quill,part,file=NAME` block
 
 What the rest of Kopsala needs, in order of value:
 
-1. **Dates and times**: `today`, `now in "Asia/Dubai"`, `+ 3 days`. Offers,
+1. ~~**Dates and times**~~ Done (Unreleased): book `dates.md`, spec §8.19, `today`/`now` reserved.: `today`, `now in "Asia/Dubai"`, `+ 3 days`. Offers,
    "Happening now", reminders and live acts all depend on them.
 2. **Text functions**: `upper`, `length`, `split`, for names, codes and search.
-3. **Math**: `sqrt`, `sin`, `cos`, for the distance to a venue's map pin.
+3. ~~**Math**~~ Done (Unreleased): `bring math`, spec §8.20.: `sqrt`, `sin`, `cos`, for the distance to a venue's map pin.
 4. **Random numbers and hashing**, for codes, tokens and the monthly draw.
-5. **Colored problems in the terminal**: "Problem" in red and the `^^^` marker,
+5. ~~**Colored problems in the terminal**~~ Done (Unreleased).: "Problem" in red and the `^^^` marker,
    like the `.ql` rename note, which is the only colored output today.
 
 ## Decisions made along the way

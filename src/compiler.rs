@@ -111,6 +111,11 @@ pub enum Op {
     PickFrom,
     /// Pop text and push its SHA-256 as hex.
     Hash,
+    /// Pop `count` values and push the date, time or duration `part` makes of them.
+    Clock {
+        part: crate::clock::Part,
+        count: usize,
+    },
     /// Pop a whole number and fix later Random/PickFrom draws to follow from it.
     Seed,
     /// Pop a list of records and push it in order of the field `constants[name]`.
@@ -664,6 +669,18 @@ impl Compiler {
                 self.expression(value)?;
                 self.emit(Op::Hash, span);
             }
+            ExprKind::Clock { part, args, .. } => {
+                for arg in args {
+                    self.expression(arg)?;
+                }
+                self.emit(
+                    Op::Clock {
+                        part: *part,
+                        count: args.len(),
+                    },
+                    span,
+                );
+            }
             ExprKind::Average { field, list, .. } => {
                 self.expression(list)?;
                 let name = self.field_name(field);
@@ -1027,6 +1044,12 @@ impl Compiler {
         for arg in args {
             self.expression(arg)?;
         }
+        // `query(file, sql)` gives the left-out values as a record with no fields.
+        if args.len() + 1 == crate::native::NATIVES[index].params.len()
+            && crate::native::last_is_optional(name)
+        {
+            self.constant(Value::Record(Vec::new()), span);
+        }
         self.emit(Op::Native(index), span);
         Ok(())
     }
@@ -1329,22 +1352,20 @@ impl Compiler {
             return Ok(());
         };
         self.call(name, *name_span, args, inner.span)?;
-        let fails = match self.functions.get(name) {
-            Some(&index) => self
-                .chunk
-                .functions
-                .get(index)
-                .map(|function| function.fails.clone())
-                .unwrap_or_default(),
-            None if crate::parser::kind_read_as(name).is_some() => vec!["Invalid".to_string()],
-            None if crate::parser::kind_asked(name).is_some() => {
-                vec!["ModelFailed".to_string(), "Invalid".to_string()]
+        let mut fails = self.fails_of(name);
+        // `try query(...) as list of Booking` passes on the query's failures too.
+        if crate::parser::kind_read_as(name).is_some() {
+            if let Some(crate::parser::Expr {
+                kind: crate::parser::ExprKind::Call { name: read, .. },
+                ..
+            }) = args.first()
+            {
+                let mut inner = self.fails_of(read);
+                inner.retain(|failure| !fails.contains(failure));
+                inner.append(&mut fails);
+                fails = inner;
             }
-            None if name == crate::parser::ASK => vec!["ModelFailed".to_string()],
-            None => crate::native::find(name)
-                .map(|(_, native)| native.fails.iter().map(|fail| fail.to_string()).collect())
-                .unwrap_or_default(),
-        };
+        }
         let mut jumps = Vec::new();
         for failure in &fails {
             let name_index = self.chunk.constants.len();
@@ -1359,6 +1380,26 @@ impl Compiler {
         }
         self.patch(success);
         Ok(())
+    }
+
+    /// The failures a call of `name` can leave with.
+    fn fails_of(&self, name: &str) -> Vec<String> {
+        match self.functions.get(name) {
+            Some(&index) => self
+                .chunk
+                .functions
+                .get(index)
+                .map(|function| function.fails.clone())
+                .unwrap_or_default(),
+            None if crate::parser::kind_read_as(name).is_some() => vec!["Invalid".to_string()],
+            None if crate::parser::kind_asked(name).is_some() => {
+                vec!["ModelFailed".to_string(), "Invalid".to_string()]
+            }
+            None if name == crate::parser::ASK => vec!["ModelFailed".to_string()],
+            None => crate::native::find(name)
+                .map(|(_, native)| native.fails.iter().map(|fail| fail.to_string()).collect())
+                .unwrap_or_default(),
+        }
     }
 }
 

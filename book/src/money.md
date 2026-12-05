@@ -72,6 +72,29 @@ say round down 10.129 USD to cents
 10.12 USD
 ```
 
+Some systems send exact halves up instead. JavaScript's `Math.round` does, and so do many shop tills. When your answer has to match one of them to the cent, write `round half up`. Exact halves go to the larger value, and everything else goes to the nearest value, as before:
+
+```quill
+fee = 12345 AED * 0.001
+say fee
+say round fee to cents
+say round half up fee to cents
+say round half up 10.124 USD to cents
+```
+
+```output
+12.345 AED
+12.34 AED
+12.35 AED
+10.12 USD
+```
+
+Half to even gives 12.34. A JavaScript service gives 12.35 for the same fee, so the two would disagree by a cent. `round half up` gives 12.35 too.
+
+A common mistake is to use `round up` when you mean `round half up`. `round up` moves *every* leftover digit up, so `round up 10.121 USD to cents` is `10.13 USD`. `round half up` leaves `10.121 USD` at `10.12 USD` and moves only an exact half.
+
+For a negative amount, the larger value is the one closer to zero, as in JavaScript: `round half up -2.5` is `-2`.
+
 Numbers round to a count of places, or to a whole number:
 
 ```quill
@@ -234,3 +257,4 @@ Did you mean:  convert 100 USD to EUR at 0.92
 3. Split a 250 USD dinner between 3 friends. Check that the parts add up to 250 USD.
 4. A booking fee is 80000 XAF, and the agency keeps 15%. Say the agency's part, and what the artist keeps.
 5. Convert 100 USD to EUR at a rate of 0.92, then round the answer to cents.
+6. Round `0.125 USD` to cents with `round` and with `round half up`. Which one gives `0.13 USD`?

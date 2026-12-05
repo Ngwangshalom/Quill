@@ -5,6 +5,7 @@
 //! - every value has a kind (Text, Number, or true/false), and each operation
 //!   gets the kinds it needs, so `price + "5"` is caught here, not while running
 
+use crate::clock::{self, Part as ClockPart};
 use crate::compiler::too_many_digits;
 use crate::decimal::Decimal;
 use crate::diagnostic::{closest_match, Diagnostic, Span};
@@ -29,6 +30,12 @@ pub enum Kind {
     Money(String),
     /// A value that might be missing.
     Maybe(Box<Kind>),
+    /// A day on the calendar.
+    Date,
+    /// A moment, shown in a time zone.
+    Time,
+    /// `3 days`, `2 hours`.
+    Duration,
     /// Not known because of an earlier problem. Never reported again, so one
     /// mistake gives one error.
     Unknown,
@@ -48,6 +55,8 @@ impl PartialEq for Kind {
                 true
             }
             (Kind::Unknown, Kind::Unknown) => true,
+            (Kind::Date, Kind::Date) | (Kind::Time, Kind::Time) => true,
+            (Kind::Duration, Kind::Duration) => true,
             (Kind::List(left), Kind::List(right)) => left == right,
             (Kind::Money(left), Kind::Money(right)) => left == right,
             (Kind::Maybe(left), Kind::Maybe(right)) => left == right,
@@ -78,6 +87,9 @@ impl Kind {
             }
             Kind::Money(code) => format!("money in {code}"),
             Kind::Maybe(inner) => format!("maybe {}", inner.name()),
+            Kind::Date => "a date".to_string(),
+            Kind::Time => "a time".to_string(),
+            Kind::Duration => "a duration".to_string(),
             Kind::Unknown => "a value".to_string(),
         }
     }
@@ -115,6 +127,9 @@ impl Kind {
             Kind::List(item) => format!("list of {}", item.written_item()),
             Kind::Money(code) => code.clone(),
             Kind::Maybe(inner) => format!("maybe {}", inner.written_item()),
+            Kind::Date => "date".to_string(),
+            Kind::Time => "time".to_string(),
+            Kind::Duration => "duration".to_string(),
             other => other.name(),
         }
     }
@@ -263,10 +278,29 @@ pub fn program_permits(program: &Program) -> native::Permits {
     }
 }
 
-/// Quill's own functions, as the checker knows them.
-fn native_signatures() -> Vec<KnownFn> {
+/// The function whose answer `name` reads with `as`, as in `query(...) as list of Booking`.
+fn read_call<'e>(name: &str, args: &'e [Expr]) -> Option<&'e str> {
+    parser::kind_read_as(name)?;
+    match args.first().map(|arg| &arg.kind) {
+        Some(ExprKind::Call { name, .. }) => Some(name),
+        _ => None,
+    }
+}
+
+/// The fields only a time has, for a date asked for one.
+const TIME_ONLY: &[&str] = &["hour", "minute", "second", "zone"];
+
+/// Quill's own functions, as the checker knows them. A function of a module, like
+/// `query` of `db`, exists only in a program that brings it, so other programs can
+/// still name a value `query` or `change`.
+fn native_signatures(modules: &[String]) -> Vec<KnownFn> {
     native::NATIVES
         .iter()
+        .filter(|native| {
+            native
+                .module
+                .is_none_or(|module| modules.iter().any(|brought| brought == module))
+        })
         .map(|native| {
             let kind = |kind: native::Kind| match kind {
                 native::Kind::Text => Kind::Text,
@@ -406,7 +440,7 @@ impl<'a> Checker<'a> {
             program,
             defined: Vec::new(),
             outer: Vec::new(),
-            functions: native_signatures(),
+            functions: native_signatures(&program_modules(program)),
             in_function: None,
             handling: false,
             problems: Vec::new(),
@@ -500,13 +534,19 @@ impl<'a> Checker<'a> {
                             .func(name)
                             .map(|func| func.span.line)
                             .unwrap_or(name_span.line);
-                        self.problems.push(Diagnostic::new(
-                            *name_span,
+                        let message = if line == 0 {
+                            format!(
+                                "{name} is one of Quill's own functions, so a value can't use \
+                                 that name.\n\
+                                 Give the value a name that says what it holds."
+                            )
+                        } else {
                             format!(
                                 "{name} is already a function, written on line {line}.\n\
                                  A value needs its own name."
-                            ),
-                        ));
+                            )
+                        };
+                        self.problems.push(Diagnostic::new(*name_span, message));
                     }
                     None => self.defined.push(KnownValue {
                         name: name.clone(),
@@ -733,7 +773,11 @@ impl<'a> Checker<'a> {
             );
             return false;
         }
-        if native::find(name).is_some() {
+        if self
+            .functions
+            .iter()
+            .any(|func| func.name == name && func.span == Span::default())
+        {
             self.problems.push(Diagnostic::new(
                 name_span,
                 format!(
@@ -745,14 +789,20 @@ impl<'a> Checker<'a> {
             return false;
         }
         if let Some(first) = self.functions.iter().find(|func| func.name == name) {
-            self.problems.push(Diagnostic::new(
-                name_span,
+            let message = if name.starts_with(parser::ROUTE) {
+                format!(
+                    "{name} is already written on line {}.\n\
+                     Each method and path has one route. Change the method or the path of one of them.",
+                    first.span.line
+                )
+            } else {
                 format!(
                     "{name} is already a function, written on line {}.\n\
                      Each function needs its own name.",
                     first.span.line
-                ),
-            ));
+                )
+            };
+            self.problems.push(Diagnostic::new(name_span, message));
             return false;
         }
         if self.lookup(name).is_some() {
@@ -1610,6 +1660,22 @@ impl<'a> Checker<'a> {
         })
     }
 
+    /// The function a call runs, with every failure the call can leave with. Reading a
+    /// call's answer with `as`, like `query(...) as list of Booking`, fails the way that
+    /// call fails, and with `Invalid`.
+    fn call_fn(&self, name: &str, args: &[Expr]) -> Option<KnownFn> {
+        let mut func = self.func(name)?;
+        if let Some(read) = read_call(name, args) {
+            if let Some(inner) = self.func(read) {
+                let mut fails = inner.fails;
+                fails.retain(|failure| !func.fails.contains(failure));
+                fails.append(&mut func.fails);
+                func.fails = fails;
+            }
+        }
+        Some(func)
+    }
+
     fn require_handled(&mut self, func: &KnownFn, span: Span) {
         if func.fails.is_empty() || self.handling {
             return;
@@ -1654,12 +1720,14 @@ impl<'a> Checker<'a> {
 
     fn check_handlers(&mut self, value: &Expr, handlers: &[Handler]) {
         let ExprKind::Call {
-            name, name_span, ..
+            name,
+            name_span,
+            args,
         } = &value.kind
         else {
             return;
         };
-        let Some(func) = self.func(name) else {
+        let Some(func) = self.call_fn(name, args) else {
             return;
         };
         let gives = func.result.clone();
@@ -1987,7 +2055,7 @@ impl<'a> Checker<'a> {
     }
 
     fn try_call(&mut self, inner: &Expr) -> Kind {
-        let ExprKind::Call { name, .. } = &inner.kind else {
+        let ExprKind::Call { name, args, .. } = &inner.kind else {
             self.problems.push(Diagnostic::new(
                 inner.span,
                 "try needs a call after it.\n\
@@ -2007,7 +2075,7 @@ impl<'a> Checker<'a> {
         self.handling = true;
         let kind = self.value(inner, None, &|fixed| format!("try {fixed}"));
         self.handling = saved;
-        let callee = self.func(name);
+        let callee = self.call_fn(name, args);
         let caller = self.func(&function);
         if let (Some(callee), Some(caller)) = (callee, caller) {
             if callee.fails.is_empty() {
@@ -2082,6 +2150,20 @@ impl<'a> Checker<'a> {
             ));
             return;
         }
+        if let Some(module) = native::find(name).and_then(|(_, native)| native.module) {
+            self.problems.push(
+                Diagnostic::new(
+                    span,
+                    format!(
+                        "{name} is part of Quill's {module} module, \
+                         which this program doesn't bring.\n\
+                         Add bring {module} at the top, so a reader sees what the program uses."
+                    ),
+                )
+                .suggest(format!("bring {module}")),
+            );
+            return;
+        }
         let problem = Diagnostic::new(
             span,
             format!(
@@ -2097,7 +2179,10 @@ impl<'a> Checker<'a> {
     }
 
     fn check_args(&mut self, name: &str, span: Span, args: &[Expr], func: &KnownFn) {
-        if args.len() != func.params.len() {
+        let optional = func.span == Span::default()
+            && native::last_is_optional(name)
+            && args.len() + 1 == func.params.len();
+        if args.len() != func.params.len() && !optional {
             let count = func.params.len();
             let word = if count == 1 { "value" } else { "values" };
             self.problems.push(Diagnostic::new(
@@ -2214,6 +2299,14 @@ impl<'a> Checker<'a> {
         let Some((_, native)) = native::find(name) else {
             return;
         };
+        // A function the program wrote, like its own fetch when it doesn't bring http.
+        if self
+            .functions
+            .iter()
+            .any(|func| func.name == name && func.span != Span::default())
+        {
+            return;
+        }
         if let Some(module) = native.module {
             if !self.modules.iter().any(|brought| brought == module) {
                 self.problems.push(
@@ -2228,6 +2321,23 @@ impl<'a> Checker<'a> {
                     .suggest(format!("bring {module}")),
                 );
                 return;
+            }
+        }
+        if native::last_is_optional(name) {
+            if let Some(values) = args.get(2) {
+                let kind = self.value(values, None, &|fixed| fixed.to_string());
+                if kind.known() && !matches!(kind, Kind::Record(_)) {
+                    self.problems.push(Diagnostic::new(
+                        values.span,
+                        format!(
+                            "{name}'s values are a record, one field for each :name in the SQL, \
+                             but {values} is {}.\n\
+                             Write record id = 7 to fill :id, or leave the values out when the SQL \
+                             has no :name.",
+                            kind.with_article()
+                        ),
+                    ));
+                }
             }
         }
         if name == "respond" {
@@ -2675,11 +2785,17 @@ impl<'a> Checker<'a> {
                     }
                     self.can_ask(*name_span);
                 }
-                let Some(func) = self.func(name) else {
+                let Some(func) = self.call_fn(name, args) else {
                     self.missing_function(name, *name_span);
                     return Kind::Unknown;
                 };
+                // The call read with `as` is handled by what handles the whole line.
+                let saved = self.handling;
+                if read_call(name, args).is_some() {
+                    self.handling = true;
+                }
                 self.check_args(name, *name_span, args, &func);
+                self.handling = saved;
                 self.require_handled(&func, *name_span);
                 match func.result.clone() {
                     Some(kind) => kind,
@@ -2769,6 +2885,11 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            ExprKind::Clock {
+                part,
+                args,
+                word_span,
+            } => self.clock_kind(*part, args, *word_span),
             ExprKind::Hash { value, word_span } => {
                 let kind = self.value(value, None, &|fixed| format!("hash {fixed}"));
                 if kind.known() && kind != Kind::Text {
@@ -2791,6 +2912,7 @@ impl<'a> Checker<'a> {
                 let kind = self.infer(record, context);
                 match &kind {
                     Kind::Record(fields) => self.field_kind(fields, name, *name_span),
+                    Kind::Date | Kind::Time => self.clock_field(&kind, record, name, *name_span),
                     Kind::Unknown => Kind::Unknown,
                     _ => {
                         self.problems.push(Diagnostic::new(
@@ -3408,7 +3530,7 @@ impl<'a> Checker<'a> {
             }
         };
         match self.field_kind(&fields, field, field_span) {
-            Kind::Number | Kind::Money(_) | Kind::Text => list_kind,
+            Kind::Number | Kind::Money(_) | Kind::Text | Kind::Date | Kind::Time => list_kind,
             Kind::Unknown => Kind::Unknown,
             Kind::Maybe(_) => {
                 self.problems.push(Diagnostic::new(
@@ -3605,6 +3727,316 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `date.weekday`, `moment.hour`: the parts of a date or a time.
+    fn clock_field(&mut self, kind: &Kind, record: &Expr, name: &str, span: Span) -> Kind {
+        let found = |fields: &[(&str, &str)]| fields.iter().any(|(field, _)| *field == name);
+        let is_time = *kind == Kind::Time;
+        if found(clock::DATE_FIELDS) {
+            return if name == "weekday" {
+                Kind::Text
+            } else {
+                Kind::Number
+            };
+        }
+        if is_time && found(clock::TIME_FIELDS) {
+            return match name {
+                "date" => Kind::Date,
+                "zone" => Kind::Text,
+                _ => Kind::Number,
+            };
+        }
+        let mut fields: Vec<&str> = clock::DATE_FIELDS.iter().map(|(field, _)| *field).collect();
+        if is_time {
+            fields.extend(clock::TIME_FIELDS.iter().map(|(field, _)| *field));
+        }
+        let mut problem = Diagnostic::new(
+            span,
+            format!(
+                "{record} is {}, which has no field called {name}.\n\
+                 {} {}.",
+                kind.name(),
+                if is_time { "A time has" } else { "A date has" },
+                fields.join(", ")
+            ),
+        );
+        if !is_time && TIME_ONLY.contains(&name) {
+            problem = Diagnostic::new(
+                span,
+                format!(
+                    "{record} is a date, which has no time of day, so it has no {name}.\n\
+                     Use a time for hours and minutes, like now.{name}."
+                ),
+            );
+        } else if let Some(close) = closest_match(name, fields.iter().copied()) {
+            problem = problem.suggest(format!("{record}.{close}"));
+        }
+        self.problems.push(problem);
+        Kind::Unknown
+    }
+
+    /// `today`, `now in "Asia/Dubai"`, `date "..."`, `3 days`, `days between a and b`.
+    fn clock_kind(&mut self, part: ClockPart, args: &[Expr], word_span: Span) -> Kind {
+        let kinds: Vec<Kind> = args
+            .iter()
+            .map(|arg| self.value(arg, None, &|fixed| fixed.to_string()))
+            .collect();
+        let literal = |at: usize| match args.get(at).map(|arg| &arg.kind) {
+            Some(ExprKind::Text(text)) => Some(text.clone()),
+            _ => None,
+        };
+        // A time zone: text, and a name Quill knows when it is written in the code.
+        let zone_at = |checker: &mut Self, at: usize| {
+            let Some(zone) = args.get(at) else {
+                return;
+            };
+            if kinds[at].known() && kinds[at] != Kind::Text {
+                checker.problems.push(Diagnostic::new(
+                    zone.span,
+                    format!(
+                        "A time zone is text, like \"Asia/Dubai\", but {zone} is {}.",
+                        kinds[at].with_article()
+                    ),
+                ));
+            } else if let Some(name) = literal(at) {
+                if let Err(message) = clock::zone(&name) {
+                    checker.problems.push(Diagnostic::new(zone.span, message));
+                }
+            }
+        };
+        let text_at = |checker: &mut Self, at: usize, what: &str, example: &str| {
+            if let Some(arg) = args.get(at) {
+                if kinds[at].known() && kinds[at] != Kind::Text {
+                    checker.problems.push(Diagnostic::new(
+                        arg.span,
+                        format!(
+                            "{what} is written as text, like {example}, but {arg} is {}.",
+                            kinds[at].with_article()
+                        ),
+                    ));
+                }
+            }
+        };
+        match part {
+            ClockPart::Today => {
+                zone_at(self, 0);
+                Kind::Date
+            }
+            ClockPart::Now => {
+                zone_at(self, 0);
+                Kind::Time
+            }
+            ClockPart::Date => {
+                text_at(self, 0, "A date", "date \"2026-12-04\"");
+                if let Some(text) = literal(0) {
+                    if let Err(message) = clock::parse_date(&text) {
+                        self.problems.push(Diagnostic::new(args[0].span, message));
+                    }
+                }
+                Kind::Date
+            }
+            ClockPart::Time => {
+                text_at(self, 0, "A time", "time \"2026-12-04 18:30\"");
+                zone_at(self, 1);
+                if let Some(text) = literal(0) {
+                    let zone = literal(1);
+                    // A misspelled zone was reported just above.
+                    let zone_ok = zone.as_deref().is_none_or(|name| clock::zone(name).is_ok());
+                    if zone_ok && (args.len() == 1 || zone.is_some()) {
+                        if let Err(message) = clock::parse_time(&text, zone.as_deref()) {
+                            self.problems.push(Diagnostic::new(args[0].span, message));
+                        }
+                    }
+                }
+                Kind::Time
+            }
+            ClockPart::Duration(unit) => {
+                let count = &args[0];
+                if kinds[0].known() && kinds[0] != Kind::Number {
+                    self.problems.push(Diagnostic::new(
+                        count.span,
+                        format!(
+                            "{} counts a number of {}, but {count} is {}.\n\
+                             Write a whole number before the unit, like 3 {}.",
+                            unit.word(2),
+                            unit.word(2),
+                            kinds[0].with_article(),
+                            unit.word(2)
+                        ),
+                    ));
+                } else if let Some(amount) = count.written_amount() {
+                    if amount.whole().is_none() {
+                        self.problems.push(Diagnostic::new(
+                            count.span,
+                            format!(
+                                "A duration counts whole {}, but this is {amount}.\n\
+                                 Use a smaller unit for a part: 90 minutes, not 1.5 hours.",
+                                unit.word(2)
+                            ),
+                        ));
+                    }
+                }
+                Kind::Duration
+            }
+            ClockPart::Between(unit) => {
+                let word = unit.word(2);
+                match (&kinds[0], &kinds[1]) {
+                    (Kind::Date, Kind::Date) if unit == clock::Unit::Day => {}
+                    (Kind::Date, Kind::Date) => self.problems.push(Diagnostic::new(
+                        word_span,
+                        format!(
+                            "Dates have no time of day, so Quill counts days between them, \
+                             not {word}.\n\
+                             Write days between {} and {}.",
+                            args[0], args[1]
+                        ),
+                    )),
+                    (Kind::Time, Kind::Time) => {}
+                    (Kind::Unknown, _) | (_, Kind::Unknown) => {}
+                    (left, right) => self.problems.push(Diagnostic::new(
+                        word_span,
+                        format!(
+                            "{word} between counts from one date to another, or one time to \
+                             another, but this is {} and {}.\n\
+                             Write {word} between start and end, with both dates or both times.",
+                            left.name(),
+                            right.name()
+                        ),
+                    )),
+                }
+                Kind::Number
+            }
+            ClockPart::InZone => {
+                zone_at(self, 1);
+                match &kinds[0] {
+                    Kind::Time | Kind::Unknown => {}
+                    Kind::Date => self.problems.push(Diagnostic::new(
+                        word_span,
+                        format!(
+                            "{} is a date, and a date has no time zone: it is the same day \
+                             everywhere.\n\
+                             For the date in a zone, write today in {}, or the date of a time: \
+                             (moment in {}).date.",
+                            args[0], args[1], args[1]
+                        ),
+                    )),
+                    other => self.problems.push(Diagnostic::new(
+                        word_span,
+                        format!(
+                            "in shows a time in another time zone, but {} is {}.\n\
+                             now in \"Asia/Dubai\" is the time now in Dubai.",
+                            args[0],
+                            other.with_article()
+                        ),
+                    )),
+                }
+                Kind::Time
+            }
+        }
+    }
+
+    /// `today + 3 days`, `booking.starts - 2 hours`. `None` when it isn't about dates.
+    fn clock_arithmetic(
+        &mut self,
+        op: Arithmetic,
+        expr: &Expr,
+        left: &Expr,
+        right: &Expr,
+        left_kind: &Kind,
+        right_kind: &Kind,
+    ) -> Option<Kind> {
+        let moving = matches!(op, Arithmetic::Add | Arithmetic::Subtract);
+        let (moment, moment_kind, duration) = match (left_kind, right_kind) {
+            (Kind::Date | Kind::Time, Kind::Duration) if moving => (left, left_kind, right),
+            (Kind::Duration, Kind::Date | Kind::Time) if op == Arithmetic::Add => {
+                (right, right_kind, left)
+            }
+            (Kind::Date, Kind::Date) | (Kind::Time, Kind::Time) if op == Arithmetic::Subtract => {
+                let unit = if *left_kind == Kind::Date {
+                    "days"
+                } else {
+                    "hours"
+                };
+                self.problems.push(
+                    Diagnostic::new(
+                        expr.span,
+                        format!(
+                            "Quill doesn't subtract {} from each other.\n\
+                             Say what to count: {unit} between {right} and {left}.",
+                            if *left_kind == Kind::Date {
+                                "dates"
+                            } else {
+                                "times"
+                            }
+                        ),
+                    )
+                    .suggest(format!("{unit} between {right} and {left}")),
+                );
+                return Some(Kind::Number);
+            }
+            (Kind::Date | Kind::Time | Kind::Duration, _)
+            | (_, Kind::Date | Kind::Time | Kind::Duration) => {
+                let doing = match op {
+                    Arithmetic::Add => format!(
+                        "adding {} ({left}) to {} ({right})",
+                        left_kind.name(),
+                        right_kind.name()
+                    ),
+                    Arithmetic::Subtract => format!(
+                        "subtracting {} ({right}) from {} ({left})",
+                        right_kind.name(),
+                        left_kind.name()
+                    ),
+                    Arithmetic::Multiply => format!(
+                        "multiplying {} ({left}) by {} ({right})",
+                        left_kind.name(),
+                        right_kind.name()
+                    ),
+                    Arithmetic::Divide => format!(
+                        "dividing {} ({left}) by {} ({right})",
+                        left_kind.name(),
+                        right_kind.name()
+                    ),
+                    Arithmetic::Remainder => format!(
+                        "taking the remainder of {} ({left}) divided by {} ({right})",
+                        left_kind.name(),
+                        right_kind.name()
+                    ),
+                };
+                self.problems.push(Diagnostic::new(
+                    expr.span,
+                    format!(
+                        "You're {doing}.\n\
+                         A date or a time moves by a duration: today + 3 days, now - 2 hours."
+                    ),
+                ));
+                return Some(Kind::Unknown);
+            }
+            _ => return None,
+        };
+        if *moment_kind == Kind::Date {
+            if let ExprKind::Clock {
+                part: ClockPart::Duration(unit),
+                ..
+            } = &duration.kind
+            {
+                if !unit.moves_a_date() {
+                    self.problems.push(Diagnostic::new(
+                        duration.span,
+                        format!(
+                            "{moment} is a date, which has no time of day, so it can't move \
+                             by {}.\n\
+                             Move a date by days, weeks, months or years, or use a time, \
+                             like now + {duration}.",
+                            unit.word(2)
+                        ),
+                    ));
+                    return Some(Kind::Unknown);
+                }
+            }
+        }
+        Some(moment_kind.clone())
+    }
+
     fn arithmetic(
         &mut self,
         op: Arithmetic,
@@ -3635,6 +4067,9 @@ impl<'a> Checker<'a> {
             return Kind::Unknown;
         }
         if let Some(kind) = self.money_arithmetic(op, expr, left, right, &left_kind, &right_kind) {
+            return kind;
+        }
+        if let Some(kind) = self.clock_arithmetic(op, expr, left, right, &left_kind, &right_kind) {
             return kind;
         }
         if left_kind == Kind::Number && right_kind == Kind::Number {
@@ -3808,7 +4243,7 @@ fn known_function(
 }
 
 fn function_signatures(program: &Program, types: &[KnownType]) -> Vec<KnownFn> {
-    let mut natives = native_signatures();
+    let mut natives = native_signatures(&program_modules(program));
     let written = program.statements.iter().filter_map(|statement| {
         let Statement::Function {
             name,
@@ -3852,6 +4287,8 @@ fn sig_kind_inside(kind: &SigKind, types: &[KnownType], inside: &mut Vec<String>
         SigKind::Bool => Kind::Bool,
         SigKind::List(item) => Kind::List(Box::new(sig_kind_inside(item, types, inside))),
         SigKind::Money(code) => Kind::Money(code.clone()),
+        SigKind::Date => Kind::Date,
+        SigKind::Time => Kind::Time,
         SigKind::Maybe(inner) => Kind::Maybe(Box::new(sig_kind_inside(inner, types, inside))),
         SigKind::Named(name) => {
             let Some(known) = types.iter().find(|known| &known.name == name) else {
@@ -3992,6 +4429,28 @@ fn comparison_problem(
                     "{} compares money in {left_code} ({left}) to money in {right_code} ({right}).\n\
                      Quill won't mix currencies. Compare two amounts in the same currency.",
                     op.symbol()
+                ),
+            ));
+        }
+        if matches!(
+            (&left_kind, &right_kind),
+            (Kind::Date, Kind::Date) | (Kind::Time, Kind::Time)
+        ) {
+            return None;
+        }
+        if matches!(
+            (&left_kind, &right_kind),
+            (Kind::Date, Kind::Time) | (Kind::Time, Kind::Date)
+        ) {
+            return Some(Diagnostic::new(
+                span,
+                format!(
+                    "{} compares {} ({left}) to {} ({right}).\n\
+                     A date is a whole day and a time is one moment, so neither comes first. \
+                     Compare the time's date instead, like moment.date.",
+                    op.symbol(),
+                    left_kind.name(),
+                    right_kind.name()
                 ),
             ));
         }
@@ -4461,6 +4920,75 @@ mod tests {
         assert!(found
             .message
             .contains("more digits than a Quill number can hold"));
+    }
+
+    #[test]
+    fn math_is_a_module() {
+        assert!(
+            problems("bring math\nsay sqrt(16) + sin(radians(30))\nsay atan2(1, 1)\n").is_empty()
+        );
+        assert!(
+            problems("var tan = 3\nfn sqrt(n: number) -> number\n  return n\nsay sqrt(tan)\n")
+                .is_empty()
+        );
+        assert!(problem("say sqrt(16)\n")
+            .message
+            .starts_with("sqrt is part of Quill's math module"));
+        assert!(problem("bring math\nsay sqrt(\"4\")\n")
+            .message
+            .starts_with("sqrt needs a number"));
+    }
+
+    #[test]
+    fn dates_and_times_explain_their_mistakes() {
+        assert!(problems("say today + 3 days\nsay now - 90 minutes\nsay now.hour\nsay days between today and date \"2026-12-25\"\nsay today < date \"2027-01-01\"\n").is_empty());
+        let starts = |source: &str, start: &str| {
+            let found = problem(source);
+            assert!(found.message.starts_with(start), "{}", found.message);
+        };
+        starts(
+            "say today in \"Asia/Dubay\"\n",
+            "\"Asia/Dubay\" isn't a time zone Quill knows. Did you mean \"Asia/Dubai\"?",
+        );
+        starts("say date \"2026-13-01\"\n", "\"2026-13-01\" isn't a date");
+        starts(
+            "say today + 2 hours\n",
+            "today is a date, which has no time of day",
+        );
+        starts(
+            "say today - date \"2026-01-01\"\n",
+            "Quill doesn't subtract dates",
+        );
+        starts(
+            "say today.hour\n",
+            "today is a date, which has no time of day, so it has no hour.",
+        );
+        starts(
+            "say now.weekdy\n",
+            "now is a time, which has no field called weekdy.",
+        );
+        starts(
+            "say 1.5 hours\n",
+            "A duration counts whole hours, but this is 1.5.",
+        );
+        starts(
+            "say today > now\n",
+            "> compares a date (today) to a time (now).",
+        );
+        starts(
+            "say date \"2026-12-04\" in \"UTC\"\n",
+            "date \"2026-12-04\" is a date, and a date has no time zone",
+        );
+        starts("say time \"2026-12-04\"\n", "\"2026-12-04\" isn't a time");
+        starts(
+            "say hours between today and today\n",
+            "Dates have no time of day",
+        );
+        starts("say \"x\" days\n", "days counts a number of days");
+        assert_eq!(
+            problem("say now.weekdy\n").suggestion.as_deref(),
+            Some("now.weekday")
+        );
     }
 
     #[test]
@@ -5009,6 +5537,22 @@ say count
         assert!(unhandled
             .message
             .starts_with("read_file can fail with FileMissing."));
+        // A module's functions exist only where it is brought, so the names stay free.
+        assert!(problems("var change = 3\nquery = \"hi\"\nfn fetch(x: number) -> number\n  return x\nsay fetch(change)\nsay query\n").is_empty());
+        assert!(problem("x = query(\"a.db\", \"select 1\")\n")
+            .message
+            .starts_with("query is part of Quill's db module"));
+        assert!(problem("bring db\nvar change = 3\n")
+            .message
+            .starts_with("change is one of Quill's own functions, so a value"));
+        assert!(problem("bring db\npermit read \".\"\nx = query(\"a.db\", \"select 1\", 5)\n  on DatabaseFailed -> \"\"\n")
+            .message
+            .starts_with("query's values are a record"));
+        assert!(problem(
+            "bring db\nx = query(\"a.db\", \"select 1\")\n  on DatabaseFailed -> \"\"\n"
+        )
+        .message
+        .starts_with("query can't read a.db"));
         let own = problem("fn env(n: text) -> text\n  return n\n");
         assert!(own
             .message

@@ -112,6 +112,94 @@ pub const NATIVES: &[Native] = &[
         module: Some("web"),
     },
     Native {
+        name: "sqrt",
+        params: &[("n", Kind::Number)],
+        result: Some(Kind::Number),
+        fails: &[],
+        guard: None,
+        module: Some("math"),
+    },
+    Native {
+        name: "sin",
+        params: &[("angle", Kind::Number)],
+        result: Some(Kind::Number),
+        fails: &[],
+        guard: None,
+        module: Some("math"),
+    },
+    Native {
+        name: "cos",
+        params: &[("angle", Kind::Number)],
+        result: Some(Kind::Number),
+        fails: &[],
+        guard: None,
+        module: Some("math"),
+    },
+    Native {
+        name: "tan",
+        params: &[("angle", Kind::Number)],
+        result: Some(Kind::Number),
+        fails: &[],
+        guard: None,
+        module: Some("math"),
+    },
+    Native {
+        name: "asin",
+        params: &[("n", Kind::Number)],
+        result: Some(Kind::Number),
+        fails: &[],
+        guard: None,
+        module: Some("math"),
+    },
+    Native {
+        name: "acos",
+        params: &[("n", Kind::Number)],
+        result: Some(Kind::Number),
+        fails: &[],
+        guard: None,
+        module: Some("math"),
+    },
+    Native {
+        name: "atan2",
+        params: &[("y", Kind::Number), ("x", Kind::Number)],
+        result: Some(Kind::Number),
+        fails: &[],
+        guard: None,
+        module: Some("math"),
+    },
+    Native {
+        name: "radians",
+        params: &[("degrees", Kind::Number)],
+        result: Some(Kind::Number),
+        fails: &[],
+        guard: None,
+        module: Some("math"),
+    },
+    Native {
+        name: "query",
+        params: &[
+            ("file", Kind::Text),
+            ("sql", Kind::Text),
+            ("values", Kind::Any),
+        ],
+        result: Some(Kind::Text),
+        fails: &[crate::database::FAILED],
+        guard: Some((Permission::Read, 0)),
+        module: Some("db"),
+    },
+    Native {
+        name: "change",
+        params: &[
+            ("file", Kind::Text),
+            ("sql", Kind::Text),
+            ("values", Kind::Any),
+        ],
+        result: Some(Kind::Number),
+        fails: &[crate::database::FAILED],
+        guard: Some((Permission::Write, 0)),
+        module: Some("db"),
+    },
+    Native {
         name: "json",
         params: &[("value", Kind::Any)],
         result: Some(Kind::Text),
@@ -128,6 +216,12 @@ pub const NATIVES: &[Native] = &[
         module: None,
     },
 ];
+
+/// Whether the last parameter of `name` may be left out. `query(file, sql)` is
+/// `query(file, sql, values)` with no values, for SQL without a `:name` in it.
+pub fn last_is_optional(name: &str) -> bool {
+    matches!(name, "query" | "change")
+}
 
 /// The native function with this name, and its number.
 pub fn find(name: &str) -> Option<(usize, &'static Native)> {
@@ -384,6 +478,39 @@ pub fn call(index: usize, args: Vec<Value>, permits: &Permits) -> Result<Outcome
             let body = text(2)?;
             let body = (!body.is_empty()).then_some(body);
             request(&text(0)?.to_uppercase(), &text(1)?, body, headers)
+        }
+        "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan2" | "radians" => {
+            let number = |at: usize| match args.get(at) {
+                Some(Value::Number(number)) => Ok(*number),
+                _ => Err(format!(
+                    "Quill made an internal mistake calling {} (an argument isn't a number).\n\
+                     This is a bug in Quill, not in your code. Please report it.",
+                    native.name
+                )),
+            };
+            let second = if native.name == "atan2" {
+                Some(number(1)?)
+            } else {
+                None
+            };
+            crate::math::run(native.name, number(0)?, second)
+                .map(|value| Outcome::Value(Value::Number(value)))
+        }
+        "query" | "change" => {
+            let file = place(permits, &text(0)?);
+            let sql = text(1)?;
+            let values = args.get(2).unwrap_or(&Value::Missing);
+            let done = if native.name == "query" {
+                crate::database::query(&file, &sql, values).map(Value::Text)
+            } else {
+                crate::database::change(&file, &sql, values)
+                    .map(|count| Value::Number(crate::decimal::Decimal::from_int(count as i128)))
+            };
+            match done {
+                Ok(value) => Ok(Outcome::Value(value)),
+                Err(crate::database::Trouble::Failed) => failure(crate::database::FAILED),
+                Err(crate::database::Trouble::Mistake(message)) => Err(message),
+            }
         }
         "file_exists" => Ok(Outcome::Value(Value::Bool(
             place(permits, &text(0)?).is_file(),

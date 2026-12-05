@@ -70,6 +70,50 @@ impl Diagnostic {
     }
 }
 
+/// Whether problems written to standard error get colors: only in a terminal, and
+/// never when `NO_COLOR` is set.
+pub fn colors_on_stderr() -> bool {
+    use std::io::IsTerminal;
+    std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none()
+}
+
+/// Problems as `render` writes them, with colors for a terminal: "Problem" in red,
+/// the `^^^` under the mistake in red, and "Did you mean:" in green. The words stay
+/// the same, so nothing is lost without color.
+pub fn paint(report: &str) -> String {
+    const RED: &str = "\x1b[1;31m";
+    const GREEN: &str = "\x1b[1;32m";
+    const PLAIN: &str = "\x1b[0m";
+    let mut out = String::with_capacity(report.len() + 64);
+    for line in report.split_inclusive('\n') {
+        let (text, end) = match line.strip_suffix('\n') {
+            Some(text) => (text, "\n"),
+            None => (line, ""),
+        };
+        let marker = text.trim_start();
+        if let Some(rest) = text.strip_prefix("Problem") {
+            out.push_str(&format!("{RED}Problem{PLAIN}{rest}{end}"));
+        } else if let Some(rest) = text.strip_prefix("Did you mean:") {
+            out.push_str(&format!("{GREEN}Did you mean:{PLAIN}{rest}{end}"));
+        } else if !marker.is_empty() && marker.chars().all(|c| c == '^') {
+            let indent = &text[..text.len() - marker.len()];
+            out.push_str(&format!("{indent}{RED}{marker}{PLAIN}{end}"));
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
+/// `paint`, when standard error is a terminal that takes colors.
+pub fn for_stderr(report: &str) -> String {
+    if colors_on_stderr() {
+        paint(report)
+    } else {
+        report.to_string()
+    }
+}
+
 /// Finds the candidate closest to `word`, if it is close enough to be a typo.
 pub fn closest_match<'a>(
     word: &str,
@@ -113,6 +157,21 @@ fn edit_distance(a: &str, b: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paint_colors_the_problem_the_marker_and_the_fix() {
+        let report = "Problem on line 1 of a.quill:\n\n    say foo\n        ^^^\nfoo isn't a value.\n\nDid you mean:  say food\n";
+        let painted = paint(report);
+        assert!(painted.starts_with("\x1b[1;31mProblem\x1b[0m on line 1 of a.quill:\n"));
+        assert!(painted.contains("\n        \x1b[1;31m^^^\x1b[0m\n"));
+        assert!(painted.contains("\x1b[1;32mDid you mean:\x1b[0m  say food\n"));
+        assert!(painted.contains("\nfoo isn't a value.\n"));
+        let unpainted = painted
+            .replace("\x1b[1;31m", "")
+            .replace("\x1b[1;32m", "")
+            .replace("\x1b[0m", "");
+        assert_eq!(unpainted, report);
+    }
 
     #[test]
     fn finds_typos() {

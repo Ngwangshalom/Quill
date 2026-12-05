@@ -85,6 +85,10 @@
   '((((background light)) :foreground "#9A4E28")
     (t :foreground "#E6A07A"))
   "random, pick, hash, and seed: a draw, a fingerprint, a fixed seed for tests." :group 'quill)
+(defface quill-clock
+  '((((background light)) :foreground "#3E6A1E")
+    (t :foreground "#8DBF6A"))
+  "today, now, date and time before text, units after a number, and between: time passing." :group 'quill)
 (defface quill-module
   '((((background light)) :foreground "#3D5270")
     (t :foreground "#A8C0D8"))
@@ -139,6 +143,10 @@
     ("\\b\\(round\\|split\\|convert\\)\\b" . 'quill-money)
     ("\\b\\(random\\|hash\\|seed\\)[ \t]+[A-Za-z_\"0-9\\-]" 1 'quill-chance)
     ("\\b\\(pick\\)[ \t]+from\\b" 1 'quill-chance)
+    ("\\b\\(today\\|now\\)\\b" . 'quill-clock)
+    ("\\b\\(date\\|time\\)[ \t]+\"" 1 'quill-clock)
+    ("[0-9][ \t]+\\(\\(?:second\\|minute\\|hour\\|day\\|week\\|month\\|year\\)s?\\)\\b" 1 'quill-clock)
+    ("\\b\\(\\(?:days\\|hours\\|minutes\\|seconds\\)[ \t]+between\\)\\b" 1 'quill-clock)
     ("\\b\\(bring\\|route\\|respond\\)\\b" . 'quill-module)
     ("\\b\\(permit\\|allow\\)\\b" . 'quill-permit)
     ("\\b\\(ask\\)\\b" . 'quill-ask-model)

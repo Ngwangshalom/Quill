@@ -71,6 +71,7 @@ say average fee of roster                       -- the typical amount
 say get name of roster sorted by highest fee    -- in order, highest first
 say split 100 USD into 3                        -- no cent lost
 say round 10.125 USD to cents                   -- half to even
+say round half up 12.345 AED to cents           -- 12.35 AED, like Math.round
 say 20% of 500 USD
 say convert 100 USD to EUR at 0.92              -- the rate is written
 
@@ -78,6 +79,12 @@ seed 1                                          -- same draws every run
 say random 1..10                                -- a whole number, ends included
 say pick from list "a", "b", "c"                -- one item
 say hash "desk"                                 -- SHA-256 as 64 hex letters
+
+say today in "Asia/Dubai"                       -- the date now there
+show = time "2026-12-05 20:00" in "Asia/Dubai"  -- a moment, on a Dubai clock
+say show - 2 hours                              -- move by a duration
+say days between today and show.date            -- whole days from one to the other
+say show.weekday                                -- year, month, day, weekday, hour, ...
 
 up = record place = "Up Station", acts = list "Bamenda Brass"
 old = record place = "Old Town", acts = list "Market Drums"
@@ -111,11 +118,16 @@ Brass
 Brass
 33.34 USD, 33.33 USD, 33.33 USD
 10.12 USD
+12.35 AED
 100 USD
 92 EUR
 9
 a
 49be417ad74080a0031b636b44cfc26fdd0065492d6cd3b033960c4414955cf7
+2026-12-04
+2026-12-05 18:00 Asia/Dubai
+1
+Saturday
 Up Station, Old Town
 ```
 
@@ -150,13 +162,17 @@ Blocks (`when`, `for`, `fn`, `record`) are indented by exactly 2 spaces.
 
 ## Reserved words
 
-`say` `check` `var` `set` `when` `else` `for` `in` `list` `record` `of` `at` `get` `sum` `with` `fn` `return` `maybe` `found` `missing` `fails` `fail` `on` `try` `require` `ensure` `where` `type` `round` `split` `convert` `bring` `permit` `allow` `as` `ask` `route` `respond` `true` `false` `and` `or` `not`
+`say` `check` `var` `set` `when` `else` `for` `in` `list` `record` `of` `at` `get` `sum` `with` `fn` `return` `maybe` `found` `missing` `fails` `fail` `on` `try` `require` `ensure` `where` `type` `round` `split` `convert` `today` `now` `bring` `permit` `allow` `as` `ask` `route` `respond` `true` `false` `and` `or` `not`
 
 `fn double(n: number) -> number` names a calculation. `return n * 2` is the value the call becomes, and `double(21)` calls it. Leave off `->` when the function only does work, and call it on its own line. Each parameter has its own kind (`text`, `number`, `true/false`, a currency such as `USD`, `maybe` one of those, or `list of` one of those). The kind after `->` is the only kind `return` may give back.
 
-`100 USD + 50 USD` is money. Two currencies cannot be added. `-> maybe number` might be `found` or `missing`, and `when` has to handle both. `fails Declined` names a failure, `fail Declined` leaves with it, and the caller writes `on Declined` or `try`. `on Declined -> say "..."` runs and stops; `on Declined -> "declined"` uses that value and carries on. `require` says what has to be true when a function is called, and `ensure` says what is true when it gives back; `result` is the value it gives back. `guests: number where 1..500` gives a parameter its range, ends included. `round total to cents` rounds half to even (`round up`/`round down` choose a side); `split 100 USD into 3` and `split fee by list 70, 30` never lose a cent; `20% of fee` takes a percent; `convert 100 USD to EUR at 0.92` changes currency at the rate you write. `bring billing` uses the functions and types in billing.quill, next to the file. `permit read "config"` (also `write`, `net`, `env`) says what the program may touch; `read_file`, `write_file`, `file_exists` and `env` need it. `body as Booking` reads JSON as a type and fails with `Invalid` when it doesn't fit; `json(value)` writes JSON. `bring http` adds `fetch(url)`, `post(url, body)` and `send(method, url, body, headers)`; each gives back `status` and `body`, needs `permit net`, and fails with `NetworkDown`. `bring ai` adds `ask "question"` (text) and `ask "question" as Review` (checked against the type); it fails with `ModelFailed` (and `Invalid` with `as`), and `permit env "ANTHROPIC_API_KEY"` or `"OPENAI_API_KEY"` chooses the provider. `bring web` adds `route GET "/path/{name}"` and `respond 200, value` (text as is, anything else as JSON; headers as a third list); `request.headers.authorization` reads a header; `allow origin "https://…"` lets that site call every route; `quill run` serves on `PORT` (8080), answers many requests at once, refuses bodies over 1 MB with `413`, and logs `POST /path 201 12ms`. `type Act` names the fields every `Act` has; `Act name = ..., fee = ...` makes one, with every field and its rules checked.
+`100 USD + 50 USD` is money. Two currencies cannot be added. `-> maybe number` might be `found` or `missing`, and `when` has to handle both. `fails Declined` names a failure, `fail Declined` leaves with it, and the caller writes `on Declined` or `try`. `on Declined -> say "..."` runs and stops; `on Declined -> "declined"` uses that value and carries on. `require` says what has to be true when a function is called, and `ensure` says what is true when it gives back; `result` is the value it gives back. `guests: number where 1..500` gives a parameter its range, ends included. `round total to cents` rounds half to even (`round up`/`round down` choose a side, and `round half up` sends exact halves up, like JavaScript); `split 100 USD into 3` and `split fee by list 70, 30` never lose a cent; `20% of fee` takes a percent; `convert 100 USD to EUR at 0.92` changes currency at the rate you write. `bring billing` uses the functions and types in billing.quill, next to the file. `permit read "config"` (also `write`, `net`, `env`) says what the program may touch; `read_file`, `write_file`, `file_exists` and `env` need it. `body as Booking` reads JSON as a type and fails with `Invalid` when it doesn't fit; `json(value)` writes JSON. `bring http` adds `fetch(url)`, `post(url, body)` and `send(method, url, body, headers)`; each gives back `status` and `body`, needs `permit net`, and fails with `NetworkDown`. `bring ai` adds `ask "question"` (text) and `ask "question" as Review` (checked against the type); it fails with `ModelFailed` (and `Invalid` with `as`), and `permit env "ANTHROPIC_API_KEY"` or `"OPENAI_API_KEY"` chooses the provider. `bring web` adds `route GET "/path/{name}"` and `respond 200, value` (text as is, anything else as JSON; headers as a third list); `request.headers.authorization` reads a header; `allow origin "https://…"` lets that site call every route; `quill run` serves on `PORT` (8080), answers many requests at once, refuses bodies over 1 MB with `413`, and logs `POST /path 201 12ms`. `bring db` adds `query(file, sql, values)`, which reads rows as JSON text for `as list of Booking`, and `change(file, sql, values)`, which changes rows and gives back how many; `:name` in the SQL is filled from the field `name` of the `values` record; `query` needs `permit read`, `change` needs `permit write`, and both fail with `DatabaseFailed`. `type Act` names the fields every `Act` has; `Act name = ..., fee = ...` makes one, with every field and its rules checked.
 
 `trim`, `uppercase`, and `lowercase` tidy text. `length of name` counts its letters. `name contains "Dr"`, `starts with`, and `ends with` are true or false, and `hobbies contains "coding"` looks in a list. `replace "-" with " " in code` changes every `-`. `split line by ","` cuts text into a list, and `join names with ", "` puts it back together. None of these words is reserved.
+
+`today` is the date now and `now` the time now, in UTC; `today in "Asia/Dubai"` and `now in "Asia/Dubai"` are there. `date "2026-12-04"` and `time "2026-12-04 18:30" in "Asia/Dubai"` write one. `3 days`, `2 hours`, and `1 month` are durations: `today + 3 days`, `show - 2 hours`. `days between a and b` counts whole days (and `hours`, `minutes`, `seconds` between times). `show in "Europe/London"` is the same moment on a London clock. A date has `year`, `month`, `day`, `weekday`; a time also has `hour`, `minute`, `second`, `date`, `zone`. `date` and `time` are kinds for fields. `QUILL_NOW=2026-12-04T10:00:00Z` fixes the clock for tests.
+
+`bring math` adds `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan2` and `radians` (angles in radians), with answers to 15 digits after the point.
 
 `random 1..100` draws a whole number from 1 through 100. `pick from names` chooses one item. `hash secret` is SHA-256 as 64 lowercase hex letters. `seed 42` makes later `random` and `pick` draws the same every run. None of these words is reserved.
 

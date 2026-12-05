@@ -26,6 +26,15 @@ pub enum Value {
     Missing,
     /// A failure raised by `fail`, caught by `on` or passed on by `try`.
     Failure(String),
+    /// A day on the calendar: `2026-12-04`.
+    Date(jiff::civil::Date),
+    /// A moment, shown in a time zone: `2026-12-04 18:30 Asia/Dubai`.
+    Time(Box<jiff::ZonedDateTime>),
+    /// `3 days`: a count of a unit, added to a date or a time.
+    Duration {
+        count: i64,
+        unit: crate::clock::Unit,
+    },
 }
 
 impl PartialEq for Value {
@@ -56,6 +65,16 @@ impl PartialEq for Value {
             (Value::Found(left), Value::Found(right)) => left == right,
             (Value::Missing, Value::Missing) => true,
             (Value::Failure(left), Value::Failure(right)) => left == right,
+            (Value::Date(left), Value::Date(right)) => left == right,
+            // The same moment is the same time, in whichever zone it is shown.
+            (Value::Time(left), Value::Time(right)) => left.timestamp() == right.timestamp(),
+            (
+                Value::Duration { count, unit },
+                Value::Duration {
+                    count: other,
+                    unit: other_unit,
+                },
+            ) => count == other && unit == other_unit,
             _ => false,
         }
     }
@@ -93,6 +112,9 @@ impl fmt::Display for Value {
             Value::Found(value) => write!(f, "found {value}"),
             Value::Missing => write!(f, "missing"),
             Value::Failure(name) => write!(f, "{name}"),
+            Value::Date(date) => write!(f, "{date}"),
+            Value::Time(moment) => write!(f, "{}", crate::clock::show_time(moment)),
+            Value::Duration { count, unit } => write!(f, "{count} {}", unit.word(*count)),
         }
     }
 }
@@ -122,6 +144,9 @@ impl Value {
             Value::Found(value) => format!("found {}", value.written()),
             Value::Missing => "missing".to_string(),
             Value::Failure(name) => name.clone(),
+            Value::Date(date) => format!("date \"{date}\""),
+            Value::Time(moment) => crate::clock::written_time(moment),
+            Value::Duration { count, unit } => format!("{count} {}", unit.word(*count)),
         }
     }
 
@@ -136,6 +161,9 @@ impl Value {
             Value::Money { .. } => "money",
             Value::Found(_) | Value::Missing => "a maybe",
             Value::Failure(_) => "a failure",
+            Value::Date(_) => "a date",
+            Value::Time(_) => "a time",
+            Value::Duration { .. } => "a duration",
         }
     }
 }
