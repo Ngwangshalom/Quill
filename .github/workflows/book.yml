@@ -24,11 +24,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  publish:
+  # Building and deploying are separate jobs, as in GitHub's own Pages workflow:
+  # deploy-pages can only find the upload once the job that made it has ended.
+  # "Re-run failed jobs" then repeats only the deploy, with the same upload.
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -47,13 +47,16 @@ jobs:
           mdbook build book
           cp -R playground book/book/play
       - uses: actions/configure-pages@v5
-      # Each attempt uploads under its own name: a re-run keeps the earlier
-      # attempt's upload, and deploy-pages refuses two with the same name.
       - uses: actions/upload-pages-artifact@v4
         with:
           path: book/book
-          name: github-pages-${{ github.run_attempt }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
       - id: deploy
         uses: actions/deploy-pages@v4
-        with:
-          artifact_name: github-pages-${{ github.run_attempt }}
