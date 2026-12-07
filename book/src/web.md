@@ -12,7 +12,7 @@ route GET "/hello/{name}"
 Run it with `quill run hello.quill`, and Quill answers:
 
 ```text
-Serving 1 route on http://localhost:8080. Press Ctrl+C to stop.
+Serving 1 route on http://localhost:8080 with 120 workers. Press Ctrl+C to stop.
 ```
 
 Open `http://localhost:8080/hello/Amina` in a browser, and the page says `Hello, Amina!`.
@@ -116,6 +116,7 @@ Quill answers some requests by itself:
 - A path no route has gets `404`.
 - A path a route has, with another method, gets `405`.
 - A body larger than 1 MB gets `413`, and Quill doesn't read it.
+- When the server is full, a request gets `503`. See [Workers](#workers) below.
 - A route that stops with a problem, like dividing by zero, gets `500`, and the problem is shown where the server was started, with its line. The server keeps answering other requests.
 
 ## How the server runs
@@ -128,6 +129,37 @@ GET /hello/Amina 200 1ms
 ```
 
 The server listens on port 8080. Set the setting `PORT` to use another one, like `PORT=3000 quill run desk.quill`. If that port is already taken, Quill names a free one you can use, like `PORT=49152`.
+
+### Workers
+
+A worker answers one request from start to finish, then takes the next one. Think of the cashiers in a shop: while every cashier is busy, the next customer waits in line.
+
+Quill starts eight workers for each core of the computer, at least 32 and at most 256. The first line says how many: a computer with 15 cores gets `with 120 workers`.
+
+How many you need depends on how long your routes take. A route that only works things out answers in about a millisecond, so even 32 workers answer thousands of requests a second. A route that `ask`s a model can wait ten seconds, and holds its worker the whole time. If your service has many of those, start it with more workers by setting `QUILL_WORKERS`:
+
+```text
+QUILL_WORKERS=400 quill run desk.quill
+```
+
+`QUILL_WORKERS` is a whole number from 1 to 1024. Workers don't make a route faster. They let more slow routes wait at the same time.
+
+When every worker is busy, a request waits in line. The line holds as many requests as there are workers. When the line is full too, Quill doesn't make the next caller wait without end: it answers `503` at once, with the header `Retry-After: 1`, which means "try again in a second":
+
+```text
+The server is busy: all 120 workers are answering, and 120 more requests are waiting.
+Try again in a moment.
+```
+
+The log shows the `503`, and the first time, it says how to answer more:
+
+```text
+Every worker was busy, so a request was answered 503.
+To answer more at once, start the server with more workers, like QUILL_WORKERS=240.
+GET /bookings 503 0ms
+```
+
+A phone app or a website that gets `503` should wait a moment and send the request again.
 
 ## Chance in a route
 
@@ -302,6 +334,13 @@ respond gives the status and what to send, like respond 200, booking.
 Did you mean:  respond 200, "OK"
 ```
 
+`QUILL_WORKERS` has to be a whole number from 1 to 1024. `QUILL_WORKERS=lots` stops the server before it starts:
+
+```text
+QUILL_WORKERS is "lots", which isn't a number of workers Quill can start.
+Use a whole number from 1 to 1024, like QUILL_WORKERS=200.
+```
+
 A route's method is written in capitals:
 
 ```quill,error
@@ -328,3 +367,4 @@ Did you mean:  POST
 3. Write a `type Student` with `score: number where 0..100`, and a `POST "/students"` route that reads the body `as Student`. Send a score of `120` with a tool like `curl -X POST localhost:8080/students -d '{"name": "Amina", "score": 120}'`.
 4. Respond with a list of records, and see the JSON your browser shows.
 5. Add `GET "/draw"` with `random` and `pick from`, hit it twice, and check the answers change. Then add `GET "/code/{secret}"` with `hash` and check the same secret always gives the same letters.
+6. Start your service with `QUILL_WORKERS=2` and read the first line. Then start it without the setting and see how many workers your computer gets.

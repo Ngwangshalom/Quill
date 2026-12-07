@@ -786,6 +786,14 @@ fn http_exchange(port: u16, request: &str) -> String {
 }
 
 fn with_web_server(source: &str, run: impl FnOnce(u16, &mut std::process::Child)) {
+    with_web_server_env(source, &[], run);
+}
+
+fn with_web_server_env(
+    source: &str,
+    settings: &[(&str, &str)],
+    run: impl FnOnce(u16, &mut std::process::Child),
+) {
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = free.local_addr().unwrap().port();
     drop(free);
@@ -797,6 +805,7 @@ fn with_web_server(source: &str, run: impl FnOnce(u16, &mut std::process::Child)
         .current_dir(&dir)
         .env("QUILL_NO_EDITOR_SETUP", "1")
         .env("PORT", port.to_string())
+        .envs(settings.iter().copied())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -899,27 +908,9 @@ fn a_body_over_one_megabyte_is_refused() {
 
 #[test]
 fn the_server_answers_two_requests_at_once() {
-    use std::io::{BufRead, BufReader, Read, Write};
+    use std::io::{Read, Write};
     // A service that waits 2 s before answering, so a route that fetches it holds a worker.
-    let upstream = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let upstream_port = upstream.local_addr().unwrap().port();
-    std::thread::spawn(move || {
-        for stream in upstream.incoming().flatten() {
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            loop {
-                let mut line = String::new();
-                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                    break;
-                }
-            }
-            std::thread::sleep(std::time::Duration::from_secs(2));
-            let mut stream = stream;
-            let _ = write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nslow"
-            );
-        }
-    });
+    let upstream_port = slow_upstream(2);
     let source = format!(
         "bring web\nbring http\npermit net \"127.0.0.1\"\n\
          route GET \"/slow\"\n  answer = fetch(\"http://127.0.0.1:{upstream_port}/wait\")\n    on NetworkDown -> respond 500, \"down\"\n  respond 200, answer.body\n\
@@ -951,6 +942,135 @@ fn the_server_answers_two_requests_at_once() {
             waited < std::time::Duration::from_millis(500),
             "fast waited {waited:?}, so requests were not answered at once"
         );
+    });
+}
+
+/// A service that waits `seconds` before answering each request, one at a time.
+fn slow_upstream(seconds: u64) -> u16 {
+    use std::io::{BufRead, BufReader, Write};
+    let upstream = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = upstream.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in upstream.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_secs(seconds));
+            let mut stream = stream;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nslow"
+            );
+        }
+    });
+    port
+}
+
+/// Sends a request on its own thread and gives back the reply when it comes.
+fn send_later(port: u16, path: &'static str) -> std::thread::JoinHandle<String> {
+    use std::io::{Read, Write};
+    std::thread::spawn(move || {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+        let _ = write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        );
+        let mut reply = String::new();
+        let _ = stream.read_to_string(&mut reply);
+        reply
+    })
+}
+
+#[test]
+fn the_server_says_how_many_workers_it_started() {
+    use std::io::{BufRead, BufReader};
+    with_web_server_env(
+        "bring web\nroute GET \"/hello\"\n  respond 200, \"hi\"\n",
+        &[("QUILL_WORKERS", "7")],
+        |_, server| {
+            let mut first = String::new();
+            let _ = BufReader::new(server.stdout.take().unwrap()).read_line(&mut first);
+            assert!(first.contains(" with 7 workers. "), "{first}");
+        },
+    );
+}
+
+#[test]
+fn quill_workers_that_isnt_a_number_stops_the_server() {
+    let dir = std::env::temp_dir().join(format!("quill-workers-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("app.quill"),
+        "bring web\nroute GET \"/hello\"\n  respond 200, \"hi\"\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_quill"))
+        .args(["run", "app.quill"])
+        .current_dir(&dir)
+        .env("QUILL_NO_EDITOR_SETUP", "1")
+        .env("QUILL_WORKERS", "lots")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!output.status.success());
+    let text = stderr(&output);
+    assert!(
+        text.contains("QUILL_WORKERS is \"lots\", which isn't a number of workers"),
+        "{text}"
+    );
+    assert!(text.contains("like QUILL_WORKERS=200"), "{text}");
+}
+
+#[test]
+fn a_full_server_answers_503_at_once() {
+    use std::io::Read;
+    let upstream = slow_upstream(2);
+    let source = format!(
+        "bring web\nbring http\npermit net \"127.0.0.1\"\n\
+         route GET \"/slow\"\n  answer = fetch(\"http://127.0.0.1:{upstream}/wait\")\n    on NetworkDown -> respond 500, \"down\"\n  respond 200, answer.body\n\
+         route GET \"/fast\"\n  respond 200, \"fast\"\n"
+    );
+    with_web_server_env(&source, &[("QUILL_WORKERS", "1")], |port, server| {
+        // One request holds the only worker, and one waits in line.
+        let held = send_later(port, "/slow");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let waiting = send_later(port, "/slow");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let started = std::time::Instant::now();
+        let full = http_exchange(
+            port,
+            "GET /fast HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        );
+        let waited = started.elapsed();
+        assert!(full.starts_with("HTTP/1.1 503"), "{full}");
+        assert!(
+            full.to_ascii_lowercase().contains("retry-after: 1"),
+            "{full}"
+        );
+        assert!(full.contains("all 1 workers are answering"), "{full}");
+        assert!(
+            waited < std::time::Duration::from_millis(500),
+            "the 503 took {waited:?}; it should not wait for a worker"
+        );
+        // The two that were let in are still answered.
+        assert!(held.join().unwrap().ends_with("slow"));
+        assert!(waiting.join().unwrap().ends_with("slow"));
+
+        let mut stdout = server.stdout.take().unwrap();
+        let _ = server.kill();
+        let _ = server.wait();
+        let mut text = String::new();
+        let _ = stdout.read_to_string(&mut text);
+        assert!(
+            text.lines().any(|line| line.starts_with("GET /fast 503 ")),
+            "{text}"
+        );
+        assert!(text.contains("like QUILL_WORKERS=2"), "{text}");
     });
 }
 

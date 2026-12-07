@@ -6,6 +6,7 @@ What changed in each version of Quill. The newest version is at the top.
 
 Changes that are finished but not yet in a release.
 
+- **Workers to fit the computer, and `503` when the server is full.** `quill run` starts eight workers for each core, at least 32 and at most 256, instead of always 32, and its first line says how many: `Serving 1 route on http://localhost:8080 with 120 workers.` Set `QUILL_WORKERS=400` for more, when many routes wait on a model or another service. When every worker is busy and as many requests are already waiting, the next one is answered `503` at once with `Retry-After: 1`, instead of waiting without end, and the log says how to answer more. See [Workers](web.md#workers).
 - **A playground in the browser.** The [playground](https://ngwangshalom.github.io/Quill/play/) runs a Quill program in the page, with the same colors as the book, a gallery of 14 examples grouped from first steps to money and dates (search them, step through them, and each one runs as you open it, with a suggestion to try), Share (a link to the program), and Download (a `.quill` file). Press Run, or ⌘ Enter. A run stops after 2,000,000 steps or 64 KB of output, so a loop that never ends can't freeze the page, and what it already said stays. Programs longer than 100,000 characters are refused. Files, the network, a database, and web routes still need Quill on your computer.
 
 ## v0.6.0 (5 December 2026)

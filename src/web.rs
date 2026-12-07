@@ -5,12 +5,19 @@
 //! and each `{name}` of its path. A route that stops with a problem answers 500, and
 //! the problem is shown where the server was started; the server keeps running.
 //!
-//! Many workers answer at once. A body larger than 1 MB is refused with 413. Each
+//! Many workers answer at once: eight for each core, from 32 to 256, or the setting
+//! `QUILL_WORKERS`. When every worker is busy and as many requests are already
+//! waiting, the next one is answered 503 at once, so a caller learns the server is
+//! full instead of waiting. A body larger than 1 MB is refused with 413. Each
 //! request gets one log line. `allow origin` adds CORS headers on every answer.
 
 #[cfg(feature = "host")]
 use std::io::Read;
 use std::io::Write;
+#[cfg(feature = "host")]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "host")]
+use std::sync::mpsc::{sync_channel, TrySendError};
 #[cfg(feature = "host")]
 use std::sync::Mutex;
 #[cfg(feature = "host")]
@@ -22,9 +29,15 @@ use crate::parser::ROUTE;
 use crate::value::Value;
 use crate::vm;
 
-/// How many requests may be answered at the same time.
+/// Without `QUILL_WORKERS`, a server starts eight workers for each core, and at
+/// least [`FEWEST_WORKERS`] and at most [`MOST_WORKERS`].
 #[cfg(feature = "host")]
-const WORKERS: usize = 32;
+const FEWEST_WORKERS: usize = 32;
+#[cfg(feature = "host")]
+const MOST_WORKERS: usize = 256;
+/// The most workers `QUILL_WORKERS` may ask for.
+#[cfg(feature = "host")]
+const WORKER_LIMIT: usize = 1024;
 
 /// The largest body a request may send, in bytes.
 pub const MAX_BODY: usize = 1_048_576;
@@ -291,6 +304,7 @@ pub fn serve(chunk: &Chunk, port: u16, files: &[File]) -> Result<(), String> {
 
 #[cfg(feature = "host")]
 pub fn serve(chunk: &Chunk, port: u16, files: &[File]) -> Result<(), String> {
+    let workers = workers()?;
     let routes = routes(chunk);
     let server = tiny_http::Server::http(("0.0.0.0", port)).map_err(|err| {
         let hint = match free_port() {
@@ -303,23 +317,118 @@ pub fn serve(chunk: &Chunk, port: u16, files: &[File]) -> Result<(), String> {
         format!("Quill couldn't serve on port {port}: {err}.\n{hint}")
     })?;
     println!(
-        "Serving {} {} on http://localhost:{port}. Press Ctrl+C to stop.",
+        "Serving {} {} on http://localhost:{port} with {workers} workers. Press Ctrl+C to stop.",
         routes.len(),
         if routes.len() == 1 { "route" } else { "routes" }
     );
     let _ = std::io::stdout().flush();
     let log = Mutex::new(std::io::stdout());
     let origins = &chunk.origins;
+    // Requests wait in a line that holds as many as there are workers. When it is
+    // full, the request is answered 503 here, without waiting for a worker.
+    let (line, waiting) = sync_channel::<tiny_http::Request>(workers);
+    let waiting = Mutex::new(waiting);
+    let warned = AtomicBool::new(false);
     std::thread::scope(|scope| {
-        for _ in 0..WORKERS {
-            scope.spawn(|| {
-                while let Ok(request) = server.recv() {
-                    handle(chunk, &routes, files, origins, &log, request);
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                // The lock is let go as soon as a request arrives, before it is answered.
+                let next = waiting.lock().ok().and_then(|line| line.recv().ok());
+                match next {
+                    Some(request) => handle(chunk, &routes, files, origins, &log, request),
+                    None => break,
                 }
             });
         }
+        while let Ok(request) = server.recv() {
+            if let Err(TrySendError::Full(request)) = line.try_send(request) {
+                busy(request, workers, origins, &log, &warned);
+            }
+        }
     });
     Ok(())
+}
+
+/// How many workers to start: the setting `QUILL_WORKERS`, or eight for each core.
+#[cfg(feature = "host")]
+pub fn workers() -> Result<usize, String> {
+    let cores = std::thread::available_parallelism()
+        .map(|cores| cores.get())
+        .unwrap_or(4);
+    workers_from(std::env::var("QUILL_WORKERS").ok().as_deref(), cores)
+}
+
+#[cfg(feature = "host")]
+fn workers_from(setting: Option<&str>, cores: usize) -> Result<usize, String> {
+    let Some(text) = setting else {
+        return Ok(cores.saturating_mul(8).clamp(FEWEST_WORKERS, MOST_WORKERS));
+    };
+    match text.trim().parse::<usize>() {
+        Ok(count) if (1..=WORKER_LIMIT).contains(&count) => Ok(count),
+        _ => Err(format!(
+            "QUILL_WORKERS is {text:?}, which isn't a number of workers Quill can start.\n\
+             Use a whole number from 1 to {WORKER_LIMIT}, like QUILL_WORKERS=200."
+        )),
+    }
+}
+
+/// Answers 503 when every worker is busy and the line is full. The first time,
+/// the log also says how to answer more at once.
+#[cfg(feature = "host")]
+fn busy(
+    request: tiny_http::Request,
+    workers: usize,
+    origins: &[String],
+    log: &Mutex<impl Write>,
+    warned: &AtomicBool,
+) {
+    let started = Instant::now();
+    let method = request.method().as_str().to_uppercase();
+    let url = request.url().to_string();
+    let path = url.split_once('?').map_or(url.as_str(), |(path, _)| path);
+    let request_headers = headers_of(&request);
+    let cors = cors_origin(origins, origin_of(&request_headers));
+    let mut answered = plain(
+        503,
+        format!(
+            "The server is busy: all {workers} workers are answering, and {workers} more requests are waiting.\n\
+             Try again in a moment."
+        ),
+    );
+    answered.headers.push("Retry-After: 1".to_string());
+    reply(request, answered, cors.as_deref(), &request_headers, false);
+    let note = if warned.swap(true, Ordering::Relaxed) {
+        String::new()
+    } else {
+        format!(
+            "Every worker was busy, so a request was answered 503.\n\
+             To answer more at once, start the server with more workers, like QUILL_WORKERS={}.\n",
+            (workers * 2).min(WORKER_LIMIT)
+        )
+    };
+    write_log(log, note.as_bytes(), &method, path, 503, started);
+}
+
+#[cfg(feature = "host")]
+fn headers_of(request: &tiny_http::Request) -> Vec<(String, String)> {
+    request
+        .headers()
+        .iter()
+        .map(|header| {
+            (
+                header.field.as_str().to_string(),
+                header.value.as_str().to_string(),
+            )
+        })
+        .collect()
+}
+
+#[cfg(feature = "host")]
+fn origin_of(headers: &[(String, String)]) -> Option<&str> {
+    headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("origin"))
+        .map(|(_, value)| value.as_str())
 }
 
 #[cfg(feature = "host")]
@@ -335,21 +444,8 @@ fn handle(
     let method = request.method().as_str().to_uppercase();
     let url = request.url().to_string();
     let (path, _) = url.split_once('?').unwrap_or((url.as_str(), ""));
-    let request_headers: Vec<(String, String)> = request
-        .headers()
-        .iter()
-        .map(|header| {
-            (
-                header.field.as_str().to_string(),
-                header.value.as_str().to_string(),
-            )
-        })
-        .collect();
-    let origin = request_headers
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("origin"))
-        .map(|(_, value)| value.as_str());
-    let cors = cors_origin(origins, origin);
+    let request_headers = headers_of(&request);
+    let cors = cors_origin(origins, origin_of(&request_headers));
 
     if method == "OPTIONS" && !origins.is_empty() {
         reply(
@@ -513,6 +609,32 @@ pub fn port() -> Result<u16, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_server_starts_eight_workers_for_each_core_from_32_to_256() {
+        assert_eq!(workers_from(None, 1), Ok(32));
+        assert_eq!(workers_from(None, 15), Ok(120));
+        assert_eq!(workers_from(None, 64), Ok(256));
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn quill_workers_sets_how_many() {
+        assert_eq!(workers_from(Some("200"), 4), Ok(200));
+        assert_eq!(workers_from(Some(" 1 "), 4), Ok(1));
+        assert_eq!(workers_from(Some("1024"), 4), Ok(1024));
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn quill_workers_that_isnt_a_count_is_refused() {
+        for wrong in ["0", "1025", "many", "-3", "2.5", ""] {
+            let problem = workers_from(Some(wrong), 4).unwrap_err();
+            assert!(problem.contains("isn't a number of workers"), "{problem}");
+            assert!(problem.contains("from 1 to 1024"), "{problem}");
+        }
+    }
 
     fn compiled(source: &str) -> Chunk {
         crate::compile_source(source).unwrap()

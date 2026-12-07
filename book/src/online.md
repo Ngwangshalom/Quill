@@ -94,7 +94,10 @@ sudo nano /etc/shop.env
 ```text
 SHOP_TOKEN=a-long-random-secret
 PORT=8080
+QUILL_WORKERS=200
 ```
+
+`QUILL_WORKERS` is optional. Without it, Quill starts eight workers for each core, from 32 to 256. Raise it when many routes wait on a model or another service (see [Workers](web.md#workers)).
 
 ```text
 sudo chmod 600 /etc/shop.env

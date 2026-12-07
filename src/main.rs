@@ -135,7 +135,9 @@ permit says what a program may touch outside itself. Anything else is refused:
     on FileMissing -> \"none\"
 
 bring web turns a program into a web service. quill run serves its routes on
-PORT (8080 unless set). Many requests are answered at once. allow origin lets a
+PORT (8080 unless set). Many requests are answered at once: eight workers for each
+core, from 32 to 256, or QUILL_WORKERS=400 for more. When every worker is busy and
+the line is full, a request gets 503 at once. allow origin lets a
 site call every route. request.headers holds each header as a field (Authorization
 is request.headers.authorization); respond may send headers too:
 
