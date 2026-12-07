@@ -11,12 +11,17 @@
 //! answers with an error fails with `ModelFailed`; an answer that breaks the type's
 //! rules fails with `Invalid`.
 
+#[cfg(feature = "host")]
 use std::time::Duration;
 
 use serde_json::{json, Map, Value as Json};
 
-use crate::json::{self, Shape};
-use crate::native::{self, Permits};
+#[cfg(feature = "host")]
+use crate::json;
+use crate::json::Shape;
+#[cfg(feature = "host")]
+use crate::native;
+use crate::native::Permits;
 use crate::parser::Permission;
 use crate::value::Value;
 
@@ -25,6 +30,7 @@ pub const CLAUDE_MODEL: &str = "claude-opus-5-5";
 const CLAUDE_URL: &str = "https://api.anthropic.com";
 const OPENAI_URL: &str = "https://api.openai.com/v1";
 /// Models think before they answer, so they get longer than a web page to reply.
+#[cfg(feature = "host")]
 const WAIT: Duration = Duration::from_secs(600);
 
 /// Where a question goes.
@@ -90,6 +96,17 @@ fn unset(name: &str, what: &str) -> String {
 
 /// Asks the question. The answer is text, or `shape` when the program asked for a kind.
 /// Failures come back as values (`ModelFailed`, `Invalid`); an `Err` stops the program.
+#[cfg(not(feature = "host"))]
+pub fn ask(question: &str, shape: Option<&Shape>, permits: &Permits) -> Result<Value, String> {
+    let _ = (question, shape, permits);
+    Err("The playground can't ask a model.\n\
+         Run this program with quill on your computer, with a permit for the key."
+        .to_string())
+}
+
+/// Asks the question. The answer is text, or `shape` when the program asked for a kind.
+/// Failures come back as values (`ModelFailed`, `Invalid`); an `Err` stops the program.
+#[cfg(feature = "host")]
 pub fn ask(question: &str, shape: Option<&Shape>, permits: &Permits) -> Result<Value, String> {
     let provider = provider(permits, |name| std::env::var(name).ok())?;
     let url = match &provider {
@@ -184,6 +201,7 @@ pub fn ask(question: &str, shape: Option<&Shape>, permits: &Permits) -> Result<V
 }
 
 /// Server-side fallbacks are offered for these models on Anthropic's own API.
+#[cfg(feature = "host")]
 fn falls_back(model: &str, provider: &Provider) -> bool {
     let Provider::Claude { base, .. } = provider else {
         return false;
@@ -196,6 +214,7 @@ fn falls_back(model: &str, provider: &Provider) -> bool {
 }
 
 /// The answer's text. `None` when the model declined or the reply has no text.
+#[cfg(feature = "host")]
 fn claude_text(reply: &Json) -> Option<String> {
     if reply.get("type").and_then(Json::as_str) == Some("error") {
         return None;
@@ -213,6 +232,7 @@ fn claude_text(reply: &Json) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+#[cfg(feature = "host")]
 fn openai_text(reply: &Json) -> Option<String> {
     let message = reply.get("choices")?.get(0)?.get("message")?;
     if message

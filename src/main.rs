@@ -293,6 +293,12 @@ The feather is pale on a dark editor and deep blue on a light one.
 Reload the editor window to see them, and again after an update.
 Set QUILL_NO_EDITOR_SETUP=1 to leave your editor alone.
 
+The playground runs a program in the browser, at
+https://ngwangshalom.github.io/Quill/play/
+It stops a run after 2,000,000 steps or 64 KB of output, so a loop that never
+ends can't freeze the page. Files, the network, a database, and web routes
+need quill on your computer.
+
 Examples:
   quill new shop starter
   quill run shop/hello.quill

@@ -20,6 +20,19 @@ pub fn run(chunk: &Chunk, out: &mut impl Write) -> Result<(), Diagnostic> {
     run_with_stats(chunk, out, &mut RunStats::default())
 }
 
+/// Runs `chunk` and stops after `steps` instructions.
+///
+/// `quill run` does not use this. The playground does, so a loop that never ends
+/// cannot freeze the page. The program may finish in fewer steps.
+pub fn run_with_budget(chunk: &Chunk, out: &mut impl Write, steps: u64) -> Result<(), Diagnostic> {
+    let frames = vec![Frame {
+        function: None,
+        slots: vec![None; chunk.slot_count],
+        next: 0,
+    }];
+    execute(chunk, out, &mut RunStats::default(), frames, Some(steps)).map(|_| ())
+}
+
 /// Counts successful assertions, including those before a runtime failure.
 #[derive(Default)]
 pub struct RunStats {
@@ -37,7 +50,7 @@ pub fn run_with_stats(
         slots: vec![None; chunk.slot_count],
         next: 0,
     }];
-    execute(chunk, out, stats, frames).map(|_| ())
+    execute(chunk, out, stats, frames, None).map(|_| ())
 }
 
 /// Calls function `index` of `chunk` with `args`, as a route is called for a request,
@@ -61,7 +74,7 @@ pub fn call_function(
         slots,
         next: 0,
     }];
-    let mut stack = execute(chunk, out, &mut RunStats::default(), frames)?;
+    let mut stack = execute(chunk, out, &mut RunStats::default(), frames, None)?;
     Ok(stack.pop())
 }
 
@@ -72,6 +85,7 @@ fn execute(
     out: &mut impl Write,
     stats: &mut RunStats,
     mut frames: Vec<Frame>,
+    mut step_budget: Option<u64>,
 ) -> Result<Vec<Value>, Diagnostic> {
     let mut stack: Vec<Value> = Vec::new();
     let mut chance = crate::chance::Chance::default();
@@ -132,6 +146,16 @@ fn execute(
             column: 1,
             length: 0,
         });
+        if let Some(left) = step_budget.as_mut() {
+            if *left == 0 {
+                return Err(Diagnostic::new(
+                    span,
+                    "This program ran for too many steps and hadn't finished.\n\
+                     A loop may not be ending. Give the loop an end, then run it again.",
+                ));
+            }
+            *left -= 1;
+        }
         let mut next = at + 1;
         match op {
             Op::Constant(i) => {
@@ -161,15 +185,17 @@ fn execute(
             }
             Op::Say => {
                 let value = pop(&mut stack, span)?;
-                writeln!(out, "{value}").map_err(|err| {
-                    Diagnostic::new(
-                        span,
+                if let Err(err) = writeln!(out, "{value}") {
+                    let message = if err.kind() == std::io::ErrorKind::QuotaExceeded {
+                        err.to_string()
+                    } else {
                         format!(
                             "Quill couldn't print this line: {err}.\n\
                              The output was closed before the program finished."
-                        ),
-                    )
-                })?;
+                        )
+                    };
+                    return Err(Diagnostic::new(span, message));
+                }
             }
             Op::Check { op, example } => {
                 let right = pop(&mut stack, span)?;

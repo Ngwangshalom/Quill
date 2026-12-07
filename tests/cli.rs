@@ -145,6 +145,7 @@ fn help_and_version() {
     assert!(help.contains("say \"Total: {total}\""));
     assert!(help.contains("total > 100 -> say \"Free delivery\""));
     assert!(help.contains("quill run shop/hello.quill"));
+    assert!(help.contains("https://ngwangshalom.github.io/Quill/play/"));
     assert!(help.contains("\"\"\"She said \"hi\".\"\"\""));
     assert_eq!(
         stdout(&quill(&["--version"])),

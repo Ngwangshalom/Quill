@@ -6,6 +6,8 @@ What changed in each version of Quill. The newest version is at the top.
 
 Changes that are finished but not yet in a release.
 
+- **A playground in the browser.** The [playground](https://ngwangshalom.github.io/Quill/play/) runs a Quill program in the page, with the same colors as the book, a gallery of 14 examples grouped from first steps to money and dates (search them, step through them, and each one runs as you open it, with a suggestion to try), Share (a link to the program), and Download (a `.quill` file). Press Run, or ⌘ Enter. A run stops after 2,000,000 steps or 64 KB of output, so a loop that never ends can't freeze the page, and what it already said stays. Programs longer than 100,000 characters are refused. Files, the network, a database, and web routes still need Quill on your computer.
+
 ## v0.6.0 (5 December 2026)
 
 - **`round half up`.** `round half up fee to cents` sends an exact half to the larger value, as JavaScript's `Math.round` does, so a Quill service agrees to the cent with a JavaScript one: `12.345 AED` becomes `12.35 AED`, where plain `round` gives `12.34 AED`. Anything that isn't an exact half still goes to the nearest value. `half` stays free as a name.

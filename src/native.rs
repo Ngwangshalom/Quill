@@ -527,10 +527,27 @@ pub fn call(index: usize, args: Vec<Value>, permits: &Permits) -> Result<Outcome
 }
 
 /// How long a web request may take before it counts as `NetworkDown`.
+#[cfg(feature = "host")]
 const WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Sends a web request. Any answer, even 404 or 500, is an answer: its status says how
 /// it went. Not reaching the host at all is the failure `NetworkDown`.
+#[cfg(not(feature = "host"))]
+fn request(
+    method: &str,
+    url: &str,
+    body: Option<String>,
+    headers: Vec<String>,
+) -> Result<Outcome, String> {
+    let _ = (method, url, body, headers);
+    Err("The playground can't call other services.\n\
+         Run this program with quill on your computer."
+        .to_string())
+}
+
+/// Sends a web request. Any answer, even 404 or 500, is an answer: its status says how
+/// it went. Not reaching the host at all is the failure `NetworkDown`.
+#[cfg(feature = "host")]
 fn request(
     method: &str,
     url: &str,

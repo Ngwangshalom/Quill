@@ -15,12 +15,18 @@
 //! failure `DatabaseFailed`, which the caller handles with `on` or `try`.
 
 use std::path::Path;
+
+#[cfg(feature = "host")]
 use std::time::Duration;
 
+#[cfg(feature = "host")]
 use rusqlite::types::Value as Sql;
+#[cfg(feature = "host")]
 use rusqlite::{Batch, Connection, ErrorCode, OpenFlags, Statement};
+#[cfg(feature = "host")]
 use serde_json::{Map, Number, Value as Json};
 
+#[cfg(feature = "host")]
 use crate::decimal::minor_digits;
 use crate::value::Value;
 
@@ -28,7 +34,13 @@ use crate::value::Value;
 pub const FAILED: &str = "DatabaseFailed";
 
 /// How long a call waits for another one (or another program) to finish writing.
+#[cfg(feature = "host")]
 const WAIT: Duration = Duration::from_secs(5);
+
+#[cfg(not(feature = "host"))]
+const PLAYGROUND: &str = "\
+Databases aren't available in the playground.\n\
+Run this program with quill on your computer.";
 
 /// What went wrong: a failure the program handles, or a mistake that stops it.
 #[derive(Debug, PartialEq)]
@@ -40,6 +52,14 @@ pub enum Trouble {
 }
 
 /// Reads rows as JSON text: a list with one object per row, a field per column.
+#[cfg(not(feature = "host"))]
+pub fn query(file: &Path, sql: &str, values: &Value) -> Result<String, Trouble> {
+    let _ = (file, sql, values);
+    Err(Trouble::Mistake(PLAYGROUND.to_string()))
+}
+
+/// Reads rows as JSON text: a list with one object per row, a field per column.
+#[cfg(feature = "host")]
 pub fn query(file: &Path, sql: &str, values: &Value) -> Result<String, Trouble> {
     if !file.is_file() {
         return Err(Trouble::Failed);
@@ -85,6 +105,13 @@ pub fn query(file: &Path, sql: &str, values: &Value) -> Result<String, Trouble> 
 
 /// Runs one statement that changes the database, and gives back how many rows changed.
 /// The file and its folder are made when they don't exist yet.
+#[cfg(not(feature = "host"))]
+pub fn change(file: &Path, sql: &str, values: &Value) -> Result<usize, Trouble> {
+    let _ = (file, sql, values);
+    Err(Trouble::Mistake(PLAYGROUND.to_string()))
+}
+
+#[cfg(feature = "host")]
 pub fn change(file: &Path, sql: &str, values: &Value) -> Result<usize, Trouble> {
     if let Some(folder) = file.parent() {
         if !folder.as_os_str().is_empty() && std::fs::create_dir_all(folder).is_err() {
@@ -98,6 +125,7 @@ pub fn change(file: &Path, sql: &str, values: &Value) -> Result<usize, Trouble> 
     statement.raw_execute().map_err(|error| trouble(error, sql))
 }
 
+#[cfg(feature = "host")]
 fn prepare<'c>(
     connection: &'c Connection,
     sql: &str,
@@ -137,6 +165,7 @@ fn prepare<'c>(
 
 /// Fills each `:name` in the SQL with the field `name` of `values`. Fields the SQL
 /// doesn't use are left alone, so a whole record can be passed to an insert.
+#[cfg(feature = "host")]
 fn bind(statement: &mut Statement, sql: &str, values: &Value) -> Result<(), Trouble> {
     let fields: &[(String, Value)] = match values {
         Value::Record(fields) => fields,
@@ -180,6 +209,7 @@ fn bind(statement: &mut Statement, sql: &str, values: &Value) -> Result<(), Trou
 
 /// A Quill value as SQLite stores it. Money and numbers with a part after the point
 /// are kept as exact text, so `0.10` never becomes `0.1000000000000000055`.
+#[cfg(feature = "host")]
 fn sql_value(value: &Value, name: &str) -> Result<Sql, Trouble> {
     Ok(match value {
         Value::Text(text) => Sql::Text(text.clone()),
@@ -205,6 +235,7 @@ fn sql_value(value: &Value, name: &str) -> Result<Sql, Trouble> {
 }
 
 /// A stored value as JSON. A column declared `boolean` gives true or false.
+#[cfg(feature = "host")]
 fn json(value: Sql, column: &str, yes_no: bool) -> Result<Json, Trouble> {
     Ok(match value {
         Sql::Null => Json::Null,
@@ -225,6 +256,7 @@ fn json(value: Sql, column: &str, yes_no: bool) -> Result<Json, Trouble> {
 }
 
 /// SQLite's error as a failure, when a correct program can meet it, or as a mistake.
+#[cfg(feature = "host")]
 fn trouble(error: rusqlite::Error, sql: &str) -> Trouble {
     if let rusqlite::Error::SqliteFailure(failure, _) = &error {
         if matches!(
@@ -255,7 +287,7 @@ fn trouble(error: rusqlite::Error, sql: &str) -> Trouble {
     ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "host"))]
 mod tests {
     use super::*;
     use crate::decimal::Decimal;

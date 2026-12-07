@@ -458,7 +458,7 @@ Quill is for backend engineering, financial software, automation, reliable busin
 - [x] AI module: type-checked model calls (`ask ... as Review`), Claude and OpenAI-compatible
 - [x] A guide to putting a service online (hosting services, your own server, Docker)
 - [x] Syntax highlighting for VS Code and Cursor ([editors/vscode](editors/vscode))
-- [ ] Browser playground (WebAssembly)
+- [x] Browser playground ([playground](https://ngwangshalom.github.io/Quill/play/)): run a program in the page, share a link, and stop a loop that doesn't end
 - [ ] Package manager
 
 **Later**

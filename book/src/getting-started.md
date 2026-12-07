@@ -2,6 +2,12 @@
 
 In this chapter you'll install Quill, write your first program, and learn the commands you'll use every day.
 
+## Try it in the browser
+
+You can write a program before you install anything. The [playground](https://ngwangshalom.github.io/Quill/play/) runs Quill in the page: write a program, press Run, and read what it says. The examples on the left go from a first greeting through decisions, functions, failures and money to dates and times. Pick one and it runs straight away, with a small change to try. Share copies a link to the program. Download saves it as a `.quill` file.
+
+The playground stops a program that runs for more than 2,000,000 steps, or says more than 64 KB, so a loop that never ends can't freeze the page. Programs stay under 100,000 characters. Files, the network, a database, and web routes need Quill on your computer, which is the rest of this chapter.
+
 ## Installing Quill
 
 **On macOS or Linux**, open a terminal and run:

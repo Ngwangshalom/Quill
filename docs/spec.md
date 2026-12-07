@@ -1099,6 +1099,8 @@ Test reports count successful assertions actually executed, including doc exampl
 
 **Update check.** At most once a day, `quill` asks GitHub for the latest release, in a separate background process so commands are never slowed down, and remembers the answer in `~/.quill/update-check`. When a newer version exists, commands end with a one-line notice on standard error. Quill never updates itself. The check is skipped when standard error isn't a terminal, when the `CI` environment variable is set, when `curl` isn't available, and whenever `QUILL_NO_UPDATE_CHECK` is set.
 
+**Playground.** <https://ngwangshalom.github.io/Quill/play/> runs a program in the browser with the same pipeline as `quill run`. It refuses a program longer than 100,000 characters. It stops a run after 2,000,000 steps, or after the program has said 64 KB, and reports that as a problem. Lines already said stay on the page. `quill run` has neither limit. Files, the network, a database, and web routes are not available there; a program that asks for them is told to run with `quill` on a computer.
+
 ## 12. Planned, not yet implemented
 
 The README describes these features. They are part of Quill's design but not of this version of the language. Using them today is a mistake.

@@ -8,8 +8,12 @@
 //! Many workers answer at once. A body larger than 1 MB is refused with 413. Each
 //! request gets one log line. `allow origin` adds CORS headers on every answer.
 
-use std::io::{Read, Write};
+#[cfg(feature = "host")]
+use std::io::Read;
+use std::io::Write;
+#[cfg(feature = "host")]
 use std::sync::Mutex;
+#[cfg(feature = "host")]
 use std::time::Instant;
 
 use crate::bring::{self, File};
@@ -19,6 +23,7 @@ use crate::value::Value;
 use crate::vm;
 
 /// How many requests may be answered at the same time.
+#[cfg(feature = "host")]
 const WORKERS: usize = 32;
 
 /// The largest body a request may send, in bytes.
@@ -267,6 +272,7 @@ pub fn answer(
 }
 
 /// A port nothing is listening on yet, or `None` when Quill couldn't find one.
+#[cfg(feature = "host")]
 pub fn free_port() -> Option<u16> {
     std::net::TcpListener::bind("127.0.0.1:0")
         .ok()
@@ -275,6 +281,15 @@ pub fn free_port() -> Option<u16> {
 }
 
 /// Serves `chunk`'s routes on `port` until the program is stopped.
+#[cfg(not(feature = "host"))]
+pub fn serve(chunk: &Chunk, port: u16, files: &[File]) -> Result<(), String> {
+    let _ = (chunk, port, files);
+    Err("The playground runs the program and shows what it says.\n\
+         It doesn't serve web routes. Use quill run on your computer."
+        .to_string())
+}
+
+#[cfg(feature = "host")]
 pub fn serve(chunk: &Chunk, port: u16, files: &[File]) -> Result<(), String> {
     let routes = routes(chunk);
     let server = tiny_http::Server::http(("0.0.0.0", port)).map_err(|err| {
@@ -307,6 +322,7 @@ pub fn serve(chunk: &Chunk, port: u16, files: &[File]) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(feature = "host")]
 fn handle(
     chunk: &Chunk,
     routes: &[Route],
@@ -384,11 +400,13 @@ fn handle(
     write_log(log, &notes, &method, path, status, started);
 }
 
+#[cfg(feature = "host")]
 enum BodyError {
     TooLarge,
     Io,
 }
 
+#[cfg(feature = "host")]
 fn read_body(request: &mut tiny_http::Request) -> Result<String, BodyError> {
     if request.body_length().is_some_and(|len| len > MAX_BODY) {
         return Err(BodyError::TooLarge);
@@ -411,6 +429,7 @@ pub fn cors_origin(allowed: &[String], origin: Option<&str>) -> Option<String> {
     allowed.iter().find(|item| item.as_str() == origin).cloned()
 }
 
+#[cfg(feature = "host")]
 fn reply(
     request: tiny_http::Request,
     answer: Answer,
@@ -463,6 +482,7 @@ fn reply(
     let _ = request.respond(response);
 }
 
+#[cfg(feature = "host")]
 fn write_log(
     log: &Mutex<impl Write>,
     notes: &[u8],
@@ -607,6 +627,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "host")]
     fn a_busy_port_names_a_free_one() {
         // Hold the same kind of address the server binds, so the port is really taken.
         let held = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
@@ -631,6 +652,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "host")]
     fn free_port_finds_one_that_binds() {
         let open = free_port().expect("a free port");
         assert!(std::net::TcpListener::bind(("127.0.0.1", open)).is_ok());

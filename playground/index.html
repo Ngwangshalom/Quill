@@ -1,0 +1,1606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quill playground</title>
+  <meta name="description" content="Write a Quill program and run it in the browser. Share a link, or download a .quill file.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="canonical" href="https://ngwangshalom.github.io/Quill/play/">
+  <link rel="icon" href="logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <script>
+    (function () {
+      try {
+        var choice = localStorage.getItem("quill.playground.theme") || "system";
+        var dark = choice === "dark" || (choice !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+        document.documentElement.dataset.themeChoice = choice === "light" || choice === "dark" ? choice : "system";
+      } catch (e) {
+        document.documentElement.dataset.theme = "light";
+        document.documentElement.dataset.themeChoice = "system";
+      }
+    })();
+  </script>
+  <style>
+    :root {
+      --bg: #f5f4f1;
+      --surface: #ffffff;
+      --surface-2: #faf9f7;
+      --raised: #ffffff;
+      --ink: #191714;
+      --ink-soft: #5e5850;
+      --quiet: #8a8379;
+      --line: #e6e3dd;
+      --line-strong: #d6d1c8;
+      --hover: rgba(25, 23, 20, 0.05);
+      --accent: #b8520f;
+      --accent-hover: #9a430b;
+      --accent-text: #fffaf4;
+      --accent-soft: rgba(196, 92, 18, 0.1);
+      --focus: #1d408a;
+      --ok: #157a42;
+      --problem: #b42318;
+      --problem-bg: rgba(180, 35, 24, 0.06);
+      --problem-line: rgba(180, 35, 24, 0.35);
+      --select: rgba(29, 64, 138, 0.18);
+      --current-line: rgba(25, 23, 20, 0.035);
+      --toast-bg: #191714;
+      --toast-text: #f7f5f1;
+      --shadow-sm: 0 1px 2px rgba(25, 23, 20, 0.05);
+      --shadow: 0 1px 2px rgba(25, 23, 20, 0.04), 0 8px 24px -12px rgba(25, 23, 20, 0.12);
+      --shadow-lg: 0 24px 60px -16px rgba(25, 23, 20, 0.3);
+      --backdrop: rgba(25, 23, 20, 0.35);
+      --say: #C45C12; --when: #1D408A; --truth: #157A42; --bind: #6E4A96;
+      --check: #9A3D6A; --logic: #0F6E68; --loop: #5A6A14; --list: #8C4E32;
+      --record: #3E5C32; --of: #8A5A00; --at: #5C2E9A; --ask: #15556A;
+      --text: #3A44A0; --fn: #8A3D78; --maybe: #A85A38; --failure: #A33B3B;
+      --contract: #7A5A20; --rule: #1A5270; --money: #2E7A5C; --chance: #9A4E28;
+      --clock: #3E6A1E; --module: #3D5270; --permit: #8C4E20; --model: #8E2C8A;
+      --number: #9A4A12; --string: #6B3A22; --name: #1C1916; --comment: #8A8175;
+      --operator: #5C4632; --escape: #C45C12;
+    }
+    :root[data-theme="dark"] {
+      --bg: #0d0e11;
+      --surface: #15171c;
+      --surface-2: #121419;
+      --raised: #1c1f26;
+      --ink: #f3f1ed;
+      --ink-soft: #aaa49b;
+      --quiet: #7f7a72;
+      --line: #25282f;
+      --line-strong: #343842;
+      --hover: rgba(255, 255, 255, 0.05);
+      --accent: #e8914c;
+      --accent-hover: #f3a766;
+      --accent-text: #1a1410;
+      --accent-soft: rgba(232, 145, 76, 0.13);
+      --focus: #8eb4f5;
+      --ok: #5eca8c;
+      --problem: #ffaa9c;
+      --problem-bg: rgba(255, 120, 100, 0.07);
+      --problem-line: rgba(255, 140, 120, 0.4);
+      --select: rgba(142, 180, 245, 0.28);
+      --current-line: rgba(255, 255, 255, 0.03);
+      --toast-bg: #f3f1ed;
+      --toast-text: #191714;
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 30px -12px rgba(0, 0, 0, 0.6);
+      --shadow-lg: 0 24px 60px -16px rgba(0, 0, 0, 0.8);
+      --backdrop: rgba(0, 0, 0, 0.55);
+      --say: #F0A35E; --when: #7EAEF5; --truth: #5ECA8C; --bind: #C9A6F2;
+      --check: #F0A0B4; --logic: #5EC4C0; --loop: #C6D86A; --list: #D4896A;
+      --record: #A8C5A0; --of: #E8C547; --at: #B07CFF; --ask: #6EC1D6;
+      --text: #949CF5; --fn: #E8A0D4; --maybe: #F0B090; --failure: #E08A8A;
+      --contract: #C8A06A; --rule: #6AA8C8; --money: #8FD3B5; --chance: #E6A07A;
+      --clock: #8DBF6A; --module: #A8C0D8; --permit: #C47848; --model: #E57BE0;
+      --number: #E7C98A; --string: #F3E6D0; --name: #F7F1E8; --comment: #9A9186;
+      --operator: #B7A898; --escape: #FFBE7A;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      height: 100dvh;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--ink);
+      font: 14px/1.5 "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      display: flex;
+      flex-direction: column;
+    }
+    a { color: var(--accent); }
+    a:hover { color: var(--accent-hover); }
+    button { font: inherit; color: inherit; cursor: pointer; }
+    svg { flex: none; }
+    button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visible {
+      outline: 2px solid var(--focus);
+      outline-offset: 2px;
+    }
+    kbd {
+      font: 500 11px/1 "Geist Mono", ui-monospace, monospace;
+      padding: 3px 5px;
+      border-radius: 5px;
+      border: 1px solid currentColor;
+      opacity: 0.7;
+    }
+
+    /* Header */
+    header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 14px;
+      height: 56px;
+      flex: none;
+    }
+    .brand, .brand:hover {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      color: var(--ink);
+      text-decoration: none;
+      margin-right: 4px;
+    }
+    .mark { width: 28px; height: 28px; display: block; }
+    .name { font-size: 17px; font-weight: 650; letter-spacing: -0.025em; }
+    .place {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-soft);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 2px 9px;
+    }
+    .spacer { flex: 1; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink-soft);
+      font-size: 13px;
+      font-weight: 500;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+    .btn:hover { background: var(--hover); color: var(--ink); }
+    .btn.icon { width: 34px; padding: 0; justify-content: center; }
+    .btn.outline { border-color: var(--line); background: var(--surface); color: var(--ink); box-shadow: var(--shadow-sm); }
+    .btn.outline:hover { border-color: var(--line-strong); }
+    .divider { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
+    button.run {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 36px;
+      padding: 0 14px 0 12px;
+      border: 0;
+      border-radius: 10px;
+      background: var(--accent);
+      color: var(--accent-text);
+      font-size: 14px;
+      font-weight: 600;
+      box-shadow: 0 1px 0 rgba(255, 255, 255, 0.2) inset, 0 4px 14px -6px var(--accent);
+      transition: background 120ms ease;
+      min-width: 108px;
+      justify-content: center;
+    }
+    button.run:hover { background: var(--accent-hover); }
+    button.run:disabled { background: var(--line); color: var(--quiet); box-shadow: none; cursor: default; }
+    button.run.stop { background: var(--ink); color: var(--bg); box-shadow: none; }
+    button.run .stop-icon, button.run.stop .play-icon { display: none; }
+    button.run.stop .stop-icon { display: block; }
+    button.run kbd { border-color: currentColor; }
+    button:active:not(:disabled) { transform: translateY(1px); }
+
+    /* Layout */
+    .app {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 284px minmax(0, 1fr);
+      gap: 12px;
+      padding: 0 12px 12px;
+      transition: grid-template-columns 200ms ease;
+    }
+    body[data-sidebar="closed"] .app { grid-template-columns: 0 minmax(0, 1fr); gap: 0; }
+    body[data-sidebar="closed"] .gallery { visibility: hidden; }
+    .workspace {
+      min-height: 0;
+      min-width: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: 12px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .card-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 44px;
+      padding: 0 8px 0 14px;
+      border-bottom: 1px solid var(--line);
+      flex: none;
+    }
+    .card-bar h2 {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .meta { margin-left: auto; color: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+    /* Gallery */
+    .gallery { overflow: hidden; }
+    .search {
+      position: relative;
+      padding: 10px 10px 4px;
+      flex: none;
+    }
+    .search svg { position: absolute; left: 21px; top: 50%; transform: translateY(-25%); color: var(--quiet); pointer-events: none; }
+    .search input {
+      width: 100%;
+      height: 34px;
+      padding: 0 10px 0 32px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: var(--surface-2);
+      color: var(--ink);
+      font: inherit;
+      font-size: 13px;
+    }
+    .search input::placeholder { color: var(--quiet); }
+    .gallery-list { flex: 1; overflow: auto; padding: 4px 8px 12px; }
+    .group-title {
+      margin: 14px 8px 6px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--quiet);
+    }
+    .example {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 2px 10px;
+      text-align: left;
+      padding: 9px 10px;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      background: transparent;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+    .example:hover { background: var(--hover); }
+    .example[aria-pressed="true"] {
+      background: var(--accent-soft);
+      border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+    }
+    .example .title { font-size: 13.5px; font-weight: 550; color: var(--ink); }
+    .example .blurb { grid-column: 1 / -1; font-size: 12.5px; line-height: 1.4; color: var(--ink-soft); }
+    .chip {
+      font: 500 11.5px/1 "Geist Mono", ui-monospace, monospace;
+      color: var(--c);
+      background: color-mix(in srgb, var(--c) 12%, transparent);
+      border-radius: 6px;
+      padding: 4px 6px;
+      align-self: center;
+    }
+    .gallery-empty { padding: 20px 10px; color: var(--quiet); font-size: 13px; text-align: center; }
+    .gallery-foot {
+      flex: none;
+      padding: 12px 16px;
+      border-top: 1px solid var(--line);
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--quiet);
+      background: var(--surface-2);
+    }
+    .gallery-foot p { margin: 0; }
+
+    /* Editor */
+    .file { display: flex; align-items: center; gap: 8px; font: 500 13px "Geist Mono", ui-monospace, monospace; color: var(--ink); }
+    .file img { width: 16px; height: 16px; }
+    .edited {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--accent);
+      opacity: 0;
+      transition: opacity 150ms ease;
+    }
+    .edited.on { opacity: 1; }
+    .intro {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface-2);
+      flex: none;
+    }
+    .intro[hidden] { display: none; }
+    .intro-body { flex: 1; min-width: 0; }
+    .intro h3 { margin: 0 0 2px; font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
+    .intro p { margin: 0; font-size: 13px; color: var(--ink-soft); }
+    .intro .try { margin-top: 6px; display: flex; gap: 6px; align-items: baseline; color: var(--ink); }
+    .intro .try b {
+      font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase;
+      color: var(--accent);
+    }
+    .steps { display: flex; gap: 2px; flex: none; }
+    .steps .btn { height: 30px; }
+    .steps .btn.icon { width: 30px; }
+    .editor { flex: 1; display: flex; min-height: 0; }
+    .gutter {
+      overflow: hidden;
+      padding: 14px 0 48px;
+      text-align: right;
+      color: var(--quiet);
+      opacity: 0.75;
+      user-select: none;
+      flex: none;
+      font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .gutter div {
+      height: 24px;
+      line-height: 24px;
+      padding: 0 8px 0 16px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .gutter div.here { color: var(--ink); opacity: 1; }
+    .scroller { position: relative; flex: 1; overflow: auto; min-width: 0; }
+    .code-layer {
+      font: 14px/24px "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      tab-size: 2;
+      white-space: pre;
+      letter-spacing: 0;
+      padding: 14px 18px 48px 12px;
+      margin: 0;
+      border: 0;
+    }
+    #highlight {
+      min-width: 100%;
+      width: max-content;
+      min-height: 100%;
+      pointer-events: none;
+      position: relative;
+      z-index: 1;
+    }
+    textarea#code {
+      position: absolute;
+      top: 0;
+      left: 0;
+      z-index: 2;
+      resize: none;
+      overflow: hidden;
+      color: transparent;
+      -webkit-text-fill-color: transparent;
+      caret-color: var(--accent);
+      background: transparent;
+      appearance: none;
+    }
+    textarea#code:focus-visible { outline: none; }
+    .editor-card:focus-within { border-color: color-mix(in srgb, var(--focus) 45%, var(--line)); }
+    textarea#code::selection {
+      background: var(--select);
+      color: transparent;
+      -webkit-text-fill-color: transparent;
+    }
+    .tok-say { color: var(--say); }
+    .tok-when { color: var(--when); }
+    .tok-truth { color: var(--truth); }
+    .tok-bind { color: var(--bind); }
+    .tok-check { color: var(--check); }
+    .tok-logic { color: var(--logic); }
+    .tok-loop { color: var(--loop); }
+    .tok-list { color: var(--list); }
+    .tok-record { color: var(--record); }
+    .tok-of { color: var(--of); }
+    .tok-at { color: var(--at); }
+    .tok-ask { color: var(--ask); }
+    .tok-text { color: var(--text); }
+    .tok-fn { color: var(--fn); }
+    .tok-maybe { color: var(--maybe); }
+    .tok-failure { color: var(--failure); }
+    .tok-contract { color: var(--contract); }
+    .tok-rule { color: var(--rule); }
+    .tok-money { color: var(--money); }
+    .tok-chance { color: var(--chance); }
+    .tok-clock { color: var(--clock); }
+    .tok-module { color: var(--module); }
+    .tok-permit { color: var(--permit); }
+    .tok-model { color: var(--model); }
+    .tok-number { color: var(--number); }
+    .tok-string { color: var(--string); }
+    .tok-name { color: var(--name); }
+    .tok-comment { color: var(--comment); font-style: italic; }
+    .tok-operator { color: var(--operator); }
+    .tok-escape { color: var(--escape); }
+
+    /* Output */
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-left: 4px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--quiet);
+      padding: 3px 9px 3px 8px;
+      border-radius: 999px;
+      background: var(--hover);
+      font-variant-numeric: tabular-nums;
+    }
+    .status::before {
+      content: "";
+      width: 7px; height: 7px; border-radius: 50%;
+      background: currentColor;
+    }
+    .status[data-state="running"] { color: var(--accent); background: var(--accent-soft); }
+    .status[data-state="running"]::before { animation: pulse 900ms ease-in-out infinite; }
+    .status[data-state="ok"] { color: var(--ok); background: color-mix(in srgb, var(--ok) 11%, transparent); }
+    .status[data-state="problem"] { color: var(--problem); background: var(--problem-bg); }
+    @keyframes pulse { 50% { opacity: 0.25; } }
+    .output-card .card-bar .btn { margin-left: auto; height: 30px; padding: 0 10px; }
+    .output-wrap { flex: 1; min-height: 0; overflow: auto; background: var(--surface-2); }
+    #out {
+      margin: 0;
+      padding: 14px 16px 28px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font: 14px/24px "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      min-height: 100%;
+    }
+    #out .quiet { color: var(--quiet); font-family: "Geist", ui-sans-serif, system-ui, sans-serif; }
+    #out .problem {
+      display: block;
+      margin-top: 8px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--problem-line);
+      border-left-width: 3px;
+      background: var(--problem-bg);
+      color: var(--problem);
+      font-size: 13px;
+      line-height: 21px;
+      white-space: pre-wrap;
+    }
+    #out .problem:first-child { margin-top: 0; }
+    #out .goto {
+      margin-top: 10px;
+      height: 30px;
+      color: var(--ink);
+      font-family: "Geist", ui-sans-serif, system-ui, sans-serif;
+    }
+    .empty {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      min-height: 220px;
+      height: 100%;
+      text-align: center;
+      white-space: normal;
+      color: var(--quiet);
+      font-family: "Geist", ui-sans-serif, system-ui, sans-serif;
+      font-size: 13.5px;
+      line-height: 1.5;
+    }
+    .empty .ring {
+      width: 40px; height: 40px; border-radius: 12px;
+      display: grid; place-items: center;
+      background: var(--accent-soft); color: var(--accent);
+    }
+    .empty strong { color: var(--ink); font-weight: 600; font-size: 14px; }
+
+    /* Floating bits */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 22px;
+      transform: translateX(-50%) translateY(8px);
+      background: var(--toast-bg);
+      color: var(--toast-text);
+      border-radius: 10px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: var(--shadow-lg);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 160ms ease, transform 160ms ease;
+      max-width: min(36rem, calc(100% - 32px));
+      z-index: 50;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    dialog {
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--raised);
+      color: var(--ink);
+      padding: 22px;
+      max-width: min(26rem, calc(100% - 32px));
+      box-shadow: var(--shadow-lg);
+    }
+    dialog h3 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
+    dialog p { margin: 0 0 18px; font-size: 13.5px; line-height: 1.5; color: var(--ink-soft); }
+    dialog form { display: flex; justify-content: flex-end; gap: 8px; }
+    dialog button.run { min-width: 0; padding: 0 14px; }
+    dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(2px); }
+    .scrim { display: none; }
+    .noscript { margin: 0; padding: 12px 18px; background: var(--surface); color: var(--ink); }
+
+    @media (prefers-reduced-motion: reduce) {
+      button:active:not(:disabled) { transform: none; }
+      .toast, .app, .gallery { transition: none; }
+      .status[data-state="running"]::before { animation: none; }
+    }
+
+    /* The gallery floats over the page on narrower screens. */
+    @media (max-width: 1100px) {
+      .app, body[data-sidebar="closed"] .app { grid-template-columns: minmax(0, 1fr); gap: 0; }
+      .gallery {
+        position: fixed;
+        z-index: 40;
+        top: 8px; bottom: 8px; left: 8px;
+        width: min(320px, calc(100% - 48px));
+        box-shadow: var(--shadow-lg);
+        transform: translateX(calc(-100% - 16px));
+        transition: transform 220ms ease, visibility 0s linear 220ms;
+        visibility: hidden;
+      }
+      body[data-sidebar="open"] .gallery { transform: none; visibility: visible; transition: transform 220ms ease; }
+      body[data-sidebar="open"] .scrim { display: block; position: fixed; inset: 0; z-index: 30; background: var(--backdrop); }
+    }
+    @media (max-width: 860px) {
+      body { height: auto; min-height: 100dvh; overflow: auto; }
+      header { padding: 0 10px; gap: 4px; }
+      .place, .hide-narrow { display: none; }
+      .btn .label { display: none; }
+      .btn.has-label { width: 34px; padding: 0; justify-content: center; }
+      .workspace { grid-template-columns: minmax(0, 1fr); }
+      .app { padding: 0 8px 8px; }
+      .editor { min-height: 46dvh; }
+      .output-wrap { min-height: 30dvh; }
+      button.run kbd { display: none; }
+      button.run { min-width: 0; }
+    }
+  </style>
+</head>
+<body data-sidebar="open">
+  <noscript><p class="noscript">Quill's playground needs JavaScript to run a program.</p></noscript>
+  <header>
+    <button class="btn icon" id="toggle-gallery" type="button" aria-controls="gallery" aria-expanded="true" aria-label="Hide examples" title="Examples">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+    </button>
+    <a class="brand" href="https://ngwangshalom.github.io/Quill/">
+      <img class="mark" src="logo.png" alt="" width="28" height="28">
+      <span class="name">Quill</span>
+    </a>
+    <span class="place">Playground</span>
+    <span class="spacer"></span>
+    <a class="btn has-label" href="https://ngwangshalom.github.io/Quill/" title="The Quill book">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/></svg>
+      <span class="label">Book</span>
+    </a>
+    <button class="btn has-label" id="share" type="button" title="Copy a link to this program">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3.5-3.5a4 4 0 0 0-5.7-5.7L12 6.3"/><path d="M14 10a4 4 0 0 0-5.7 0l-3.5 3.5a4 4 0 0 0 5.7 5.7l1.5-1.5"/></svg>
+      <span class="label">Share</span>
+    </button>
+    <button class="btn has-label" id="download" type="button" title="Download playground.quill">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+      <span class="label">Download</span>
+    </button>
+    <button class="btn icon" id="theme" type="button" aria-label="Switch to dark theme">
+      <svg class="moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
+    </button>
+    <span class="divider hide-narrow"></span>
+    <button class="run" id="run" type="button" disabled>
+      <svg class="play-icon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>
+      <svg class="stop-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>
+      <span id="run-label">Loading</span>
+      <kbd id="run-keys">⌘↵</kbd>
+    </button>
+  </header>
+
+  <div class="app">
+    <aside class="card gallery" id="gallery" aria-label="Examples">
+      <div class="search">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="filter" type="search" placeholder="Search examples" aria-label="Search examples" autocomplete="off">
+      </div>
+      <nav class="gallery-list" id="gallery-list"></nav>
+      <div class="gallery-foot">
+        <p>Runs in your browser. A program stops after 2,000,000 steps or 64 KB of output. Files, the network, a database, and web routes need <a href="https://github.com/Ngwangshalom/Quill#install">quill on your computer</a>.</p>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <section class="card editor-card" aria-label="Program">
+        <div class="card-bar">
+          <span class="file"><img src="logo.png" alt="" width="16" height="16">playground.quill<span class="edited" id="edited" title="Edited"></span></span>
+          <span class="meta" id="cursor">Line 1, column 1</span>
+        </div>
+        <div class="intro" id="intro" hidden>
+          <div class="intro-body">
+            <h3 id="intro-title"></h3>
+            <p id="intro-blurb"></p>
+            <p class="try" id="intro-try-row"><b>Try</b><span id="intro-try"></span></p>
+          </div>
+          <div class="steps">
+            <button class="btn icon" id="prev" type="button" aria-label="Previous example" title="Previous example">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <button class="btn icon" id="next" type="button" aria-label="Next example" title="Next example">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="editor">
+          <div class="gutter" id="gutter" aria-hidden="true"></div>
+          <div class="scroller" id="scroller">
+            <pre id="highlight" class="code-layer" aria-hidden="true"></pre>
+            <textarea id="code" class="code-layer" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="Quill program"></textarea>
+          </div>
+        </div>
+      </section>
+
+      <section class="card output-card" aria-label="Output">
+        <div class="card-bar">
+          <h2>Output</h2>
+          <span class="status" id="timing" data-state="idle">Ready</span>
+          <button class="btn" id="copy" type="button">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
+            Copy
+          </button>
+        </div>
+        <div class="output-wrap">
+          <pre id="out" role="status" aria-live="polite"></pre>
+        </div>
+      </section>
+    </div>
+  </div>
+  <div class="scrim" id="scrim"></div>
+
+  <p class="toast" id="toast" role="status"></p>
+  <dialog id="replace">
+    <h3>Open this example?</h3>
+    <p>It replaces the program in the editor. What you wrote will be lost. Download it first if you want to keep it.</p>
+    <form method="dialog">
+      <button class="btn outline" value="cancel" type="submit">Keep writing</button>
+      <button class="run" value="replace" type="submit">Replace</button>
+    </form>
+  </dialog>
+
+  <script type="module">
+    const EXAMPLES = [
+      {
+        id: "hello", group: "Start here", title: "Hello, World", word: "say", kind: "say",
+        blurb: "Say something, then put a name inside text with braces.",
+        tip: "Change the name to yours, then press Run.",
+        code: 'say "Hello, World!"\n\nname = "Amina"\nsay "Welcome, {name}."\n'
+      },
+      {
+        id: "text", group: "Start here", title: "Working with text", word: "trim", kind: "text",
+        blurb: "Tidy text, change its case, and ask what it contains.",
+        tip: "Change the email so it ends with .com.",
+        code: 'typed = "  Amina Okafor  "\nname = trim typed\n\nsay "[{name}]"\nsay uppercase name\nsay length of name\n\nemail = "amina@school.org"\nwhen\n  email contains "@" and email ends with ".org" -> say "A school address."\n  else -> say "Some other address."\n'
+      },
+      {
+        id: "when", group: "Start here", title: "Decisions", word: "when", kind: "when",
+        blurb: "when checks each branch in order and runs the first one that holds.",
+        tip: "Set total to 150, then to 5.",
+        code: 'total = 25\n\nwhen\n  total > 100 -> say "Free delivery"\n  total > 20 -> say "Delivery: 5"\n  else -> say "Delivery: 10"\n'
+      },
+      {
+        id: "loops", group: "Start here", title: "Repeating", word: "for", kind: "loop",
+        blurb: "Go through a range one number at a time, keeping a running total.",
+        tip: "Count to 10 instead of 5.",
+        code: 'var total = 0\nfor n in 1..5\n  set total = total + n\n  say "After {n}: {total}"\n\nsay "Sum of 1 to 5 is {total}"\n'
+      },
+      {
+        id: "functions", group: "Building blocks", title: "Functions", word: "fn", kind: "fn",
+        blurb: "Name a piece of work, give it inputs, and return a result.",
+        tip: "Write a function that doubles a number.",
+        code: 'fn fact(n: number) -> number\n  when\n    n <= 1 -> return 1\n    else -> return n * fact(n - 1)\n\nfor n in 1..6\n  say "{n}! = {fact(n)}"\n'
+      },
+      {
+        id: "lists", group: "Building blocks", title: "Lists and records", word: "list", kind: "list",
+        blurb: "Group values, then ask a list for the parts you need.",
+        tip: "Add a third school with its own fees.",
+        code: 'harvard = record name = "Harvard", fees = 10000\noxford = record name = "Oxford", fees = 12000\nschools = list harvard, oxford\n\nsay get name of schools\nsay sum fees of schools\n\nhobbies = list "coding", "reading", "traveling"\nsay join hobbies with " and "\nsay hobbies contains "chess"\n'
+      },
+      {
+        id: "types", group: "Building blocks", title: "Types", word: "type", kind: "rule",
+        blurb: "Describe the shape of your data, with rules on what each field accepts.",
+        tip: "Give the hall 600 guests and see Quill refuse it.",
+        code: 'type Booking\n  venue: text\n  guests: number where 1..500\n  fee: USD\n\nhall = Booking venue = "Town Hall", guests = 120, fee = 500 USD\ngarden = Booking venue = "Garden", guests = 40, fee = 200 USD\nbookings = list hall, garden\n\nsay get venue of bookings where guests > 100\nsay sum fee of bookings\n'
+      },
+      {
+        id: "maybe", group: "Correctness", title: "Maybe", word: "maybe", kind: "maybe",
+        blurb: "A value that might not be there. Quill makes you handle both cases.",
+        tip: "Give milk a price too.",
+        code: 'fn find_price(name: text) -> maybe number\n  when\n    name == "bread" -> return found 2.50\n    else -> return missing\n\nfor item in list "bread", "milk"\n  when find_price(item)\n    found price -> say "{item}: {price}"\n    missing -> say "{item}: not on the shelf"\n'
+      },
+      {
+        id: "failures", group: "Correctness", title: "Failures", word: "fails", kind: "failure",
+        blurb: "A function names how it can fail. The caller says what to do on each one.",
+        tip: "Charge 0 USD, then 50 USD.",
+        code: 'fn charge(amount: USD) -> text\n  fails Declined, NetworkDown\n  when\n    amount <= 0 USD -> fail Declined\n    amount > 1000 USD -> fail NetworkDown\n  return "paid"\n\nreceipt = charge(5000 USD)\n  on Declined -> "declined"\n  on NetworkDown -> say "The bank is offline. Try again later."\n\nsay "Receipt: {receipt}"\n'
+      },
+      {
+        id: "contracts", group: "Correctness", title: "Contracts", word: "require", kind: "contract",
+        blurb: "Promises a function checks every time: what it needs, and what it gives back.",
+        tip: "Withdraw 300 USD instead.",
+        code: 'fn withdraw(balance: USD, amount: USD) -> USD\n  require amount > 0 USD\n  ensure result >= 0 USD\n  fails InsufficientFunds\n  when\n    amount > balance -> fail InsufficientFunds\n  return balance - amount\n\nleft = withdraw(100 USD, 30 USD)\n  on InsufficientFunds -> say "Not enough money"\nsay left\n'
+      },
+      {
+        id: "problem", group: "Correctness", title: "Reading a problem", word: "check", kind: "check",
+        blurb: "This program breaks on purpose. See how Quill explains what went wrong.",
+        tip: "Run it, then press Show line.",
+        code: 'fn withdraw(balance: USD, amount: USD) -> USD\n  require amount <= balance\n  return balance - amount\n\nsay withdraw(100 USD, 30 USD)\nsay withdraw(100 USD, 300 USD)\n'
+      },
+      {
+        id: "money", group: "Business", title: "Money", word: "USD", kind: "money",
+        blurb: "Amounts carry their currency. Splits never lose a cent.",
+        tip: "Split 100 USD into 7.",
+        code: 'bill = 1000 USD\nsay 20% of bill\nsay split bill by list 70, 30\nsay split 100 USD into 3\nsay convert 100 USD to EUR at 0.92\n'
+      },
+      {
+        id: "draw", group: "Business", title: "A fair draw", word: "random", kind: "chance",
+        blurb: "Random numbers and picks. A seed makes the draw the same every run.",
+        tip: "Change the seed to 2.",
+        code: 'seed 1\nticket = random 1..10\nsay "Ticket {ticket}"\n\nnames = list "Amina", "Omar", "Sola"\nsay pick from names\n'
+      },
+      {
+        id: "dates", group: "Business", title: "Dates and times", word: "time", kind: "clock",
+        blurb: "Times with a time zone, and sums like 2 hours earlier or 1 month later.",
+        tip: "Move the show to another day.",
+        code: 'show = time "2026-12-05 20:00" in "Asia/Dubai"\nsay show.weekday\nsay "Doors open at {show.hour}:00 on {show.weekday}."\nsay show - 2 hours\nsay date "2026-01-31" + 1 month\n'
+      }
+    ];
+    const examples = Object.fromEntries(EXAMPLES.map((e) => [e.id, e.code]));
+
+    const code = document.getElementById("code");
+    const highlight = document.getElementById("highlight");
+    const gutter = document.getElementById("gutter");
+    const scroller = document.getElementById("scroller");
+    const out = document.getElementById("out");
+    const run = document.getElementById("run");
+    const runLabel = document.getElementById("run-label");
+    const timing = document.getElementById("timing");
+    const cursor = document.getElementById("cursor");
+    const toast = document.getElementById("toast");
+    const replaceDialog = document.getElementById("replace");
+    const themeButton = document.getElementById("theme");
+    const galleryList = document.getElementById("gallery-list");
+    const filter = document.getElementById("filter");
+    const toggleGallery = document.getElementById("toggle-gallery");
+    const intro = document.getElementById("intro");
+    const edited = document.getElementById("edited");
+
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform || "") || /Mac/.test(navigator.userAgent);
+    const mod = mac ? "⌘" : "Ctrl ";
+    document.getElementById("run-keys").textContent = mod + "↵";
+    run.title = "Run (" + (mac ? "⌘ Enter" : "Ctrl Enter") + ")";
+
+    const KINDS = {
+      say: "say", when: "when", else: "when",
+      var: "bind", set: "bind", check: "check",
+      and: "logic", or: "logic", not: "logic",
+      for: "loop", in: "loop", list: "list", record: "record",
+      of: "of", at: "at", fn: "fn", return: "fn",
+      maybe: "maybe", found: "maybe", missing: "maybe",
+      fails: "failure", fail: "failure", on: "failure", try: "failure",
+      ensure: "contract", result: "contract", require: "contract",
+      where: "rule", type: "rule", as: "rule",
+      round: "money", split: "money", convert: "money",
+      bring: "module", route: "module", respond: "module",
+      permit: "permit", allow: "permit", ask: "model",
+      today: "clock", now: "clock", true: "truth", false: "truth"
+    };
+    const TEXT_WORDS = ["trim", "uppercase", "lowercase", "join", "replace"];
+    const UNITS = /^(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)$/;
+
+    let baseline = "";
+    let paintQueued = false;
+    let rememberTimer = 0;
+    let toastTimer = 0;
+    let worker = null;
+    let workerReady = null;
+    let running = false;
+    let runStarted = 0;
+
+    function wordKind(word, rest, prev) {
+      if (TEXT_WORDS.includes(word) && /^[ \t]+[A-Za-z_"0-9]/.test(rest)) return "text";
+      if (word === "length" && /^\s+of\b/.test(rest)) return "text";
+      if (word === "contains" && /^[ \t]+[^\s=]/.test(rest)) return "text";
+      if ((word === "starts" || word === "ends") && /^[ \t]+with\b/.test(rest)) return "text";
+      if (word === "count" && /^\s+of\b/.test(rest)) return "ask";
+      if (word === "average" && /^\s+[A-Za-z_][A-Za-z0-9_]*\s+of\b/.test(rest)) return "ask";
+      if (word === "sorted" && /^\s+by\b/.test(rest)) return "ask";
+      if (word === "get" || word === "sum" || word === "with") return "ask";
+      if ((word === "random" || word === "hash" || word === "seed") && /^[ \t]+[A-Za-z_"0-9\-]/.test(rest)) return "chance";
+      if (word === "pick" && /^[ \t]+from\b/.test(rest)) return "chance";
+      if ((word === "date" || word === "time") && /^[ \t]+"/.test(rest)) return "clock";
+      if ((word === "days" || word === "hours" || word === "minutes" || word === "seconds") && /^[ \t]+between\b/.test(rest)) return "clock";
+      if (prev === "number" && UNITS.test(word)) return "clock";
+      return KINDS[word] || "name";
+    }
+
+    function push(frag, kind, text) {
+      if (!text) return;
+      if (!kind) {
+        frag.append(document.createTextNode(text));
+        return;
+      }
+      const span = document.createElement("span");
+      span.className = "tok-" + kind;
+      span.textContent = text;
+      frag.append(span);
+    }
+
+    function pushString(frag, raw) {
+      let i = 0;
+      while (i < raw.length) {
+        if (raw[i] === "{" || raw[i] === "}") {
+          push(frag, "operator", raw[i]);
+          i += 1;
+        } else if (raw[i] === "\\" && i + 1 < raw.length) {
+          push(frag, "escape", raw.slice(i, i + 2));
+          i += 2;
+        } else {
+          let j = i + 1;
+          while (j < raw.length && raw[j] !== "{" && raw[j] !== "}" && raw[j] !== "\\") j += 1;
+          push(frag, "string", raw.slice(i, j));
+          i = j;
+        }
+      }
+    }
+
+    function tokens(text) {
+      const frag = document.createDocumentFragment();
+      let i = 0;
+      let prev = "";
+      while (i < text.length) {
+        const rest = text.slice(i);
+        const example = /^---[ \t]+example:/.exec(rest);
+        if (example) {
+          push(frag, "check", example[0]);
+          i += example[0].length;
+          prev = "check";
+          continue;
+        }
+        if (rest.startsWith("--")) {
+          const end = text.indexOf("\n", i);
+          const stop = end === -1 ? text.length : end;
+          push(frag, "comment", text.slice(i, stop));
+          i = stop;
+          prev = "comment";
+          continue;
+        }
+        if (rest.startsWith('"""')) {
+          const end = text.indexOf('"""', i + 3);
+          const stop = end === -1 ? text.length : end + 3;
+          pushString(frag, text.slice(i, stop));
+          i = stop;
+          prev = "string";
+          continue;
+        }
+        if (rest[0] === '"') {
+          let j = i + 1;
+          while (j < text.length && text[j] !== '"' && text[j] !== "\n") {
+            j += text[j] === "\\" ? 2 : 1;
+          }
+          if (text[j] === '"') j += 1;
+          pushString(frag, text.slice(i, j));
+          i = j;
+          prev = "string";
+          continue;
+        }
+        const num = /^[0-9]+(?:\.[0-9]+)?/.exec(rest);
+        if (num && (i === 0 || !/[A-Za-z0-9_]/.test(text[i - 1]))) {
+          push(frag, "number", num[0]);
+          i += num[0].length;
+          prev = "number";
+          continue;
+        }
+        const word = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest);
+        if (word) {
+          const kind = wordKind(word[0], text.slice(i + word[0].length), prev);
+          push(frag, kind, word[0]);
+          i += word[0].length;
+          prev = kind;
+          continue;
+        }
+        const op = /^(?:->|==|!=|<=|>=|[=+\-*/%<>])/.exec(rest);
+        if (op) {
+          push(frag, "operator", op[0]);
+          i += op[0].length;
+          prev = "operator";
+          continue;
+        }
+        push(frag, "", text[i]);
+        if (!/\s/.test(text[i])) prev = "";
+        i += 1;
+      }
+      if (!text.endsWith("\n")) frag.append(document.createTextNode("\n"));
+      return frag;
+    }
+
+    function lineAt(offset) {
+      const text = code.value.slice(0, offset);
+      const parts = text.split("\n");
+      return { line: parts.length, column: parts[parts.length - 1].length + 1 };
+    }
+
+    function paint() {
+      const text = code.value;
+      highlight.replaceChildren(tokens(text));
+      const lines = text.split("\n");
+      const at = lineAt(code.selectionStart);
+      gutter.replaceChildren();
+      for (let i = 1; i <= lines.length; i += 1) {
+        const row = document.createElement("div");
+        row.dataset.line = String(i);
+        row.textContent = String(i);
+        if (i === at.line) row.className = "here";
+        gutter.append(row);
+      }
+      code.style.height = highlight.offsetHeight + "px";
+      code.style.width = Math.max(highlight.offsetWidth, scroller.clientWidth) + "px";
+      cursor.textContent = "Line " + at.line + ", column " + at.column;
+      gutter.scrollTop = scroller.scrollTop;
+    }
+
+    function queuePaint() {
+      if (paintQueued) return;
+      paintQueued = true;
+      requestAnimationFrame(() => {
+        paintQueued = false;
+        paint();
+      });
+    }
+
+    function remember() {
+      clearTimeout(rememberTimer);
+      rememberTimer = setTimeout(() => {
+        try { localStorage.setItem("quill.playground.source", code.value); } catch (e) {}
+      }, 300);
+    }
+
+    // The gallery: one button per example, grouped, with its key word in that word's color.
+    function buildGallery() {
+      let group = "";
+      for (const ex of EXAMPLES) {
+        if (ex.group !== group) {
+          group = ex.group;
+          const title = document.createElement("h3");
+          title.className = "group-title";
+          title.dataset.group = group;
+          title.textContent = group;
+          galleryList.append(title);
+        }
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "example";
+        button.dataset.example = ex.id;
+        button.dataset.group = ex.group;
+        button.dataset.search = (ex.title + " " + ex.blurb + " " + ex.word + " " + ex.group).toLowerCase();
+        button.setAttribute("aria-pressed", "false");
+        const title = document.createElement("span");
+        title.className = "title";
+        title.textContent = ex.title;
+        const chip = document.createElement("code");
+        chip.className = "chip";
+        chip.style.setProperty("--c", "var(--" + ex.kind + ")");
+        chip.textContent = ex.word;
+        const blurb = document.createElement("span");
+        blurb.className = "blurb";
+        blurb.textContent = ex.blurb;
+        button.append(title, chip, blurb);
+        galleryList.append(button);
+      }
+      const empty = document.createElement("p");
+      empty.className = "gallery-empty";
+      empty.id = "gallery-empty";
+      empty.hidden = true;
+      empty.textContent = "No example matches that search.";
+      galleryList.append(empty);
+    }
+
+    function applyFilter() {
+      const words = filter.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const shownGroups = new Set();
+      let any = false;
+      galleryList.querySelectorAll(".example").forEach((button) => {
+        const show = words.every((w) => button.dataset.search.includes(w));
+        button.hidden = !show;
+        if (show) {
+          shownGroups.add(button.dataset.group);
+          any = true;
+        }
+      });
+      galleryList.querySelectorAll(".group-title").forEach((title) => {
+        title.hidden = !shownGroups.has(title.dataset.group);
+      });
+      document.getElementById("gallery-empty").hidden = any;
+    }
+
+    function currentExample() {
+      return EXAMPLES.find((ex) => ex.code === code.value) || null;
+    }
+
+    function shownExample() {
+      return EXAMPLES.find((ex) => ex.code === baseline) || null;
+    }
+
+    function markExample() {
+      const match = currentExample();
+      document.querySelectorAll(".example").forEach((button) => {
+        button.setAttribute("aria-pressed", match && match.id === button.dataset.example ? "true" : "false");
+      });
+      const ex = match || shownExample();
+      edited.classList.toggle("on", code.value !== baseline || !ex);
+      if (ex) {
+        intro.hidden = false;
+        document.getElementById("intro-title").textContent = ex.title;
+        document.getElementById("intro-blurb").textContent = ex.blurb;
+        document.getElementById("intro-try").textContent = ex.tip;
+      } else {
+        intro.hidden = true;
+      }
+    }
+
+    function setCode(text) {
+      code.value = text;
+      baseline = text;
+      paint();
+      markExample();
+      remember();
+    }
+
+    function insert(value) {
+      const start = code.selectionStart;
+      const end = code.selectionEnd;
+      code.setRangeText(value, start, end, "end");
+      baselineDirty();
+    }
+
+    function baselineDirty() {
+      paint();
+      markExample();
+      remember();
+    }
+
+    function lineSpan(start, end) {
+      const text = code.value;
+      const from = text.lastIndexOf("\n", start - 1) + 1;
+      return { from, text };
+    }
+
+    function indentSelection(back) {
+      const start = code.selectionStart;
+      const end = code.selectionEnd;
+      const text = code.value;
+      if (!back && start === end) {
+        insert("  ");
+        return;
+      }
+      const from = text.lastIndexOf("\n", start - 1) + 1;
+      let to = end;
+      if (start === end) {
+        const nextBreak = text.indexOf("\n", start);
+        to = nextBreak === -1 ? text.length : nextBreak;
+      }
+      const block = text.slice(from, to);
+      const next = back
+        ? block.replace(/^[ ]{1,2}/gm, "")
+        : block.replace(/^/gm, "  ");
+      code.setRangeText(next, from, to, "select");
+      baselineDirty();
+    }
+
+    function toggleComment() {
+      const start = code.selectionStart;
+      const end = code.selectionEnd;
+      const text = code.value;
+      const span = lineSpan(start, end);
+      const lines = text.slice(span.from, end).split("\n");
+      const commented = lines.every((line) => line.trim() === "" || line.startsWith("-- "));
+      const next = lines.map((line) => {
+        if (line.trim() === "") return line;
+        return commented ? line.replace(/^-- /, "") : "-- " + line;
+      }).join("\n");
+      code.setRangeText(next, span.from, end, "select");
+      baselineDirty();
+    }
+
+    function focusLine(line) {
+      const parts = code.value.split("\n");
+      let pos = 0;
+      const at = Math.max(1, Math.min(line, parts.length));
+      for (let i = 0; i < at - 1; i += 1) pos += parts[i].length + 1;
+      code.setSelectionRange(pos, pos);
+      code.focus();
+      scroller.scrollTop = Math.max(0, 14 + (at - 1) * 24 - scroller.clientHeight / 3);
+      paint();
+    }
+
+    function note(message) {
+      toast.textContent = message;
+      toast.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove("show"), 2200);
+    }
+
+    async function copyText(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (e) {
+        const area = document.createElement("textarea");
+        area.value = text;
+        document.body.append(area);
+        area.select();
+        let ok = false;
+        try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
+        area.remove();
+        return ok;
+      }
+    }
+
+    function bytesToB64(bytes) {
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
+      return btoa(bin).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+    }
+
+    function b64ToBytes(text) {
+      const pad = text.length % 4 === 0 ? "" : "=".repeat(4 - (text.length % 4));
+      const bin = atob(text.replaceAll("-", "+").replaceAll("_", "/") + pad);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      return bytes;
+    }
+
+    async function encodeProgram(text) {
+      const bytes = new TextEncoder().encode(text);
+      if (typeof CompressionStream === "function") {
+        const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"));
+        const packed = new Uint8Array(await new Response(stream).arrayBuffer());
+        return "z" + bytesToB64(packed);
+      }
+      return "t" + bytesToB64(bytes);
+    }
+
+    async function decodeProgram(hash) {
+      const body = hash.replace(/^#/, "");
+      if (!body) return null;
+      const prefix = body[0];
+      const bytes = b64ToBytes(body.slice(1));
+      if (prefix === "z" && typeof DecompressionStream === "function") {
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+        return new TextDecoder().decode(await new Response(stream).arrayBuffer());
+      }
+      if (prefix === "t") return new TextDecoder().decode(bytes);
+      throw new Error("unrecognized link");
+    }
+
+    function setStatus(state, text) {
+      timing.dataset.state = state;
+      timing.textContent = text;
+    }
+
+    function showEmpty() {
+      out.replaceChildren();
+      const box = document.createElement("div");
+      box.className = "empty";
+      box.innerHTML = '<span class="ring"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg></span>';
+      const title = document.createElement("strong");
+      title.textContent = "Nothing has run yet";
+      const hint = document.createElement("span");
+      hint.textContent = "Press Run (" + mod.trim() + " Enter). What the program says appears here.";
+      box.append(title, hint);
+      out.append(box);
+      setStatus("idle", "Ready");
+    }
+
+    function showReport(report, ms) {
+      const output = report.output || "";
+      const problems = report.problems || "";
+      out.replaceChildren();
+      if (!output && !problems) {
+        const quiet = document.createElement("span");
+        quiet.className = "quiet";
+        quiet.textContent = "The program ran, and didn't say anything.";
+        out.append(quiet);
+      }
+      if (output) out.append(document.createTextNode(output));
+      if (problems) {
+        const problem = document.createElement("span");
+        problem.className = "problem";
+        problem.textContent = problems.trimEnd();
+        out.append(problem);
+        const found = /Problem on line (\d+)/.exec(problems);
+        if (found) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "btn outline goto";
+          button.textContent = "Show line " + found[1];
+          button.addEventListener("click", () => focusLine(Number(found[1])));
+          out.append(button);
+        }
+      }
+      setStatus(problems ? "problem" : "ok", problems ? "Problem · " + ms + " ms" : "Ran in " + ms + " ms");
+      out.parentElement.scrollTop = 0;
+    }
+
+    function showFailure(message) {
+      out.replaceChildren();
+      const problem = document.createElement("span");
+      problem.className = "problem";
+      problem.textContent = message;
+      out.append(problem);
+      setStatus("problem", "Problem");
+    }
+
+    function bootWorker() {
+      worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+      workerReady = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("slow")), 20000);
+        const fail = () => {
+          clearTimeout(timer);
+          reject(new Error("start"));
+        };
+        worker.addEventListener("message", function onReady(event) {
+          if (!event.data) return;
+          if (event.data.failed) {
+            worker.removeEventListener("message", onReady);
+            fail();
+            return;
+          }
+          if (!event.data.ready) return;
+          clearTimeout(timer);
+          worker.removeEventListener("message", onReady);
+          resolve();
+        });
+        worker.addEventListener("error", fail, { once: true });
+        worker.postMessage("ping");
+      });
+      return workerReady;
+    }
+
+    function setRunLabel(text) {
+      runLabel.textContent = text;
+    }
+
+    function stopRun() {
+      if (!running) return;
+      running = false;
+      delete run.dataset.busy;
+      worker.terminate();
+      bootWorker().catch(() => {});
+      run.classList.remove("stop");
+      setRunLabel("Run");
+      showFailure("Stopped. The program was still running.\nA loop may not be ending. Give the loop an end, then run it again.");
+    }
+
+    function finishRun() {
+      running = false;
+      delete run.dataset.busy;
+      run.classList.remove("stop");
+      setRunLabel("Run");
+      run.disabled = false;
+    }
+
+    async function runProgram() {
+      if (running) {
+        stopRun();
+        return;
+      }
+      if (!workerReady || run.dataset.busy === "1") return;
+      run.dataset.busy = "1";
+      run.disabled = true;
+      try {
+        await workerReady;
+      } catch (e) {
+        run.disabled = false;
+        delete run.dataset.busy;
+        showFailure("Quill couldn't start in this browser.\nOpen this page from the published site, or serve the playground folder over http.");
+        return;
+      }
+      running = true;
+      runStarted = performance.now();
+      run.classList.add("stop");
+      setRunLabel("Stop");
+      run.disabled = false;
+      setStatus("running", "Running");
+      const source = code.value;
+      const onMessage = (event) => {
+        if (!event.data || event.data.ready) return;
+        worker.removeEventListener("message", onMessage);
+        if (!running) return;
+        const ms = Math.max(1, Math.round(performance.now() - runStarted));
+        finishRun();
+        if (event.data.failed) {
+          showFailure(event.data.failed);
+          return;
+        }
+        let report;
+        try {
+          report = JSON.parse(event.data.report);
+        } catch (e) {
+          showFailure("Quill stopped before it could run this program.");
+          return;
+        }
+        showReport(report, ms);
+      };
+      worker.addEventListener("message", onMessage);
+      worker.postMessage(source);
+    }
+
+    function download() {
+      const blob = new Blob([code.value], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "playground.quill";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      note("Saved playground.quill");
+    }
+
+    async function share() {
+      let payload;
+      try {
+        payload = await encodeProgram(code.value);
+      } catch (e) {
+        note("This program couldn't be shared. Download it instead.");
+        return;
+      }
+      const url = location.origin + location.pathname + "#" + payload;
+      if (url.length > 12000) {
+        note("This program is too long to share as a link. Download it instead.");
+        return;
+      }
+      history.replaceState(null, "", "#" + payload);
+      const ok = await copyText(url);
+      note(ok ? "Link copied" : "The link is in the address bar. Copy it from there.");
+    }
+
+    function askReplace() {
+      if (typeof replaceDialog.showModal === "function") {
+        return new Promise((resolve) => {
+          replaceDialog.addEventListener("close", () => {
+            resolve(replaceDialog.returnValue === "replace");
+          }, { once: true });
+          replaceDialog.showModal();
+        });
+      }
+      return Promise.resolve(window.confirm("Replace your program with this example? What you wrote will be lost."));
+    }
+
+    const narrow = matchMedia("(max-width: 1100px)");
+
+    function setGallery(open) {
+      document.body.dataset.sidebar = open ? "open" : "closed";
+      toggleGallery.setAttribute("aria-expanded", open ? "true" : "false");
+      toggleGallery.setAttribute("aria-label", open ? "Hide examples" : "Show examples");
+    }
+
+    async function openExample(id) {
+      const ex = EXAMPLES.find((e) => e.id === id);
+      if (!ex) return;
+      if (narrow.matches) setGallery(false);
+      if (code.value === ex.code) {
+        code.focus();
+        return;
+      }
+      if (code.value !== baseline) {
+        const ok = await askReplace();
+        if (!ok) return;
+      }
+      setCode(ex.code);
+      if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+      code.setSelectionRange(0, 0);
+      scroller.scrollTop = 0;
+      code.focus();
+      paint();
+      // Show what the example says straight away.
+      if (running) stopRun();
+      if (!run.disabled) runProgram();
+      else showEmpty();
+    }
+
+    function stepExample(by) {
+      const ex = currentExample() || shownExample();
+      const at = ex ? EXAMPLES.indexOf(ex) : -1;
+      const next = EXAMPLES[(at + by + EXAMPLES.length) % EXAMPLES.length];
+      openExample(next.id);
+    }
+
+    buildGallery();
+    galleryList.addEventListener("click", (event) => {
+      const button = event.target.closest(".example");
+      if (button) openExample(button.dataset.example);
+    });
+    filter.addEventListener("input", applyFilter);
+    filter.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        const first = galleryList.querySelector(".example:not([hidden])");
+        if (first) openExample(first.dataset.example);
+      }
+      if (event.key === "Escape") {
+        filter.value = "";
+        applyFilter();
+      }
+    });
+    document.getElementById("prev").addEventListener("click", () => stepExample(-1));
+    document.getElementById("next").addEventListener("click", () => stepExample(1));
+    toggleGallery.addEventListener("click", () => setGallery(document.body.dataset.sidebar !== "open"));
+    document.getElementById("scrim").addEventListener("click", () => setGallery(false));
+    narrow.addEventListener("change", () => setGallery(!narrow.matches));
+    setGallery(!narrow.matches);
+
+    gutter.addEventListener("click", (event) => {
+      const row = event.target.closest("[data-line]");
+      if (!row) return;
+      focusLine(Number(row.dataset.line));
+    });
+
+    scroller.addEventListener("scroll", () => {
+      gutter.scrollTop = scroller.scrollTop;
+    }, { passive: true });
+
+    code.addEventListener("input", () => {
+      queuePaint();
+      markExample();
+      remember();
+    });
+    code.addEventListener("keyup", queuePaint);
+    code.addEventListener("click", queuePaint);
+    code.addEventListener("keydown", (event) => {
+      if (event.key === "Tab") {
+        event.preventDefault();
+        indentSelection(event.shiftKey);
+        return;
+      }
+      if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (code.selectionStart !== code.selectionEnd) return;
+        event.preventDefault();
+        const text = code.value;
+        const start = code.selectionStart;
+        const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+        const spaces = /^[ ]*/.exec(text.slice(lineStart, start))[0];
+        insert("\n" + spaces);
+        return;
+      }
+      if (event.key === "/" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        toggleComment();
+        return;
+      }
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        runProgram();
+        return;
+      }
+      if ((event.key === "s" || event.key === "S") && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        download();
+      }
+    });
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && narrow.matches && document.body.dataset.sidebar === "open") {
+        setGallery(false);
+        return;
+      }
+      if (event.target === code) return;
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        runProgram();
+      }
+      if ((event.key === "s" || event.key === "S") && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        download();
+      }
+    });
+
+    document.getElementById("share").addEventListener("click", share);
+    document.getElementById("download").addEventListener("click", download);
+    document.getElementById("copy").addEventListener("click", async () => {
+      if (out.querySelector(".empty")) {
+        note("Nothing to copy yet. Press Run first.");
+        return;
+      }
+      const text = out.innerText.replace(/\n?Show line \d+\s*$/, "").trimEnd();
+      if (!text) {
+        note("Nothing to copy yet. Press Run first.");
+        return;
+      }
+      const ok = await copyText(text + "\n");
+      note(ok ? "Output copied" : "Couldn't copy the output.");
+    });
+    run.addEventListener("click", runProgram);
+
+    const MOON = '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>';
+    const SUN = '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>';
+    function applyTheme(choice) {
+      const dark = choice === "dark" || (choice === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+      document.documentElement.dataset.themeChoice = choice;
+      themeButton.querySelector("svg").innerHTML = dark ? SUN : MOON;
+      themeButton.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
+      themeButton.title = dark ? "Light theme" : "Dark theme";
+      try { localStorage.setItem("quill.playground.theme", choice); } catch (e) {}
+    }
+    themeButton.addEventListener("click", () => {
+      const dark = document.documentElement.dataset.theme === "dark";
+      applyTheme(dark ? "light" : "dark");
+    });
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+      if (document.documentElement.dataset.themeChoice === "system") applyTheme("system");
+    });
+    applyTheme(document.documentElement.dataset.themeChoice || "system");
+
+    async function loadInitial() {
+      if (location.hash.length > 1) {
+        try {
+          const text = await decodeProgram(location.hash);
+          if (text != null) {
+            setCode(text);
+            return;
+          }
+        } catch (e) {
+          note("This link doesn't hold a program. Starting from Hello.");
+        }
+      }
+      let saved = null;
+      try { saved = localStorage.getItem("quill.playground.source"); } catch (e) {}
+      setCode(saved == null ? examples.hello : saved);
+    }
+
+    showEmpty();
+    await loadInitial();
+    const picked = galleryList.querySelector('.example[aria-pressed="true"]');
+    if (picked) picked.scrollIntoView({ block: "nearest" });
+    window.addEventListener("resize", paint);
+
+    try {
+      await bootWorker();
+      setRunLabel("Run");
+      run.disabled = false;
+    } catch (e) {
+      showFailure("Quill couldn't start in this browser.\nOpen this page from the published site, or serve the playground folder over http.");
+      setRunLabel("Run");
+    }
+  </script>
+</body>
+</html>

@@ -11,15 +11,28 @@ readme = "README.md"
 name = "quill"
 path = "src/main.rs"
 
+[features]
+default = ["host"]
+# Files, the network, SQLite, and the web server. The browser playground
+# builds without this, so it can run in WebAssembly.
+host = ["dep:rusqlite", "dep:tiny_http", "dep:ureq"]
+
 [dependencies]
 dialoguer = { version = "0.12.0", default-features = false }
 jiff = { version = "1.1.0", default-features = false, features = ["std", "tzdb-bundle-always", "tz-system"] }
 rand = "0.8"
-rusqlite = { version = "0.32", features = ["bundled", "column_decltype"] }
+rusqlite = { version = "0.32", features = ["bundled", "column_decltype"], optional = true }
 serde_json = { version = "1.0.154", features = ["arbitrary_precision", "preserve_order"] }
 sha2 = "0.10"
-tiny_http = "0.12"
-ureq = { version = "2.12", default-features = false, features = ["tls"] }
+tiny_http = { version = "0.12", optional = true }
+ureq = { version = "2.12", default-features = false, features = ["tls"], optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
+wasm-bindgen = "0.2"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
 
 # The profile that 'dist' will build with
 [profile.dist]

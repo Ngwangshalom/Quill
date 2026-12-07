@@ -17,6 +17,7 @@ pub mod lexer;
 pub mod math;
 pub mod native;
 pub mod parser;
+pub mod playground;
 pub mod value;
 pub mod vm;
 pub mod web;
