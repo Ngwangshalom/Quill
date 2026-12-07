@@ -49,6 +49,8 @@ say hash "desk"
 
 `hash` needs text. A number or a list is a mistake.
 
+`hash` is fast and gives the same letters every time, so it is **not** for passwords. Store passwords with `hash_password` from [Keeping Passwords Safe](passwords.md).
+
 ## The same draws every run: seed
 
 Without `seed`, each run of `random` and `pick from` can give a different answer. That is right for a live draw. For a `check` or a book example, fix the draws first:

@@ -15,7 +15,7 @@ use crate::lexer::{self, Piece, Token, TokenKind};
 use crate::parser::{self, Program, Statement};
 
 /// Quill's own modules. `bring web` names one of these, not a file.
-pub const MODULES: [&str; 5] = ["web", "db", "ai", "http", "math"];
+pub const MODULES: [&str; 6] = ["web", "db", "ai", "http", "math", "passwords"];
 
 /// A file of the program, so problems can show its lines.
 #[derive(Debug, Clone, PartialEq)]

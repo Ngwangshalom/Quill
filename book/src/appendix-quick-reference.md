@@ -174,7 +174,9 @@ Blocks (`when`, `for`, `fn`, `record`) are indented by exactly 2 spaces.
 
 `bring math` adds `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan2` and `radians` (angles in radians), with answers to 15 digits after the point.
 
-`random 1..100` draws a whole number from 1 through 100. `pick from names` chooses one item. `hash secret` is SHA-256 as 64 lowercase hex letters. `seed 42` makes later `random` and `pick` draws the same every run. None of these words is reserved.
+`bring passwords` adds `hash_password(password)`, text to store in place of the password (Argon2id, salted), and `check_password(password, stored)`, `true` or `false`. Compare with `check_password`, never `==`.
+
+`random 1..100` draws a whole number from 1 through 100. `pick from names` chooses one item. `hash secret` is SHA-256 as 64 lowercase hex letters, and isn't for passwords. `seed 42` makes later `random` and `pick` draws the same every run. None of these words is reserved.
 
 `at` picks one list item: `hobbies at 1` reads the first, and `set hobbies at 2 = "writing"` changes that one item. `of` is required only for an empty list: `list of text`, `list of number`, or `list of true/false`. A list that already has items leaves `of` out.
 

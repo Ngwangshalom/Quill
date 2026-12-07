@@ -38,6 +38,7 @@ What works now:
 - **Nothing is missing by surprise.** There is no `null`. A `maybe` says the value might be missing, and both cases have to be handled.
 - **Data that lasts.** `bring db` keeps rows in a SQLite file built into Quill. `change(file, "insert ... values (:name, :fee)", booking)` saves a record, values never pasted into the SQL, and `query(...) as list of Booking` reads rows back and checks each one against the type. A busy file or a duplicate key is `DatabaseFailed`, which has to be handled.
 - **Dates and times that know where they are.** `today`, `now in "Asia/Dubai"`, `time "2026-12-05 20:00" in "Asia/Dubai"`, `show - 2 hours`, `today + 1 month`, and `days between today and show.date`. Every time zone is built in, and `QUILL_NOW` fixes the clock for tests.
+- **Passwords kept safe.** `bring passwords` adds `hash_password`, which stores Argon2id with a fresh salt instead of the password, and `check_password` for signing in.
 - **Square roots and angles.** `bring math` adds `sqrt`, `sin`, `cos`, `atan2` and `radians`, for things like the kilometres between two map pins.
 - **Ask a model, and trust the answer.** `ask "Rate this review: {text}" as Review` asks Claude, or any OpenAI-compatible model, and checks the answer against every rule of `Review`. A model that fails or breaks the rules is a failure the program handles.
 - **Call other services.** `bring http`, then `fetch(url)` or `post(url, json(order))`. The host needs a `permit net`, and `NetworkDown` has to be handled.

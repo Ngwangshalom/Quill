@@ -1,6 +1,7 @@
 //! The virtual machine: runs compiled bytecode.
 
 use std::io::Write;
+use std::time::{Duration, Instant};
 
 use crate::compiler::{Chunk, ContractInfo, Op, RoundStop};
 use crate::decimal::{minor_digits, Decimal, MathError, Rounding};
@@ -30,7 +31,15 @@ pub fn run_with_budget(chunk: &Chunk, out: &mut impl Write, steps: u64) -> Resul
         slots: vec![None; chunk.slot_count],
         next: 0,
     }];
-    execute(chunk, out, &mut RunStats::default(), frames, Some(steps)).map(|_| ())
+    execute(
+        chunk,
+        out,
+        &mut RunStats::default(),
+        frames,
+        Some(steps),
+        None,
+    )
+    .map(|_| ())
 }
 
 /// Counts successful assertions, including those before a runtime failure.
@@ -50,16 +59,22 @@ pub fn run_with_stats(
         slots: vec![None; chunk.slot_count],
         next: 0,
     }];
-    execute(chunk, out, stats, frames, None).map(|_| ())
+    execute(chunk, out, stats, frames, None, None).map(|_| ())
 }
 
 /// Calls function `index` of `chunk` with `args`, as a route is called for a request,
 /// and gives back what it gives back.
+///
+/// With a `limit`, the call stops with a problem once it has worked that long. Time
+/// spent waiting for `ask` or one of Quill's own functions (a file, another service,
+/// the database) doesn't count, so the limit catches a loop that doesn't end, not a
+/// slow answer from elsewhere.
 pub fn call_function(
     chunk: &Chunk,
     index: usize,
     args: Vec<Value>,
     out: &mut impl Write,
+    limit: Option<Duration>,
 ) -> Result<Option<Value>, Diagnostic> {
     let function = chunk
         .functions
@@ -74,8 +89,42 @@ pub fn call_function(
         slots,
         next: 0,
     }];
-    let mut stack = execute(chunk, out, &mut RunStats::default(), frames, None)?;
+    let deadline = limit.map(|limit| Deadline {
+        started: Instant::now(),
+        waited: Duration::ZERO,
+        limit,
+    });
+    let mut stack = execute(chunk, out, &mut RunStats::default(), frames, None, deadline)?;
     Ok(stack.pop())
+}
+
+/// How long a call may work, and how long it has spent waiting on things outside it.
+struct Deadline {
+    started: Instant,
+    waited: Duration,
+    limit: Duration,
+}
+
+impl Deadline {
+    fn passed(&self) -> bool {
+        self.started.elapsed().saturating_sub(self.waited) > self.limit
+    }
+}
+
+/// The deadline is looked at once every this many steps, so it costs almost nothing.
+const STEPS_BETWEEN_CLOCK_CHECKS: u32 = 1024;
+
+fn too_long(span: Span, limit: Duration) -> Diagnostic {
+    let seconds = limit.as_secs().max(1);
+    let unit = if seconds == 1 { "second" } else { "seconds" };
+    Diagnostic::new(
+        span,
+        format!(
+            "This route worked for more than {seconds} {unit} and hadn't finished, so Quill stopped it.\n\
+             A loop may not be ending. Give the loop an end, or allow longer, like QUILL_ROUTE_SECONDS={}.",
+            seconds * 2
+        ),
+    )
 }
 
 /// Runs `frames` until the first of them gives back, and gives back what is left on
@@ -86,9 +135,11 @@ fn execute(
     stats: &mut RunStats,
     mut frames: Vec<Frame>,
     mut step_budget: Option<u64>,
+    mut deadline: Option<Deadline>,
 ) -> Result<Vec<Value>, Diagnostic> {
     let mut stack: Vec<Value> = Vec::new();
     let mut chance = crate::chance::Chance::default();
+    let mut ticks: u32 = 0;
     let permits = crate::native::Permits {
         list: chunk.permits.clone(),
         folder: std::path::PathBuf::from(&chunk.folder),
@@ -155,6 +206,12 @@ fn execute(
                 ));
             }
             *left -= 1;
+        }
+        if let Some(clock) = deadline.as_ref() {
+            ticks = ticks.wrapping_add(1);
+            if ticks.is_multiple_of(STEPS_BETWEEN_CLOCK_CHECKS) && clock.passed() {
+                return Err(too_long(span, clock.limit));
+            }
         }
         let mut next = at + 1;
         match op {
@@ -350,8 +407,12 @@ fn execute(
                 let Value::Text(question) = pop(&mut stack, span)? else {
                     return Err(internal(span, "ask got a question that isn't text"));
                 };
+                let asked = deadline.as_ref().map(|_| Instant::now());
                 let answer = crate::ai::ask(&question, shape.as_ref(), &permits)
                     .map_err(|message| Diagnostic::new(span, message))?;
+                if let (Some(clock), Some(asked)) = (deadline.as_mut(), asked) {
+                    clock.waited += asked.elapsed();
+                }
                 stack.push(answer);
             }
             Op::Native(index) => {
@@ -366,7 +427,12 @@ fn execute(
                     args.push(pop(&mut stack, span)?);
                 }
                 args.reverse();
-                match crate::native::call(index, args, &permits) {
+                let called = deadline.as_ref().map(|_| Instant::now());
+                let outcome = crate::native::call(index, args, &permits);
+                if let (Some(clock), Some(called)) = (deadline.as_mut(), called) {
+                    clock.waited += called.elapsed();
+                }
+                match outcome {
                     Ok(crate::native::Outcome::Value(value)) => stack.push(value),
                     Ok(crate::native::Outcome::Nothing) => {}
                     Err(message) => return Err(Diagnostic::new(span, message)),
@@ -1503,6 +1569,70 @@ fn internal(span: Span, what: &str) -> Diagnostic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Compiles `source` and finds its function `name`.
+    fn function_in(source: &str, name: &str) -> (Chunk, usize) {
+        let program = crate::parser::parse(&crate::lexer::lex(source).unwrap()).unwrap();
+        let chunk = crate::compiler::compile(&program).unwrap();
+        let index = chunk
+            .functions
+            .iter()
+            .position(|function| function.name == name)
+            .unwrap();
+        (chunk, index)
+    }
+
+    const FOREVER: &str = "fn forever() -> number\n  var total = 0\n  for i in 1..1000000000000\n    set total = total + i\n  return total\n";
+
+    #[test]
+    fn a_call_with_a_limit_stops_a_loop_that_doesnt_end() {
+        let (chunk, index) = function_in(FOREVER, "forever");
+        let started = Instant::now();
+        let problem = call_function(
+            &chunk,
+            index,
+            Vec::new(),
+            &mut Vec::new(),
+            Some(Duration::from_millis(100)),
+        )
+        .unwrap_err();
+        assert!(
+            problem
+                .message
+                .contains("hadn't finished, so Quill stopped it"),
+            "{}",
+            problem.message
+        );
+        assert!(
+            matches!(problem.line, 3 | 4),
+            "the problem points inside the loop, not at line {}",
+            problem.line
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_call_that_finishes_in_time_gives_its_answer() {
+        let source = "fn small() -> number\n  var total = 0\n  for i in 1..1000\n    set total = total + i\n  return total\n";
+        let (chunk, index) = function_in(source, "small");
+        let answer = call_function(
+            &chunk,
+            index,
+            Vec::new(),
+            &mut Vec::new(),
+            Some(Duration::from_secs(5)),
+        );
+        assert_eq!(answer.unwrap(), Some(number("500500")));
+    }
+
+    #[test]
+    fn the_limit_is_said_in_seconds_with_a_longer_one_to_try() {
+        let thirty = too_long(span(), Duration::from_secs(30)).message;
+        assert!(thirty.contains("more than 30 seconds"), "{thirty}");
+        assert!(thirty.contains("QUILL_ROUTE_SECONDS=60"), "{thirty}");
+        let one = too_long(span(), Duration::from_secs(1)).message;
+        assert!(one.contains("more than 1 second "), "{one}");
+    }
 
     fn number(written: &str) -> Value {
         Value::Number(Decimal::parse(written).unwrap())

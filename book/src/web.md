@@ -118,6 +118,7 @@ Quill answers some requests by itself:
 - A body larger than 1 MB gets `413`, and Quill doesn't read it.
 - When the server is full, a request gets `503`. See [Workers](#workers) below.
 - A route that stops with a problem, like dividing by zero, gets `500`, and the problem is shown where the server was started, with its line. The server keeps answering other requests.
+- A route that works for more than 30 seconds gets `500` too. See [How long a route may work](#how-long-a-route-may-work) below.
 
 ## How the server runs
 
@@ -160,6 +161,28 @@ GET /bookings 503 0ms
 ```
 
 A phone app or a website that gets `503` should wait a moment and send the request again.
+
+### How long a route may work
+
+A loop that never ends would hold its worker forever. So Quill stops a route that has worked for more than 30 seconds without answering. The caller gets `500`, the log says why, and the worker goes back to answering other requests:
+
+```text
+Problem on line 4 of desk.quill:
+
+      for i in 1..1000000000000
+      ^^^^^^^^^^^^^^^^^^^^^^^^^
+This route worked for more than 30 seconds and hadn't finished, so Quill stopped it.
+A loop may not be ending. Give the loop an end, or allow longer, like QUILL_ROUTE_SECONDS=60.
+GET /report 500 30001ms
+```
+
+Only the route's own work counts. Time spent **waiting**, for a model to answer an `ask`, for another service to answer a `fetch`, or for a file or the database, doesn't. A route that waits 40 seconds for a model and then answers is fine.
+
+To allow longer, set `QUILL_ROUTE_SECONDS`, a whole number from 1 to 3600:
+
+```text
+QUILL_ROUTE_SECONDS=120 quill run desk.quill
+```
 
 ## Chance in a route
 
@@ -368,3 +391,4 @@ Did you mean:  POST
 4. Respond with a list of records, and see the JSON your browser shows.
 5. Add `GET "/draw"` with `random` and `pick from`, hit it twice, and check the answers change. Then add `GET "/code/{secret}"` with `hash` and check the same secret always gives the same letters.
 6. Start your service with `QUILL_WORKERS=2` and read the first line. Then start it without the setting and see how many workers your computer gets.
+7. Write a route with a loop from 1 to 1000000000000, start the service with `QUILL_ROUTE_SECONDS=2`, and call the route. Read the log.

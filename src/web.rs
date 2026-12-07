@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, TrySendError};
 #[cfg(feature = "host")]
 use std::sync::Mutex;
+use std::time::Duration;
 #[cfg(feature = "host")]
 use std::time::Instant;
 
@@ -35,6 +36,12 @@ use crate::vm;
 const FEWEST_WORKERS: usize = 32;
 #[cfg(feature = "host")]
 const MOST_WORKERS: usize = 256;
+/// How long a route may work, in seconds, when `QUILL_ROUTE_SECONDS` isn't set.
+#[cfg(feature = "host")]
+const ROUTE_SECONDS: u64 = 30;
+/// The longest `QUILL_ROUTE_SECONDS` may allow: an hour.
+#[cfg(feature = "host")]
+const ROUTE_SECONDS_LIMIT: u64 = 3600;
 /// The most workers `QUILL_WORKERS` may ask for.
 #[cfg(feature = "host")]
 const WORKER_LIMIT: usize = 1024;
@@ -256,6 +263,7 @@ pub fn answer(
     body: String,
     headers: Value,
     files: &[File],
+    limit: Duration,
     log: &mut impl Write,
 ) -> Answer {
     let (path, query) = url.split_once('?').unwrap_or((url, ""));
@@ -269,7 +277,7 @@ pub fn answer(
     let mut args = vec![request_record(method, path, query, body, headers)];
     args.extend(values.into_iter().map(Value::Text));
     let mut printed = Vec::new();
-    let result = vm::call_function(chunk, route.function, args, &mut printed);
+    let result = vm::call_function(chunk, route.function, args, &mut printed, Some(limit));
     let _ = log.write_all(&printed);
     match result.map(response_parts) {
         Ok(Some(parts)) => parts,
@@ -305,6 +313,7 @@ pub fn serve(chunk: &Chunk, port: u16, files: &[File]) -> Result<(), String> {
 #[cfg(feature = "host")]
 pub fn serve(chunk: &Chunk, port: u16, files: &[File]) -> Result<(), String> {
     let workers = workers()?;
+    let limit = route_limit()?;
     let routes = routes(chunk);
     let server = tiny_http::Server::http(("0.0.0.0", port)).map_err(|err| {
         let hint = match free_port() {
@@ -335,7 +344,7 @@ pub fn serve(chunk: &Chunk, port: u16, files: &[File]) -> Result<(), String> {
                 // The lock is let go as soon as a request arrives, before it is answered.
                 let next = waiting.lock().ok().and_then(|line| line.recv().ok());
                 match next {
-                    Some(request) => handle(chunk, &routes, files, origins, &log, request),
+                    Some(request) => handle(chunk, &routes, files, origins, limit, &log, request),
                     None => break,
                 }
             });
@@ -347,6 +356,28 @@ pub fn serve(chunk: &Chunk, port: u16, files: &[File]) -> Result<(), String> {
         }
     });
     Ok(())
+}
+
+/// How long a route may work: the setting `QUILL_ROUTE_SECONDS`, or 30 seconds.
+#[cfg(feature = "host")]
+pub fn route_limit() -> Result<Duration, String> {
+    route_limit_from(std::env::var("QUILL_ROUTE_SECONDS").ok().as_deref())
+}
+
+#[cfg(feature = "host")]
+fn route_limit_from(setting: Option<&str>) -> Result<Duration, String> {
+    let Some(text) = setting else {
+        return Ok(Duration::from_secs(ROUTE_SECONDS));
+    };
+    match text.trim().parse::<u64>() {
+        Ok(seconds) if (1..=ROUTE_SECONDS_LIMIT).contains(&seconds) => {
+            Ok(Duration::from_secs(seconds))
+        }
+        _ => Err(format!(
+            "QUILL_ROUTE_SECONDS is {text:?}, which isn't a number of seconds Quill can use.\n\
+             Use a whole number from 1 to {ROUTE_SECONDS_LIMIT}, like QUILL_ROUTE_SECONDS=60."
+        )),
+    }
 }
 
 /// How many workers to start: the setting `QUILL_WORKERS`, or eight for each core.
@@ -437,6 +468,7 @@ fn handle(
     routes: &[Route],
     files: &[File],
     origins: &[String],
+    limit: Duration,
     log: &Mutex<impl Write>,
     mut request: tiny_http::Request,
 ) {
@@ -489,7 +521,7 @@ fn handle(
     );
     let mut notes = Vec::new();
     let answered = answer(
-        chunk, routes, &method, &url, body, headers, files, &mut notes,
+        chunk, routes, &method, &url, body, headers, files, limit, &mut notes,
     );
     let status = answered.status;
     reply(request, answered, cors.as_deref(), &request_headers, false);
@@ -620,6 +652,22 @@ mod tests {
 
     #[cfg(feature = "host")]
     #[test]
+    fn a_route_may_work_30_seconds_unless_quill_route_seconds_says() {
+        assert_eq!(route_limit_from(None), Ok(Duration::from_secs(30)));
+        assert_eq!(route_limit_from(Some("90")), Ok(Duration::from_secs(90)));
+        assert_eq!(
+            route_limit_from(Some("3600")),
+            Ok(Duration::from_secs(3600))
+        );
+        for wrong in ["0", "3601", "soon", "1.5", ""] {
+            let problem = route_limit_from(Some(wrong)).unwrap_err();
+            assert!(problem.contains("isn't a number of seconds"), "{problem}");
+            assert!(problem.contains("from 1 to 3600"), "{problem}");
+        }
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
     fn quill_workers_sets_how_many() {
         assert_eq!(workers_from(Some("200"), 4), Ok(200));
         assert_eq!(workers_from(Some(" 1 "), 4), Ok(1));
@@ -677,6 +725,7 @@ mod tests {
                 body.to_string(),
                 empty.clone(),
                 &[],
+                Duration::from_secs(30),
                 &mut log,
             )
         };
@@ -709,6 +758,7 @@ mod tests {
             String::new(),
             headers,
             &[],
+            Duration::from_secs(30),
             &mut log,
         );
         assert_eq!(got.body, "Bearer secret");
@@ -720,6 +770,7 @@ mod tests {
             String::new(),
             headers_record([]),
             &[],
+            Duration::from_secs(30),
             &mut log,
         );
         assert_eq!(sent.headers, vec!["X-Token: secret".to_string()]);

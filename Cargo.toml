@@ -18,6 +18,7 @@ default = ["host"]
 host = ["dep:rusqlite", "dep:tiny_http", "dep:ureq"]
 
 [dependencies]
+argon2 = { version = "0.5", features = ["std"] }
 dialoguer = { version = "0.12.0", default-features = false }
 jiff = { version = "1.1.0", default-features = false, features = ["std", "tzdb-bundle-always", "tz-system"] }
 rand = "0.8"
@@ -38,3 +39,11 @@ crate-type = ["rlib", "cdylib"]
 [profile.dist]
 inherits = "release"
 lto = "thin"
+
+# Argon2 is slow on purpose; unoptimized, each password takes seconds, so tests
+# and book examples build it optimized even in a debug build.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

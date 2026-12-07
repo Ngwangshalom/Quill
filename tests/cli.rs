@@ -1075,6 +1075,107 @@ fn a_full_server_answers_503_at_once() {
 }
 
 #[test]
+fn a_route_that_works_too_long_is_stopped_and_the_server_keeps_answering() {
+    use std::io::Read;
+    let source = "bring web\n\
+        route GET \"/forever\"\n  var total = 0\n  for i in 1..1000000000000\n    set total = total + i\n  respond 200, total\n\
+        route GET \"/fast\"\n  respond 200, \"fast\"\n";
+    with_web_server_env(source, &[("QUILL_ROUTE_SECONDS", "1")], |port, server| {
+        let started = std::time::Instant::now();
+        let stopped = send_later(port, "/forever").join().unwrap();
+        let took = started.elapsed();
+        assert!(stopped.starts_with("HTTP/1.1 500"), "{stopped}");
+        assert!(
+            took < std::time::Duration::from_secs(4),
+            "the route was stopped after {took:?}, not about 1 s"
+        );
+        let fast = http_exchange(
+            port,
+            "GET /fast HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        );
+        assert!(fast.ends_with("fast"), "{fast}");
+
+        let mut stderr_text = String::new();
+        let mut stdout_text = String::new();
+        let mut stdout = server.stdout.take().unwrap();
+        let mut stderr = server.stderr.take().unwrap();
+        let _ = server.kill();
+        let _ = server.wait();
+        let _ = stdout.read_to_string(&mut stdout_text);
+        let _ = stderr.read_to_string(&mut stderr_text);
+        let log = stdout_text + &stderr_text;
+        assert!(
+            log.contains("This route worked for more than 1 second and hadn't finished"),
+            "{log}"
+        );
+        assert!(log.contains("QUILL_ROUTE_SECONDS=2"), "{log}");
+    });
+}
+
+#[test]
+fn waiting_for_another_service_does_not_count_against_the_route() {
+    let upstream = slow_upstream(2);
+    let source = format!(
+        "bring web\nbring http\npermit net \"127.0.0.1\"\n\
+         route GET \"/slow\"\n  answer = fetch(\"http://127.0.0.1:{upstream}/wait\")\n    on NetworkDown -> respond 500, \"down\"\n  respond 200, answer.body\n"
+    );
+    with_web_server_env(&source, &[("QUILL_ROUTE_SECONDS", "1")], |port, _| {
+        let reply = send_later(port, "/slow").join().unwrap();
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        assert!(reply.ends_with("slow"), "{reply}");
+    });
+}
+
+#[test]
+fn quill_route_seconds_that_isnt_a_number_stops_the_server() {
+    let dir = std::env::temp_dir().join(format!("quill-route-seconds-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("app.quill"),
+        "bring web\nroute GET \"/hello\"\n  respond 200, \"hi\"\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_quill"))
+        .args(["run", "app.quill"])
+        .current_dir(&dir)
+        .env("QUILL_NO_EDITOR_SETUP", "1")
+        .env("QUILL_ROUTE_SECONDS", "soon")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!output.status.success());
+    let text = stderr(&output);
+    assert!(
+        text.contains("QUILL_ROUTE_SECONDS is \"soon\", which isn't a number of seconds"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_service_stores_a_password_hash_and_checks_a_login() {
+    let source = "bring web\nbring passwords\n\
+        route POST \"/login\"\n  stored = hash_password(\"correct horse\")\n  when\n    check_password(request.body, stored) -> respond 200, \"welcome\"\n    else -> respond 401, \"wrong password\"\n";
+    with_web_server(source, |port, _| {
+        let login = |password: &str| {
+            http_exchange(
+                port,
+                &format!(
+                    "POST /login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{password}",
+                    password.len()
+                ),
+            )
+        };
+        let right = login("correct horse");
+        assert!(
+            right.starts_with("HTTP/1.1 200") && right.ends_with("welcome"),
+            "{right}"
+        );
+        let wrong = login("correct-horse");
+        assert!(wrong.starts_with("HTTP/1.1 401"), "{wrong}");
+    });
+}
+
+#[test]
 fn each_request_gets_a_log_line_without_the_query() {
     use std::io::Read;
     with_web_server(

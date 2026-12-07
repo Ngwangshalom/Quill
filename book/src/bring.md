@@ -127,7 +127,7 @@ Each function needs its own name, across every file the program brings. Rename o
 
 Two files can't bring each other. Move what both need into a third file, and bring that one from each.
 
-`web`, `db`, `ai` and `http` are the names of Quill's own modules, so `bring web` brings the web module, not a file called `web.quill`.
+`web`, `db`, `ai`, `http`, `math` and `passwords` are the names of Quill's own modules, so `bring web` brings the web module, not a file called `web.quill`.
 
 ## Try it
 

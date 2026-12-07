@@ -798,7 +798,7 @@ bring "shared/money.quill"
 - A file brought twice, directly or through other files, is read once. Files that bring each other in a circle are a mistake.
 - A function or type name written in two different files is a mistake, and so is a route with the same method and path.
 - A problem in a brought file is reported with that file's name and line.
-- `web`, `db`, `ai`, `http` and `math` name Quill's modules. `bring web` brings the module, not a file. The functions a module gives, like `fetch` (§8.15) and `query` (§8.18), exist only in a program that brings it; elsewhere their names are free for values and functions.
+- `web`, `db`, `ai`, `http`, `math` and `passwords` name Quill's modules. `bring web` brings the module, not a file. The functions a module gives, like `fetch` (§8.15) and `query` (§8.18), exist only in a program that brings it; elsewhere their names are free for values and functions.
 
 ### 8.13 Permits, files and settings
 
@@ -906,7 +906,7 @@ allow "origin" TEXT
 - `respond STATUS, VALUE` ends the route with its answer, as `return` ends a function. `respond STATUS, VALUE, HEADERS` also sends headers: `HEADERS` is a list of text, each `"Name: value"`. `STATUS` is a whole number from 100 through 599. Text is sent as `text/plain`; any other value as JSON (§8.14), as `application/json`. Every path through a route must reach `respond`, which may also stand after `on ... ->`. `return` in a route and `respond` outside one are mistakes.
 - `allow origin "https://example.com"` at the top of a program that brings `web` lets that site call every route. The browser's `Origin` must match exactly, or the origin may be `*` for every site. Matching answers get `Access-Control-Allow-Origin`. An `OPTIONS` request with at least one `allow origin` is answered `204` with CORS headers, with no route. A brought file can't write `allow origin`.
 - `Request`, `Response` and `Headers` are types the web module gives; a program can't write types with those names.
-- `quill run` runs the program's top level, then answers requests on port `PORT` (8080 when the setting isn't set) until it is stopped. Many requests are answered at once, one per worker. The server starts `QUILL_WORKERS` workers, a whole number from 1 to 1024; when the setting isn't present it starts eight per available core, at least 32 and at most 256, and any other value stops `quill run` with a problem before it serves. The first line names the count, like `Serving 2 routes on http://localhost:8080 with 120 workers. Press Ctrl+C to stop.` A request that arrives while every worker is busy waits in a line that holds as many requests as there are workers; when the line is full, the request is answered `503` at once with the header `Retry-After: 1`, and the first such answer also prints a note naming a larger `QUILL_WORKERS`. A request runs the route whose method and path match. A path no route has is answered `404`; a path a route has with another method `405`. A body larger than 1 048 576 bytes is answered `413` and is not read. A route that stops the program (§10.2) is answered `500`, its problem is shown where the server runs, and the server keeps answering. Each request prints one log line without the query, like `POST /orders 201 12ms`. When the chosen port is already in use, Quill stops and names a free port to try, like `PORT=49152`. `quill check` and `quill test` don't serve.
+- `quill run` runs the program's top level, then answers requests on port `PORT` (8080 when the setting isn't set) until it is stopped. Many requests are answered at once, one per worker. The server starts `QUILL_WORKERS` workers, a whole number from 1 to 1024; when the setting isn't present it starts eight per available core, at least 32 and at most 256, and any other value stops `quill run` with a problem before it serves. The first line names the count, like `Serving 2 routes on http://localhost:8080 with 120 workers. Press Ctrl+C to stop.` A request that arrives while every worker is busy waits in a line that holds as many requests as there are workers; when the line is full, the request is answered `503` at once with the header `Retry-After: 1`, and the first such answer also prints a note naming a larger `QUILL_WORKERS`. A route may work for `QUILL_ROUTE_SECONDS` seconds, a whole number from 1 to 3600, or 30 when the setting isn't present; any other value stops `quill run` before it serves. Time spent inside `ask` (§8.16) or one of Quill's own functions (files, `fetch`, `post`, `send`, `query`, `change`) doesn't count. A route that works longer is stopped as a problem (§10.2) at the line it was running, and is answered `500`. A request runs the route whose method and path match. A path no route has is answered `404`; a path a route has with another method `405`. A body larger than 1 048 576 bytes is answered `413` and is not read. A route that stops the program (§10.2) is answered `500`, its problem is shown where the server runs, and the server keeps answering. Each request prints one log line without the query, like `POST /orders 201 12ms`. When the chosen port is already in use, Quill stops and names a free port to try, like `PORT=49152`. `quill check` and `quill test` don't serve.
 
 ### 8.18 A database: `bring db`
 
@@ -984,6 +984,17 @@ UNIT = second(s) | minute(s) | hour(s) | day(s) | week(s) | month(s) | year(s)
 
 - Each needs `bring math` (§8.12), and gives a number. They exist only in a program that brings `math`.
 - The answer is worked out in 64-bit floating point and given as a Quill number rounded half to even to 15 digits after the point, without trailing zeros: `sqrt(2)` is `1.414213562373095`, `sqrt(16)` is `4`, and `cos(radians(90))` is `0`. An answer too large for a Quill number stops the program.
+
+### 8.21 Passwords: `bring passwords`
+
+| Function | Gives |
+|---|---|
+| `hash_password(password: text)` | text to store in place of `password` |
+| `check_password(password: text, stored: text)` | `true` when `password` is the one `stored` was made from, otherwise `false` |
+
+- Each needs `bring passwords` (§8.12). They exist only in a program that brings `passwords`.
+- `hash_password` uses Argon2id, version 19, with 19 456 KiB of memory, 2 passes and 1 lane, and a new random 16-byte salt for each call. The text is in the PHC string format, like `$argon2id$v=19$m=19456,t=2,p=1$SALT$HASH`, and never holds the password. The same password gives different text on each call.
+- `check_password` reads the settings from `stored`, so it also checks text made with other Argon2 settings. `stored` that isn't Argon2 text in the PHC format stops the program (§10.2), with a problem that doesn't repeat `stored`. The comparison takes the same time however much of the password is right.
 
 ## 9. Tests: `check` and doc examples
 

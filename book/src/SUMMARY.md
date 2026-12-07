@@ -26,6 +26,7 @@
 - [Asking an AI Model](ai.md)
 - [Building a Web Service](web.md)
 - [Saving Data in a Database](database.md)
+- [Keeping Passwords Safe](passwords.md)
 - [Dates and Times](dates.md)
 - [Testing Your Code](testing.md)
 - [Putting It Online](online.md)

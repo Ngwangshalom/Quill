@@ -200,6 +200,22 @@ pub const NATIVES: &[Native] = &[
         module: Some("db"),
     },
     Native {
+        name: "hash_password",
+        params: &[("password", Kind::Text)],
+        result: Some(Kind::Text),
+        fails: &[],
+        guard: None,
+        module: Some("passwords"),
+    },
+    Native {
+        name: "check_password",
+        params: &[("password", Kind::Text), ("stored", Kind::Text)],
+        result: Some(Kind::Bool),
+        fails: &[],
+        guard: None,
+        module: Some("passwords"),
+    },
+    Native {
         name: "json",
         params: &[("value", Kind::Any)],
         result: Some(Kind::Text),
@@ -479,6 +495,11 @@ pub fn call(index: usize, args: Vec<Value>, permits: &Permits) -> Result<Outcome
             let body = (!body.is_empty()).then_some(body);
             request(&text(0)?.to_uppercase(), &text(1)?, body, headers)
         }
+        "hash_password" => {
+            crate::passwords::hash(&text(0)?).map(|stored| Outcome::Value(Value::Text(stored)))
+        }
+        "check_password" => crate::passwords::check(&text(0)?, &text(1)?)
+            .map(|same| Outcome::Value(Value::Bool(same))),
         "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan2" | "radians" => {
             let number = |at: usize| match args.get(at) {
                 Some(Value::Number(number)) => Ok(*number),

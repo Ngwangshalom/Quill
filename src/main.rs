@@ -137,7 +137,9 @@ permit says what a program may touch outside itself. Anything else is refused:
 bring web turns a program into a web service. quill run serves its routes on
 PORT (8080 unless set). Many requests are answered at once: eight workers for each
 core, from 32 to 256, or QUILL_WORKERS=400 for more. When every worker is busy and
-the line is full, a request gets 503 at once. allow origin lets a
+the line is full, a request gets 503 at once. A route that works for more than 30
+seconds is stopped (QUILL_ROUTE_SECONDS=120 allows longer; waiting for a model,
+a service or the database doesn't count). allow origin lets a
 site call every route. request.headers holds each header as a field (Authorization
 is request.headers.authorization); respond may send headers too:
 
@@ -208,6 +210,13 @@ is a mistake. Money never loses a cent:
   say round half up 12.345 AED to cents -- 12.35 AED, like Math.round
   say 20% of 500 USD                    -- 100 USD
   say convert 100 USD to EUR at 0.92    -- 92 EUR, at the rate you write
+
+bring passwords keeps passwords safe. Store hash_password(password), never the
+password, and check a sign-in with check_password(password, stored):
+
+  bring passwords
+  stored = hash_password(\"correct horse\")
+  say check_password(\"correct horse\", stored)   -- true
 
 bring math adds sqrt, sin, cos, tan, asin, acos, atan2 and radians:
 
