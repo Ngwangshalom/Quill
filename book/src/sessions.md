@@ -78,18 +78,27 @@ type Session
   token: text
   email: text
 
+fn email_for(key: text) -> maybe text
+  fails DatabaseFailed, Invalid
+  lookup = record token = hash key
+  matches = try query("data/shop.db", "select token, email from sessions where token = :token", lookup) as list of Session
+  when
+    count of matches == 0 -> return missing
+  session = matches at 1
+  return found session.email
+
 route GET "/me"
-  when bearer of request
-    found key ->
-      lookup = record token = hash key
-      matches = query("data/shop.db", "select token, email from sessions where token = :token", lookup) as list of Session
-        on DatabaseFailed -> respond 503, "Try again in a moment."
-        on Invalid -> respond 500, "The sessions table isn't what this route expects."
-      when
-        count of matches == 0 -> respond 401, "That token isn't signed in."
-      session = matches at 1
-      respond 200, record email = session.email
+  token = bearer of request
+  var key_text = ""
+  when token
+    found key -> set key_text = key
     missing -> respond 401, "Send Authorization: Bearer …"
+  person = email_for(key_text)
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid -> respond 500, "The sessions table isn't what this route expects."
+  when person
+    found email -> respond 200, record email = email
+    missing -> respond 401, "That token isn't signed in."
 ```
 
 A client then calls:

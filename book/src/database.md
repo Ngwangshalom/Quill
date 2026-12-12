@@ -227,13 +227,22 @@ bring db
 permit env "DATABASE_URL"
 permit net "db.example.com"
 
-when env("DATABASE_URL")
-  found url ->
-    rows = query(url, "select email from accounts where email = :email", form) as list of Account
-      on DatabaseFailed -> respond 503, "Try again in a moment."
-      on Invalid -> respond 500, "A row isn't an Account."
-    respond 200, rows
+type Account
+  email: text
+
+fn accounts_for(url: text, form: Account) -> list of Account
+  fails DatabaseFailed, Invalid
+  return try query(url, "select email from accounts where email = :email", form) as list of Account
+
+setting = env("DATABASE_URL")
+var database_url = ""
+when setting
+  found url -> set database_url = url
   missing -> respond 503, "DATABASE_URL isn't set."
+rows = accounts_for(database_url, form)
+  on DatabaseFailed -> respond 503, "Try again in a moment."
+  on Invalid -> respond 500, "A row isn't an Account."
+respond 200, rows
 ```
 
 - A URL must start with `postgres://` or `postgresql://`. Anything else is still a SQLite file path.

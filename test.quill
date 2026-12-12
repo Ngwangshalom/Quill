@@ -1,0 +1,204 @@
+-- Kopsala report card as a small web service.
+-- Sign up, sign in (token), then read or save the class report.
+--
+-- Run:   quill run test.quill
+-- Try:
+--   curl -X POST localhost:8080/signup -H 'Content-Type: application/json' \
+--     -d '{"email":"amina@kopsala.app","password":"correct horse battery"}'
+--   curl -X POST localhost:8080/login -H 'Content-Type: application/json' \
+--     -d '{"email":"amina@kopsala.app","password":"correct horse battery"}'
+--   curl -H "Authorization: Bearer THE_TOKEN" localhost:8080/report
+--   curl -X POST -H "Authorization: Bearer THE_TOKEN" localhost:8080/report/save
+--   curl -X POST -H "Authorization: Bearer THE_TOKEN" localhost:8080/logout
+
+bring web
+bring db
+bring passwords
+bring sessions
+permit read "data"
+permit write "data"
+permit write "reports"
+
+type Signup
+  email: text
+  password: text
+
+type Account
+  email: text
+  password: text
+
+type Session
+  token: text
+  email: text
+
+type Student
+  name: text
+  score: number where 0..100
+
+type SavedReport
+  email: text
+  path: text
+
+type ReportCard
+  email: text
+  average: number
+  passed: number
+  report: text
+
+--- Turns a score from 0 to 100 into a grade.
+--- example: grade(80) == "A"
+--- example: grade(0) == "Fail"
+--- example: grade(100) == "A"
+fn grade(score: number where 0..100) -> text
+  return when
+    score >= 70 -> "A"
+    score >= 50 -> "Pass"
+    else -> "Fail"
+
+--- Takes a fee payment. One payment is from 1 USD to 5000 USD.
+--- example: pay_fees(500 USD, 200 USD) == 300 USD
+fn pay_fees(owed: USD, paid: USD where 1 USD..5000 USD) -> USD
+  require paid <= owed
+  ensure result >= 0 USD
+  return owed - paid
+
+--- Whether the classroom is comfortable. The sensor reads -10 to 50 degrees.
+--- example: comfortable(22) == true
+fn comfortable(degrees: number where -10..50) -> true/false
+  return degrees >= 18 and degrees <= 26
+
+fn setup()
+  fails DatabaseFailed
+  accounts = try change("data/kopsala.db", "create table if not exists accounts (email text primary key, password text)")
+  sessions = try change("data/kopsala.db", "create table if not exists sessions (token text primary key, email text not null)")
+
+--- Looks up a raw Bearer token. Missing when it isn't a signed-in session.
+fn email_for(key: text) -> maybe text
+  fails DatabaseFailed, Invalid
+  lookup = record token = hash key
+  matches = try query("data/kopsala.db", "select token, email from sessions where token = :token", lookup) as list of Session
+  when
+    count of matches == 0 -> return missing
+  session = matches at 1
+  return found session.email
+
+--- Who is signed in for this Bearer token, or missing when it is absent or unknown.
+fn who(key: maybe text) -> maybe text
+  fails DatabaseFailed, Invalid
+  when key
+    found token -> return try email_for(token)
+    missing -> return missing
+
+fn class_students() -> list of Student
+  amina = Student name = "Amina", score = 80
+  omar = Student name = "Omar", score = 64
+  john = Student name = "John", score = 45
+  return list amina, omar, john
+
+fn report_text() -> text
+  students = class_students()
+  var passed = 0
+  var mark = ""
+  var lines = "Kopsala report card\n-------------------\n"
+  for student in students
+    set mark = grade(student.score)
+    set lines = "{lines}{student.name}: {student.score} ({mark})\n"
+    when
+      mark != "Fail" -> set passed = passed + 1
+  total = sum score of students
+  average = total / 3
+  set lines = "{lines}-------------------\n"
+  set lines = "{lines}Class average: {average}\n"
+  set lines = "{lines}Passed: {passed} of 3\n"
+  set lines = "{lines}Fees left for Amina: {pay_fees(500 USD, 200 USD)}\n"
+  set lines = "{lines}Classroom comfortable: {comfortable(22)}\n"
+  return lines
+
+setup()
+  on DatabaseFailed -> say "Couldn't open the database."
+
+say "Kopsala report card is open."
+
+route GET "/health"
+  respond 200, "ok"
+
+route POST "/signup"
+  form = request.body as Signup
+    on Invalid -> respond 400, "Send an email and a password."
+  when
+    length of form.password < 12 -> respond 400, "Use a password of at least 12 letters."
+  account = record email = form.email, password = hash_password(form.password)
+  added = change("data/kopsala.db", "insert into accounts (email, password) values (:email, :password)", account)
+    on DatabaseFailed -> respond 409, "That email already has an account."
+  respond 201, "Welcome."
+
+route POST "/login"
+  form = request.body as Signup
+    on Invalid -> respond 400, "Send an email and a password."
+  matches = query("data/kopsala.db", "select email, password from accounts where email = :email", form) as list of Account
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid -> respond 500, "The accounts table isn't what this route expects."
+  when
+    count of matches == 0 -> respond 401, "That email and password don't match."
+  account = matches at 1
+  when
+    not check_password(form.password, account.password) -> respond 401, "That email and password don't match."
+  token = issue_token()
+  session = record token = hash token, email = account.email
+  saved = change("data/kopsala.db", "insert into sessions (token, email) values (:token, :email)", session)
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+  respond 200, record token = token
+
+fn sign_out(key: text) -> text
+  fails DatabaseFailed
+  lookup = record token = hash key
+  removed = try change("data/kopsala.db", "delete from sessions where token = :token", lookup)
+  return "Signed out."
+
+fn saved_report(email: text) -> SavedReport
+  fails CantWrite
+  write_file("reports/report-card.txt", report_text())
+    on CantWrite -> fail CantWrite
+  return SavedReport email = email, path = "reports/report-card.txt"
+
+fn report_for(email: text) -> ReportCard
+  students = class_students()
+  return ReportCard email = email, average = (sum score of students) / 3, passed = count of students where score >= 50, report = report_text()
+
+route POST "/logout"
+  token = bearer of request
+  var key_text = ""
+  when token
+    found key -> set key_text = key
+    missing -> respond 401, "Send Authorization: Bearer …"
+  message = sign_out(key_text)
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+  respond 200, message
+
+route GET "/me"
+  person = who(bearer of request)
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid -> respond 500, "The sessions table isn't what this route expects."
+  when person
+    found email -> respond 200, record email = email
+    missing -> respond 401, "Send Authorization: Bearer …"
+
+route GET "/report"
+  person = who(bearer of request)
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid -> respond 500, "The sessions table isn't what this route expects."
+  when person
+    found email -> respond 200, report_for(email)
+    missing -> respond 401, "Send Authorization: Bearer …"
+
+route POST "/report/save"
+  person = who(bearer of request)
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid -> respond 500, "The sessions table isn't what this route expects."
+  var who_email = ""
+  when person
+    found email -> set who_email = email
+    missing -> respond 401, "Send Authorization: Bearer …"
+  saved = saved_report(who_email)
+    on CantWrite -> respond 503, "Couldn't save the report card."
+  respond 200, saved
