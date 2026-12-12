@@ -798,7 +798,7 @@ bring "shared/money.quill"
 - A file brought twice, directly or through other files, is read once. Files that bring each other in a circle are a mistake.
 - A function or type name written in two different files is a mistake, and so is a route with the same method and path.
 - A problem in a brought file is reported with that file's name and line.
-- `web`, `db`, `ai`, `http`, `math` and `passwords` name Quill's modules. `bring web` brings the module, not a file. The functions a module gives, like `fetch` (§8.15) and `query` (§8.18), exist only in a program that brings it; elsewhere their names are free for values and functions.
+- `web`, `db`, `ai`, `http`, `math`, `passwords` and `sessions` name Quill's modules. `bring web` brings the module, not a file. The functions a module gives, like `fetch` (§8.15) and `query` (§8.18), exist only in a program that brings it; elsewhere their names are free for values and functions.
 
 ### 8.13 Permits, files and settings
 
@@ -928,15 +928,17 @@ unpaid = query("data/shop.db", "select name, paid from bookings where paid = :pa
 
 | Function | Does | Gives back | Permit |
 |---|---|---|---|
-| `query(file: text, sql: text, values: record)` | runs one SQL statement that only reads | the rows as JSON text: an array with one object per row, a field per column | `permit read` |
-| `change(file: text, sql: text, values: record)` | runs one SQL statement that changes the database or its tables | how many rows it changed, a number | `permit write` |
+| `query(target: text, sql: text, values: record)` | runs one SQL statement that only reads | the rows as JSON text: an array with one object per row, a field per column | path: `permit read`; Postgres URL: `permit net` |
+| `change(target: text, sql: text, values: record)` | runs one SQL statement that changes the database or its tables | how many rows it changed, a number | path: `permit write`; Postgres URL: `permit net` |
 
-- Each needs `bring db` (§8.12) and a permit (§8.13) covering `file`, a SQLite database file counted from the program's folder. `change` makes the file, and its folders, when they don't exist. Each call opens the file and closes it again.
-- `values` is a record. Each `:NAME` in the SQL is filled with the field `NAME` of `values`, bound by SQLite and never written into the SQL text. Fields the SQL doesn't name are ignored. `values` may be left out when the SQL has no `:NAME`. A `?`, `@NAME` or `$NAME` placeholder is a mistake.
-- Values are stored as: text as text; a whole number as an integer; any other number, and money, as exact text (`"0.10"`, `"1500.50"`, money with every digit of its smallest unit); `true`/`false` as `1`/`0`; `missing` as `null`; a `found` value as its value. A list or record is a mistake.
-- Rows are read as: an integer as a JSON number; a real as a JSON number; text as a JSON string; `null` as `null`; `1` and `0` in a column whose declared type contains `bool` as `true` and `false`. Binary data is a mistake. Read the text with `as` (§8.14), which reads money and numbers from exact text, so `query(...) as list of Booking` checks every row.
-- Both fail with `DatabaseFailed` for what a correct program can meet while it runs: the file doesn't exist (for `query`) or can't be opened, made or written; it is locked by another connection for more than 5 seconds; it isn't a database or is damaged; a row breaks a constraint of the table, such as `primary key`, `unique`, `not null` or `check`.
-- These stop the program (§10.2) with SQLite's own words: SQL that SQLite can't prepare (a syntax error, a table or column that doesn't exist), more than one statement, empty SQL, `query` given SQL that changes the database, a `:NAME` with no field in `values`, `values` that aren't a record, and a value that can't be stored. `values` written in the call whose kind isn't a record is found before running.
+- Each needs `bring db` (§8.12). The first argument is where the data lives: a path counted from the program's folder uses **SQLite**; a URL that starts with `postgres://` or `postgresql://` (case of the scheme ignored) uses **PostgreSQL**. Each call opens the target and closes it again.
+- **SQLite.** A path needs `permit read` for `query` and `permit write` for `change` (§8.13). `change` makes the file, and its folders, when they don't exist.
+- **PostgreSQL.** The URL's host needs `permit net`. When the URL is read with `env` (§8.13), that setting needs `permit env`. A literal URL in the call is checked for `permit net` before running. `sslmode=disable` selects no TLS; otherwise Quill prefers TLS and falls back when the mode allows.
+- `values` is a record. Each `:NAME` in the SQL is filled with the field `NAME` of `values`, bound by the database and never written into the SQL text. Fields the SQL doesn't name are ignored. `values` may be left out when the SQL has no `:NAME`. A `?`, `@NAME` or `$NAME` placeholder is a mistake. For PostgreSQL, Quill rewrites each `:NAME` to a positional parameter before sending the SQL.
+- Values are stored as: text as text; a whole number as an integer; any other number, and money, as exact text (`"0.10"`, `"1500.50"`, money with every digit of its smallest unit); `true`/`false` as a boolean (SQLite stores `1`/`0`); `missing` as `null`; a `found` value as its value. A list or record is a mistake.
+- Rows are read as: an integer as a JSON number; a real as a JSON number; text as a JSON string; `null` as `null`; a boolean as `true`/`false` (SQLite: `1` and `0` in a column whose declared type contains `bool`); a PostgreSQL `numeric` as exact text. Binary data is a mistake. Read the text with `as` (§8.14), which reads money and numbers from exact text, so `query(...) as list of Booking` checks every row.
+- Both fail with `DatabaseFailed` for what a correct program can meet while it runs: the file doesn't exist (for SQLite `query`) or can't be opened, made or written; a PostgreSQL server can't be reached or refuses the connection; a lock or conflict lasts too long; the store isn't a database or is damaged; a row breaks a constraint of the table, such as `primary key`, `unique`, `not null` or `check`.
+- These stop the program (§10.2) with the database's own words: SQL that can't be prepared (a syntax error, a table or column that doesn't exist), more than one statement, empty SQL, `query` given SQL that changes the database, a `:NAME` with no field in `values`, `values` that aren't a record, a value that can't be stored, and a PostgreSQL URL that isn't valid. `values` written in the call whose kind isn't a record is found before running.
 - `query` and `change` exist only in a program that brings `db`. Elsewhere they are ordinary names.
 
 ### 8.19 Dates and times
@@ -995,6 +997,17 @@ UNIT = second(s) | minute(s) | hour(s) | day(s) | week(s) | month(s) | year(s)
 - Each needs `bring passwords` (§8.12). They exist only in a program that brings `passwords`.
 - `hash_password` uses Argon2id, version 19, with 19 456 KiB of memory, 2 passes and 1 lane, and a new random 16-byte salt for each call. The text is in the PHC string format, like `$argon2id$v=19$m=19456,t=2,p=1$SALT$HASH`, and never holds the password. The same password gives different text on each call.
 - `check_password` reads the settings from `stored`, so it also checks text made with other Argon2 settings. `stored` that isn't Argon2 text in the PHC format stops the program (§10.2), with a problem that doesn't repeat `stored`. The comparison takes the same time however much of the password is right.
+
+### 8.22 Sessions: `bring sessions`
+
+| Form | Gives |
+|---|---|
+| `issue_token()` | text: 64 lowercase hex letters from 32 random bytes |
+| `bearer of request` | `maybe text`: the token after `Authorization: Bearer `, or `missing` |
+
+- Each needs `bring sessions` (§8.12). They exist only in a program that brings `sessions`.
+- `issue_token` reads from the host's random source. Each call is different. Store `hash` of the token (§5.2.2), not the token itself.
+- `bearer of request` needs the request a route gets (§8.17). The header name is read as `authorization` (§8.17). A header that is absent, empty after `Bearer `, contains spaces in the token, or does not start with `Bearer ` (with a space) is `missing`. `bearer` is a word only before `of`, so it stays free as a name.
 
 ## 9. Tests: `check` and doc examples
 

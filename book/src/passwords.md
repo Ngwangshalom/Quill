@@ -165,6 +165,8 @@ Give it the text hash_password made, like check_password(typed, user.password).
 
 **Saying the password.** `say form.password` in a route writes it into the server's log, where anyone who reads the log can see it. Never `say` a password, and never send one back in a `respond`.
 
+After a good sign-in, give the client a token with [Staying Signed In](sessions.md) so later requests do not send the password again.
+
 ## Try it
 
 1. Hash your own made-up password twice, and `say` both. Check that they're different, and that `check_password` accepts both.

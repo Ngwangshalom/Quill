@@ -133,6 +133,7 @@
     ("\\b\\(\\(?:starts\\|ends\\)[ \t]+with\\)\\b" 1 'quill-text)
     ("\\b\\(get\\|sum\\|with\\)\\b" . 'quill-ask)
     ("\\b\\(count\\)[ \t]+of\\b" 1 'quill-ask)
+    ("\\b\\(bearer\\)[ \t]+of\\b" 1 'quill-ask)
     ("\\b\\(average\\)[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]+of\\b" 1 'quill-ask)
     ("\\b\\(sorted\\)[ \t]+by\\b" 1 'quill-ask)
     ("\\b\\(fn\\|return\\)\\b" . 'quill-fn)

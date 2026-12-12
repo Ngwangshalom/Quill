@@ -15,6 +15,7 @@ syn keyword quillOf of
 syn keyword quillAt at
 syn keyword quillAsk get sum with
 syn match quillAsk "\<count\ze\s\+of\>"
+syn match quillAsk "\<bearer\ze\s\+of\>"
 syn match quillAsk "\<average\ze\s\+\h\w*\s\+of\>"
 syn match quillAsk "\<sorted\ze\s\+by\>"
 syn match quillText "\<\(trim\|uppercase\|lowercase\|join\|replace\)\ze[ \t]\+[A-Za-z_\"0-9]"

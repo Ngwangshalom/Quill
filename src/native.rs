@@ -178,25 +178,27 @@ pub const NATIVES: &[Native] = &[
     Native {
         name: "query",
         params: &[
-            ("file", Kind::Text),
+            ("target", Kind::Text),
             ("sql", Kind::Text),
             ("values", Kind::Any),
         ],
         result: Some(Kind::Text),
         fails: &[crate::database::FAILED],
-        guard: Some((Permission::Read, 0)),
+        // Path → permit read; postgres URL → permit net. Checked in call and the checker.
+        guard: None,
         module: Some("db"),
     },
     Native {
         name: "change",
         params: &[
-            ("file", Kind::Text),
+            ("target", Kind::Text),
             ("sql", Kind::Text),
             ("values", Kind::Any),
         ],
         result: Some(Kind::Number),
         fails: &[crate::database::FAILED],
-        guard: Some((Permission::Write, 0)),
+        // Path → permit write; postgres URL → permit net. Checked in call and the checker.
+        guard: None,
         module: Some("db"),
     },
     Native {
@@ -214,6 +216,14 @@ pub const NATIVES: &[Native] = &[
         fails: &[],
         guard: None,
         module: Some("passwords"),
+    },
+    Native {
+        name: "issue_token",
+        params: &[],
+        result: Some(Kind::Text),
+        fails: &[],
+        guard: None,
+        module: Some("sessions"),
     },
     Native {
         name: "json",
@@ -500,6 +510,7 @@ pub fn call(index: usize, args: Vec<Value>, permits: &Permits) -> Result<Outcome
         }
         "check_password" => crate::passwords::check(&text(0)?, &text(1)?)
             .map(|same| Outcome::Value(Value::Bool(same))),
+        "issue_token" => Ok(Outcome::Value(Value::Text(crate::sessions::issue_token()))),
         "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan2" | "radians" => {
             let number = |at: usize| match args.get(at) {
                 Some(Value::Number(number)) => Ok(*number),
@@ -518,13 +529,46 @@ pub fn call(index: usize, args: Vec<Value>, permits: &Permits) -> Result<Outcome
                 .map(|value| Outcome::Value(Value::Number(value)))
         }
         "query" | "change" => {
-            let file = place(permits, &text(0)?);
+            let target = text(0)?;
             let sql = text(1)?;
             let values = args.get(2).unwrap_or(&Value::Missing);
-            let done = if native.name == "query" {
-                crate::database::query(&file, &sql, values).map(Value::Text)
+            if crate::database::is_postgres(&target) {
+                if !permits.allows(Permission::Net, &target) {
+                    return Err(format!(
+                        "{} can't reach {}, because the program has no permit for it.\n\
+                         A program touches only what its permits allow. If it should, add this \
+                         at the top of the program: {}",
+                        native.name,
+                        host_of(&target),
+                        permit_for(Permission::Net, &target)
+                    ));
+                }
             } else {
-                crate::database::change(&file, &sql, values)
+                let access = if native.name == "query" {
+                    Permission::Read
+                } else {
+                    Permission::Write
+                };
+                if !permits.allows(access, &target) {
+                    return Err(format!(
+                        "{} can't {} {target}, because the program has no permit for it.\n\
+                         A program touches only what its permits allow. If it should, add this \
+                         at the top of the program: {}",
+                        native.name,
+                        verb(access),
+                        permit_for(access, &target)
+                    ));
+                }
+            }
+            let path_or_url = if crate::database::is_postgres(&target) {
+                target.clone()
+            } else {
+                place(permits, &target).to_string_lossy().into_owned()
+            };
+            let done = if native.name == "query" {
+                crate::database::query(&path_or_url, &sql, values).map(Value::Text)
+            } else {
+                crate::database::change(&path_or_url, &sql, values)
                     .map(|count| Value::Number(crate::decimal::Decimal::from_int(count as i128)))
             };
             match done {

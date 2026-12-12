@@ -531,6 +531,9 @@ impl Describer<'_> {
             ExprKind::GetWith { .. } => format!("records and the data embedded in them, {kind}"),
             ExprKind::Where { .. } => format!("the records whose condition is true, {kind}"),
             ExprKind::Count { .. } => format!("how many items the list has, {kind}"),
+            ExprKind::Bearer { .. } => {
+                format!("the Bearer token on the request, or missing, {kind}")
+            }
             ExprKind::Average { .. } => format!("the average of one field, {kind}"),
             ExprKind::Sorted { highest: true, .. } => {
                 format!("the records in order, highest first, {kind}")

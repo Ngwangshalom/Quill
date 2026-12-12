@@ -18,7 +18,7 @@
 
 ---
 
-> ⚠️ **Quill is in early development.** The design is being written down, and the interpreter already runs a lot of it: values, exact arithmetic and money, `when`, loops, lists, records and types, functions, `maybe`, failures, contracts, tests, JSON, web requests and services, AI models, a SQLite database, and dates and times. Nothing here is ready for production yet. If you care about how a language should feel, this is the best moment to help shape it.
+> ⚠️ **Quill is in early development.** The design is being written down, and the interpreter already runs a lot of it: values, exact arithmetic and money, `when`, loops, lists, records and types, functions, `maybe`, failures, contracts, tests, JSON, web requests and services, AI models, SQLite and PostgreSQL databases, and dates and times. Nothing here is ready for production yet. If you care about how a language should feel, this is the best moment to help shape it.
 
 ## Why Quill?
 
@@ -26,7 +26,7 @@ Quill is a programming language where intent is clear, failures are explicit, an
 
 The syntax stays human-readable. `when`, `found`, `missing`, `fails`, `on`, and `check` are the words that give Quill its voice.
 
-Quill can call web services and ask AI models, each behind a `permit`, serve its own routes with `bring web`, and keep its data in a SQLite database with `bring db`. That is the path to a service you can deploy.
+Quill can call web services and ask AI models, each behind a `permit`, serve its own routes with `bring web`, and keep its data with `bring db` (a SQLite file, or PostgreSQL behind the same `query` / `change` words). That is the path to a service you can deploy.
 
 What works now:
 
@@ -36,9 +36,10 @@ What works now:
 - **Text tools read like English.** `trim name`, `uppercase code`, `length of name`, `email contains "@"`, `code starts with "INV"`, `replace "-" with " " in code`, `split line by ","`, and `join names with ", "`.
 - **Chance tools for draws and tokens.** `random 1..1000` draws a whole number, `pick from names` chooses one item, `hash secret` is SHA-256 as hex, and `seed 42` makes the draws the same every run so checks can use them.
 - **Nothing is missing by surprise.** There is no `null`. A `maybe` says the value might be missing, and both cases have to be handled.
-- **Data that lasts.** `bring db` keeps rows in a SQLite file built into Quill. `change(file, "insert ... values (:name, :fee)", booking)` saves a record, values never pasted into the SQL, and `query(...) as list of Booking` reads rows back and checks each one against the type. A busy file or a duplicate key is `DatabaseFailed`, which has to be handled.
+- **Data that lasts.** `bring db` keeps rows in a SQLite file, or in PostgreSQL when the first argument is a `postgres://` URL. `change(target, "insert ... values (:name, :fee)", booking)` saves a record, values never pasted into the SQL, and `query(...) as list of Booking` reads rows back and checks each one against the type. A busy store or a duplicate key is `DatabaseFailed`, which has to be handled.
 - **Dates and times that know where they are.** `today`, `now in "Asia/Dubai"`, `time "2026-12-05 20:00" in "Asia/Dubai"`, `show - 2 hours`, `today + 1 month`, and `days between today and show.date`. Every time zone is built in, and `QUILL_NOW` fixes the clock for tests.
 - **Passwords kept safe.** `bring passwords` adds `hash_password`, which stores Argon2id with a fresh salt instead of the password, and `check_password` for signing in.
+- **Sign-in that lasts.** `bring sessions` adds `issue_token()` and `bearer of request`, so a route can give a token once and read `Authorization: Bearer …` later. Store `hash token`, never the raw token.
 - **Square roots and angles.** `bring math` adds `sqrt`, `sin`, `cos`, `atan2` and `radians`, for things like the kilometres between two map pins.
 - **Ask a model, and trust the answer.** `ask "Rate this review: {text}" as Review` asks Claude, or any OpenAI-compatible model, and checks the answer against every rule of `Review`. A model that fails or breaks the rules is a failure the program handles.
 - **Call other services.** `bring http`, then `fetch(url)` or `post(url, json(order))`. The host needs a `permit net`, and `NetworkDown` has to be handled.
@@ -356,7 +357,7 @@ route POST "/bookings"
   respond 201, booking
 ```
 
-The bookings live in a SQLite file next to the program, built into Quill. Values reach the SQL only through `:venue`-style names, never pasted into it, and every row read back is checked against `Booking`. The book's chapter [Putting It Online](https://ngwangshalom.github.io/Quill/online.html) takes a service like this to a hosting service, your own server, or Docker.
+The bookings live in a SQLite file next to the program (or in PostgreSQL when you pass a `postgres://` URL instead). Values reach the SQL only through `:venue`-style names, never pasted into it, and every row read back is checked against `Booking`. The book's chapter [Putting It Online](https://ngwangshalom.github.io/Quill/online.html) takes a service like this to a hosting service, your own server, or Docker.
 
 ## Errors that teach
 
@@ -453,7 +454,9 @@ Quill is for backend engineering, financial software, automation, reliable busin
 - [x] `web` module: HTTP server and routing (`bring web`, `route`, `respond`, `allow origin`)
 - [x] Services split into folders, with routes in brought files
 - [x] `db` module: SQLite, built in (`bring db`, `query`, `change`)
-- [ ] `db` module: PostgreSQL
+- [x] `db` module: PostgreSQL (same `query` / `change`, URL target + `permit net`)
+- [x] Passwords (`bring passwords`, `hash_password`, `check_password`)
+- [x] Sessions (`bring sessions`, `issue_token`, `bearer of request`)
 - [x] Dates and times with time zones built in (`today`, `now in "Asia/Dubai"`, `+ 3 days`, `days between`)
 - [x] `math` module: square roots and angles (`sqrt`, `sin`, `cos`, `atan2`, `radians`)
 - [x] AI module: type-checked model calls (`ask ... as Review`), Claude and OpenAI-compatible

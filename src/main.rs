@@ -166,8 +166,9 @@ bring http talks to web services. The host needs a permit:
     on NetworkDown -> say \"offline\"
   say answer.status
 
-bring db keeps data in a SQLite file. :name in the SQL is filled from a record,
-and as checks the rows against a type:
+bring db keeps data in a SQLite file, or in PostgreSQL when the first argument is a
+postgres:// URL. :name in the SQL is filled from a record, and as checks the rows
+against a type:
 
   bring db
   permit read \"data\"
@@ -177,6 +178,7 @@ and as checks the rows against a type:
   rows = query(\"data/shop.db\", \"select venue from bookings\") as list of Booking
     on DatabaseFailed -> say \"the database is busy\"
     on Invalid -> say \"a row that isn't a Booking\"
+  -- PostgreSQL: permit net for the host; permit env when the URL comes from env
 
 as reads JSON text as a kind, and json writes a value as JSON:
 
@@ -217,6 +219,16 @@ password, and check a sign-in with check_password(password, stored):
   bring passwords
   stored = hash_password(\"correct horse\")
   say check_password(\"correct horse\", stored)   -- true
+
+bring sessions keeps someone signed in. issue_token() makes a token to send
+once; store hash token. bearer of request is the Bearer token, or missing:
+
+  bring sessions
+  token = issue_token()
+  -- inside a route:
+  when bearer of request
+    found key -> say key
+    missing -> respond 401, \"Send Authorization: Bearer …\"
 
 bring math adds sqrt, sin, cos, tan, asin, acos, atan2 and radians:
 

@@ -124,6 +124,8 @@ pub enum Op {
         name: usize,
         highest: bool,
     },
+    /// Pop the request record and push `found` token or `missing` from Authorization: Bearer.
+    Bearer,
     /// Pop a new value and a record, and push the record with that field replaced.
     /// The constant is the field's name as text.
     SetField(usize),
@@ -646,6 +648,10 @@ impl Compiler {
             ExprKind::Count { list, .. } => {
                 self.expression(list)?;
                 self.emit(Op::Length, span);
+            }
+            ExprKind::Bearer { request, .. } => {
+                self.expression(request)?;
+                self.emit(Op::Bearer, span);
             }
             ExprKind::Tool {
                 tool, value, args, ..

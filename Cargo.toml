@@ -13,16 +13,30 @@ path = "src/main.rs"
 
 [features]
 default = ["host"]
-# Files, the network, SQLite, and the web server. The browser playground
-# builds without this, so it can run in WebAssembly.
-host = ["dep:rusqlite", "dep:tiny_http", "dep:ureq"]
+# Files, the network, SQLite, PostgreSQL, and the web server. The browser
+# playground builds without this, so it can run in WebAssembly.
+host = [
+    "dep:rusqlite",
+    "dep:postgres",
+    "dep:postgres-native-tls",
+    "dep:native-tls",
+    "dep:bytes",
+    "dep:rust_decimal",
+    "dep:tiny_http",
+    "dep:ureq",
+]
 
 [dependencies]
 argon2 = { version = "0.5", features = ["std"] }
+bytes = { version = "1", optional = true }
 dialoguer = { version = "0.12.0", default-features = false }
 jiff = { version = "1.1.0", default-features = false, features = ["std", "tzdb-bundle-always", "tz-system"] }
+native-tls = { version = "0.2", optional = true }
+postgres = { version = "0.19", optional = true }
+postgres-native-tls = { version = "0.5", optional = true }
 rand = "0.8"
 rusqlite = { version = "0.32", features = ["bundled", "column_decltype"], optional = true }
+rust_decimal = { version = "1", default-features = false, features = ["std", "db-postgres"], optional = true }
 serde_json = { version = "1.0.154", features = ["arbitrary_precision", "preserve_order"] }
 sha2 = "0.10"
 tiny_http = { version = "0.12", optional = true }

@@ -725,6 +725,13 @@ pub enum ExprKind {
         of_span: Span,
         list: Box<Expr>,
     },
+    /// `bearer of request`: the token after `Authorization: Bearer …`, or `missing`.
+    /// `bearer` is a word only before `of`, so it stays free as a name. Needs `bring sessions`.
+    Bearer {
+        of_span: Span,
+        request: Box<Expr>,
+        word_span: Span,
+    },
     /// `average fee of roster`. A missing amount is left out. `average` is a word only
     /// before a field and `of`, so it stays free as a name.
     Average {
@@ -981,6 +988,7 @@ impl Expr {
             | ExprKind::Count { list, .. }
             | ExprKind::Average { list, .. }
             | ExprKind::Sorted { list, .. } => list.collect_names(names),
+            ExprKind::Bearer { request, .. } => request.collect_names(names),
             ExprKind::Tool { value, args, .. } => {
                 if let ExprKind::Tool {
                     tool: TextTool::Replace,
@@ -1193,6 +1201,7 @@ impl fmt::Display for Expr {
                 list, condition, ..
             } => write!(f, "{list} where {condition}"),
             ExprKind::Count { list, .. } => write!(f, "count of {list}"),
+            ExprKind::Bearer { request, .. } => write!(f, "bearer of {request}"),
             ExprKind::Average { field, list, .. } => write!(f, "average {field} of {list}"),
             ExprKind::Sorted {
                 list,
@@ -3632,6 +3641,32 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// `bearer of request`: the token after Authorization: Bearer, or missing.
+    fn bearer_expr(&mut self) -> Result<Expr, Diagnostic> {
+        let keyword = self.advance().clone();
+        let of_token = self.advance().clone();
+        if !starts_value(&self.peek().kind) {
+            return Err(Diagnostic::new(
+                of_token.span(),
+                format!(
+                    "bearer of needs the request after it, but found {}.\n\
+                     bearer of request is the token after Authorization: Bearer.",
+                    describe(&self.peek().kind)
+                ),
+            )
+            .suggest("bearer of request"));
+        }
+        let request = self.unary()?;
+        Ok(Expr {
+            span: cover(keyword.span(), request.span),
+            kind: ExprKind::Bearer {
+                of_span: of_token.span(),
+                request: Box::new(request),
+                word_span: keyword.span(),
+            },
+        })
+    }
+
     /// `random 1..100`: a whole number from low through high.
     fn random_expr(&mut self) -> Result<Expr, Diagnostic> {
         let keyword = self.advance().clone();
@@ -4186,6 +4221,11 @@ impl<'a> Parser<'a> {
                 if name == "count" && self.peek_at(1).kind == TokenKind::Of =>
             {
                 return self.count_expr();
+            }
+            TokenKind::Identifier(name)
+                if name == "bearer" && self.peek_at(1).kind == TokenKind::Of =>
+            {
+                return self.bearer_expr();
             }
             TokenKind::Identifier(name)
                 if name == "average"
@@ -5653,6 +5693,7 @@ fn contains_record_expr(expr: &Expr) -> bool {
         | ExprKind::Count { list, .. }
         | ExprKind::Average { list, .. }
         | ExprKind::Sorted { list, .. } => contains_record_expr(list),
+        ExprKind::Bearer { request, .. } => contains_record_expr(request),
         ExprKind::Tool { value, args, .. } => {
             contains_record_expr(value) || args.iter().any(contains_record_expr)
         }

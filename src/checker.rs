@@ -2371,6 +2371,54 @@ impl<'a> Checker<'a> {
             }
             return;
         }
+        if name == "query" || name == "change" {
+            let access = if name == "query" {
+                Permission::Read
+            } else {
+                Permission::Write
+            };
+            let Some(arg) = args.first() else {
+                return;
+            };
+            match &arg.kind {
+                ExprKind::Text(target) if crate::database::is_postgres(target) => {
+                    if self.permits.allows(Permission::Net, target) {
+                        return;
+                    }
+                    self.problems.push(
+                        Diagnostic::new(
+                            arg.span,
+                            format!(
+                                "{name} can't reach {}, because the program has no permit for it.\n\
+                                 A program touches only what its permits allow. If it should, add this \
+                                 at the top of the program.",
+                                native::host_of(target)
+                            ),
+                        )
+                        .suggest(native::permit_for(Permission::Net, target)),
+                    );
+                }
+                ExprKind::Text(target) => {
+                    if self.permits.allows(access, target) {
+                        return;
+                    }
+                    self.problems.push(
+                        Diagnostic::new(
+                            arg.span,
+                            format!(
+                                "{name} can't {} {target}, because the program has no permit for it.\n\
+                                 A program touches only what its permits allow. If it should, add this \
+                                 at the top of the program.",
+                                native::verb(access)
+                            ),
+                        )
+                        .suggest(native::permit_for(access, target)),
+                    );
+                }
+                _ => {}
+            }
+            return;
+        }
         let Some((access, at)) = native.guard else {
             return;
         };
@@ -2832,6 +2880,11 @@ impl<'a> Checker<'a> {
                 source,
             } => self.gather_kind(field, *field_span, nested, *nested_span, source, context),
             ExprKind::Count { list, .. } => self.count_kind(list, context),
+            ExprKind::Bearer {
+                request,
+                word_span,
+                ..
+            } => self.bearer_kind(request, *word_span, context),
             ExprKind::Average {
                 field,
                 field_span,
@@ -3430,6 +3483,38 @@ impl<'a> Checker<'a> {
     }
 
     /// `count of roster`: a number.
+    fn bearer_kind(&mut self, request: &Expr, word_span: Span, context: &Context) -> Kind {
+        if !self.modules.iter().any(|module| module == "sessions") {
+            self.problems.push(
+                Diagnostic::new(
+                    word_span,
+                    "bearer of is part of Quill's sessions module, which this program doesn't bring.\n\
+                     Add bring sessions at the top, so a reader sees that the program keeps people signed in.",
+                )
+                .suggest("bring sessions"),
+            );
+            let _ = self.infer(request, context);
+            return Kind::Maybe(Box::new(Kind::Text));
+        }
+        let kind = self.infer(request, context);
+        let is_request = match &kind {
+            Kind::Record(fields) => fields.iter().any(|field| field.name == "headers"),
+            Kind::Unknown => true,
+            _ => false,
+        };
+        if !is_request {
+            self.problems.push(Diagnostic::new(
+                request.span,
+                format!(
+                    "bearer of needs the request a route gets, but {request} is {}.\n\
+                     Write bearer of request inside a route.",
+                    kind.name()
+                ),
+            ));
+        }
+        Kind::Maybe(Box::new(Kind::Text))
+    }
+
     fn count_kind(&mut self, list: &Expr, context: &Context) -> Kind {
         let kind = self.infer(list, context);
         match kind {
@@ -4701,6 +4786,15 @@ fn replace(expr: &Expr, span: Span, with: &Expr) -> Expr {
             of_span: *of_span,
             list: swap(list),
         },
+        ExprKind::Bearer {
+            of_span,
+            request,
+            word_span,
+        } => ExprKind::Bearer {
+            of_span: *of_span,
+            request: swap(request),
+            word_span: *word_span,
+        },
         ExprKind::Average {
             field,
             field_span,
@@ -5737,5 +5831,54 @@ say count
         assert!(found
             .message
             .contains("Move this example directly above fn double"));
+    }
+
+    #[test]
+    fn postgres_url_needs_net_permit() {
+        let found = problem(
+            "bring db\nx = query(\"postgres://db.example.com/app\", \"select 1\")\n  on DatabaseFailed -> \"\"\n",
+        );
+        assert!(
+            found.message.contains("can't reach db.example.com"),
+            "{}",
+            found.message
+        );
+        assert_eq!(
+            found.suggestion.as_deref(),
+            Some("permit net \"db.example.com\"")
+        );
+        assert!(problems(
+            "bring db\npermit net \"db.example.com\"\nx = query(\"postgres://db.example.com/app\", \"select 1\")\n  on DatabaseFailed -> \"\"\n"
+        )
+        .is_empty());
+        assert!(problems(
+            "bring db\npermit read \"data\"\npermit write \"data\"\nx = query(\"data/shop.db\", \"select 1\")\n  on DatabaseFailed -> \"\"\n"
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn sessions_need_the_module() {
+        assert!(problem("token = issue_token()\n")
+            .message
+            .starts_with("issue_token is part of Quill's sessions module"));
+        assert!(problem("key = bearer of \"no\"\n")
+            .message
+            .starts_with("bearer of is part of Quill's sessions module"));
+        assert!(problems("bring sessions\ntoken = issue_token()\n").is_empty());
+    }
+
+    #[test]
+    fn bearer_needs_the_request() {
+        let found = problem("bring sessions\nkey = bearer of \"no\"\n");
+        assert!(
+            found.message.contains("needs the request a route gets"),
+            "{}",
+            found.message
+        );
+        assert!(problems(
+            "bring web\nbring sessions\nroute GET \"/me\"\n  when bearer of request\n    found key -> respond 200, key\n    missing -> respond 401, \"no\"\n"
+        )
+        .is_empty());
     }
 }

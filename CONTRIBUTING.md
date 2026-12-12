@@ -48,7 +48,7 @@ source (.quill) → lexer → parser → checker → compiler → VM
 | `src/vm.rs` | Runs the bytecode |
 | `src/value.rs` | The values programs work with at runtime |
 | `src/native.rs` | Quill's own functions (`read_file`, `fetch`, `query`, ...) and the permits that guard them |
-| `src/database.rs` | `bring db`: SQLite, built in through `rusqlite`, with values bound by `:name` |
+| `src/database.rs` | `bring db`: SQLite (`rusqlite`) and PostgreSQL (`postgres`), same `query` / `change`, values bound by `:name` |
 | `src/diagnostic.rs` | The shared error type and the README-style error format |
 | `src/explain.rs` | `quill explain` |
 | `editors/` | How editors know `.quill` files: Quill's colors, the feather, and `quill lsp` for underlines. Cursor and VS Code live in `editors/vscode` and are copied in the first time Quill runs. Each kind of word has its own color. When the language gains a function, keyword, operator, or other word, update the grammar and colors there, and in the Vim, Emacs, and Sublime files, in the same change. Use the reserved color from the book. Color a word only once the language actually has it |

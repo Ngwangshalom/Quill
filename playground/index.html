@@ -838,6 +838,7 @@
       if (word === "contains" && /^[ \t]+[^\s=]/.test(rest)) return "text";
       if ((word === "starts" || word === "ends") && /^[ \t]+with\b/.test(rest)) return "text";
       if (word === "count" && /^\s+of\b/.test(rest)) return "ask";
+      if (word === "bearer" && /^\s+of\b/.test(rest)) return "ask";
       if (word === "average" && /^\s+[A-Za-z_][A-Za-z0-9_]*\s+of\b/.test(rest)) return "ask";
       if (word === "sorted" && /^\s+by\b/.test(rest)) return "ask";
       if (word === "get" || word === "sum" || word === "with") return "ask";

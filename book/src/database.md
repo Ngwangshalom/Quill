@@ -2,12 +2,17 @@
 
 A program forgets everything when it stops. A [web service](web.md) that takes bookings has to remember them after a restart, and find them again quickly: the unpaid ones, the ones for Friday, the one with this id. That's what a database is for.
 
-Quill has one built in: **SQLite**, which keeps a whole database in one file next to your program. There's nothing to install and no server to run. The `db` module gives you two functions:
+The `db` module gives you two functions that work the same way for a file or a shared server:
 
-- `query(file, sql, values)` reads rows.
-- `change(file, sql, values)` adds, changes or removes rows, and makes tables.
+- `query(target, sql, values)` reads rows.
+- `change(target, sql, values)` adds, changes or removes rows, and makes tables.
 
-You talk to the database in **SQL**, the language almost every database understands. This chapter shows the few SQL statements you need.
+The first argument is where the data lives:
+
+- A **file path** uses **SQLite**, built into Quill: one file next to your program, nothing to install.
+- A **`postgres://` or `postgresql://` URL** uses **PostgreSQL**, so several services can share one database.
+
+You talk to the database in **SQL**, the language almost every database understands. This chapter shows the few SQL statements you need, first with SQLite, then with PostgreSQL.
 
 ## A first database
 
@@ -35,7 +40,7 @@ Saved 1 booking.
 Each part has a job:
 
 - `bring db` brings in Quill's database module, so a reader sees at the top that the program keeps data.
-- The database is a file, so it needs [permits](permits.md) like any file. `query` reads, so it needs `permit read`. `change` writes, so it needs `permit write`. The first `change` makes the file, and the `data` folder, when they don't exist yet.
+- Here the database is a SQLite file, so it needs [permits](permits.md) like any file. `query` reads, so it needs `permit read`. `change` writes, so it needs `permit write`. The first `change` makes the file, and the `data` folder, when they don't exist yet. For a shared server, see [PostgreSQL](#postgresql).
 - `create table bookings (name text, guests integer)` makes a table called `bookings`. Each row has a `name`, which is text, and `guests`, a whole number.
 - `insert into ... values (...)` adds a row. `change` gives back how many rows it changed: here, 1.
 - `select name, guests from bookings` reads those columns of every row. `query` gives them back as JSON text: a list with one record for each row.
@@ -213,10 +218,35 @@ Still owed: 1500.50 USD
 
 `create table if not exists` makes the table the first time and does nothing after that, so `setup()` is safe to run every time the program starts. A function can't see names made outside it, so each one writes the file name. That also lets Quill check the permit before the program runs.
 
+## PostgreSQL
+
+When more than one program, or more than one machine, needs the same rows, put the data on a PostgreSQL server and pass its URL to the same `query` and `change` words. The SQL, `:name` binding, money-as-text, and `DatabaseFailed` rules stay the same. Only the first argument and the permits change:
+
+```quill,ignore
+bring db
+permit env "DATABASE_URL"
+permit net "db.example.com"
+
+when env("DATABASE_URL")
+  found url ->
+    rows = query(url, "select email from accounts where email = :email", form) as list of Account
+      on DatabaseFailed -> respond 503, "Try again in a moment."
+      on Invalid -> respond 500, "A row isn't an Account."
+    respond 200, rows
+  missing -> respond 503, "DATABASE_URL isn't set."
+```
+
+- A URL must start with `postgres://` or `postgresql://`. Anything else is still a SQLite file path.
+- The host in that URL needs `permit net`, like a web request. When the URL comes from `env`, that setting needs `permit env` too.
+- You can also write the URL in the call: `query("postgres://…", …)`. Quill then checks `permit net` for that host before the program runs.
+- For a local server without TLS, put `sslmode=disable` in the URL (for example `postgres://quill@127.0.0.1:5432/quill?sslmode=disable`).
+
+SQLite stays the default for a single program and a single file. Switch to PostgreSQL when you need a shared server; you do not learn a second API.
+
 ## Common mistakes
 
 - **Forgetting `bring db`.** Quill says `query is part of Quill's db module, which this program doesn't bring` and suggests the line.
-- **Forgetting a permit.** `query` needs `permit read`, and `change` needs `permit write`. A program that does both needs both.
+- **Forgetting a permit.** For a SQLite file, `query` needs `permit read`, and `change` needs `permit write`. For PostgreSQL, you need `permit net` for the host (and `permit env` when the URL comes from `env`).
 - **Pasting values into SQL**, like `"... where name = '{name}'"`. Write `:name` and pass `record name = name`.
 - **Using `?` in the SQL.** Other languages write `?` for a value; Quill fills values by name, so write `:id`.
 - **Declaring money `real`.** A `real` column turns `0.10` into a binary fraction that isn't exactly 0.10. Declare money `text`.
@@ -229,3 +259,4 @@ Still owed: 1500.50 USD
 3. Add `unique` to the `name` column, add the same guest twice, and handle the second `DatabaseFailed` with a message.
 4. Write a `fn remove(name: text) -> number` that runs `delete from guests where name = :name` and gives back how many rows went.
 5. Put a database behind the [web service](web.md) from the last chapter: `route POST "/bookings"` saves a booking, and `route GET "/bookings"` reads them all.
+6. If you have PostgreSQL locally, set `DATABASE_URL` with `sslmode=disable`, add the permits, and run one of the examples against that URL instead of a file.

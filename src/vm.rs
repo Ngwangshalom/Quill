@@ -561,6 +561,14 @@ fn execute(
                 let list = pop(&mut stack, span)?;
                 stack.push(chance.pick_from(list, span)?);
             }
+            Op::Bearer => {
+                let request = pop(&mut stack, span)?;
+                stack.push(
+                    crate::sessions::bearer_of(&request).map_err(|message| {
+                        Diagnostic::new(span, message)
+                    })?,
+                );
+            }
             Op::Hash => {
                 let text = match pop(&mut stack, span)? {
                     Value::Text(text) => text,

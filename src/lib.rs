@@ -18,6 +18,7 @@ pub mod math;
 pub mod native;
 pub mod parser;
 pub mod passwords;
+pub mod sessions;
 pub mod playground;
 pub mod value;
 pub mod vm;

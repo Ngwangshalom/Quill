@@ -47,6 +47,8 @@ contexts:
       scope: keyword.other.ask.quill
     - match: '\bcount\b(?=\s+of\b)'
       scope: keyword.other.ask.quill
+    - match: '\bbearer\b(?=\s+of\b)'
+      scope: keyword.other.ask.quill
     - match: '\baverage\b(?=\s+[A-Za-z_][A-Za-z0-9_]*\s+of\b)'
       scope: keyword.other.ask.quill
     - match: '\bsorted\b(?=\s+by\b)'
