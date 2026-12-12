@@ -167,7 +167,10 @@ mod shared {
                     )));
                 }
                 '@' | '$' => {
-                    let rest: String = chars.clone().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+                    let rest: String = chars
+                        .clone()
+                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                        .collect();
                     if !rest.is_empty() {
                         return Err(Trouble::Mistake(format!(
                             "This SQL names a value {ch}{rest}, but Quill fills values written :name: {sql}\n\
@@ -190,7 +193,8 @@ mod shared {
                         continue;
                     }
                     let Some((_, value)) = fields.iter().find(|(field, _)| field == &name) else {
-                        let given: Vec<&str> = fields.iter().map(|(field, _)| field.as_str()).collect();
+                        let given: Vec<&str> =
+                            fields.iter().map(|(field, _)| field.as_str()).collect();
                         let given = if given.is_empty() {
                             "no fields".to_string()
                         } else {
@@ -304,12 +308,14 @@ mod shared {
         Ok(match value {
             Value::Text(text) => Bound::Text(text.clone()),
             Value::Bool(yes) => Bound::Bool(*yes),
-            Value::Number(number) => match number.whole().and_then(|whole| i64::try_from(whole).ok()) {
-                Some(whole) if *number == Decimal::from_int(i128::from(whole)) => {
-                    Bound::Integer(whole)
+            Value::Number(number) => {
+                match number.whole().and_then(|whole| i64::try_from(whole).ok()) {
+                    Some(whole) if *number == Decimal::from_int(i128::from(whole)) => {
+                        Bound::Integer(whole)
+                    }
+                    _ => Bound::Text(number.to_string()),
                 }
-                _ => Bound::Text(number.to_string()),
-            },
+            }
             Value::Money { amount, currency } => {
                 Bound::Text(amount.as_money(minor_digits(currency)))
             }
@@ -721,7 +727,10 @@ mod pg {
                 None => shared::json_null(),
                 Some(number) => shared::json_float(number),
             },
-            Type::NUMERIC => match row.try_get::<_, Option<PgDecimal>>(index).map_err(cell_err)? {
+            Type::NUMERIC => match row
+                .try_get::<_, Option<PgDecimal>>(index)
+                .map_err(cell_err)?
+            {
                 None => shared::json_null(),
                 Some(number) => shared::json_text(number.normalize().to_string()),
             },
@@ -827,7 +836,9 @@ mod tests {
     #[test]
     fn detects_postgres_urls() {
         assert!(is_postgres("postgres://localhost/db"));
-        assert!(is_postgres("postgresql://user:pass@db.example.com:5432/app"));
+        assert!(is_postgres(
+            "postgresql://user:pass@db.example.com:5432/app"
+        ));
         assert!(is_postgres("  Postgres://localhost/db  "));
         assert!(!is_postgres("data/shop.db"));
         assert!(!is_postgres("postgres:local"));

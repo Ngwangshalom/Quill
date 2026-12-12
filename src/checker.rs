@@ -2881,9 +2881,7 @@ impl<'a> Checker<'a> {
             } => self.gather_kind(field, *field_span, nested, *nested_span, source, context),
             ExprKind::Count { list, .. } => self.count_kind(list, context),
             ExprKind::Bearer {
-                request,
-                word_span,
-                ..
+                request, word_span, ..
             } => self.bearer_kind(request, *word_span, context),
             ExprKind::Average {
                 field,

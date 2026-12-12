@@ -564,9 +564,8 @@ fn execute(
             Op::Bearer => {
                 let request = pop(&mut stack, span)?;
                 stack.push(
-                    crate::sessions::bearer_of(&request).map_err(|message| {
-                        Diagnostic::new(span, message)
-                    })?,
+                    crate::sessions::bearer_of(&request)
+                        .map_err(|message| Diagnostic::new(span, message))?,
                 );
             }
             Op::Hash => {

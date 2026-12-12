@@ -24,11 +24,9 @@ pub fn issue_token() -> String {
 /// without Authorization, is `missing`.
 pub fn bearer_of(request: &Value) -> Result<Value, String> {
     let Value::Record(fields) = request else {
-        return Err(
-            "bearer of needs the request a route gets.\n\
+        return Err("bearer of needs the request a route gets.\n\
              Write bearer of request inside a route."
-                .to_string(),
-        );
+            .to_string());
     };
     let headers = fields
         .iter()
@@ -37,9 +35,8 @@ pub fn bearer_of(request: &Value) -> Result<Value, String> {
     let Some(Value::Record(headers)) = headers else {
         return Ok(Value::Missing);
     };
-    let Some((_, Value::Text(authorization))) = headers
-        .iter()
-        .find(|(name, _)| name == "authorization")
+    let Some((_, Value::Text(authorization))) =
+        headers.iter().find(|(name, _)| name == "authorization")
     else {
         return Ok(Value::Missing);
     };
@@ -83,13 +80,7 @@ mod tests {
 
     #[test]
     fn bearer_is_missing_without_authorization() {
-        let request = request_record(
-            "GET",
-            "/me",
-            "",
-            String::new(),
-            headers_record([]),
-        );
+        let request = request_record("GET", "/me", "", String::new(), headers_record([]));
         assert_eq!(bearer_of(&request).unwrap(), Value::Missing);
     }
 
