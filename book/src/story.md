@@ -37,6 +37,7 @@ He chose a short name that would be easy to remember: Quill. The feather in the 
 | 3 November 2026 | **v0.4.8** adds the `app` template, a whole app with a backend, an AI assistant, and exact money working together. Quill's colors work in VS Code's Restricted Mode and in Markdown files. |
 | 16 November 2026 | **v0.5.0** adds chance tools (`random`, `pick from`, `hash`, `seed`), request headers, `allow origin`, and a web server that answers many requests at once. |
 | 5 December 2026 | **v0.6.0** adds a built-in SQLite database (`bring db`), dates and times with every time zone (`today`, `now in "Asia/Dubai"`, `+ 3 days`), `round half up`, square roots and angles (`bring math`), services split into folders of routes, problems in color, and a chapter on putting a service online. |
+| 12 December 2026 | **v0.7.0** adds passwords and sessions (`bring passwords`, `bring sessions`), PostgreSQL behind the same `query` / `change` words, workers that fit the computer with `503` when full, a 30-second route budget, and a playground that runs Quill in the browser. |
 
 ## Where Quill is going
 

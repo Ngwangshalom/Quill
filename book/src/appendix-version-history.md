@@ -6,6 +6,8 @@ What changed in each version of Quill. The newest version is at the top.
 
 Changes that are finished but not yet in a release.
 
+## v0.7.0 (12 December 2026)
+
 - **PostgreSQL behind `query` / `change`.** The first argument is still where the data lives: a file path keeps using SQLite; a `postgres://` or `postgresql://` URL uses PostgreSQL, with the same `:name` binding, exact text for money and decimals, and `DatabaseFailed` for runtime trouble. A Postgres URL needs `permit net` for its host (and `permit env` when the URL comes from `env`). SQLite still needs `permit read` / `permit write` on the file. See [Saving Data in a Database](database.md#postgresql).
 - **Sessions: `bring sessions`.** `issue_token()` makes a 64-letter hex token from the computer's random source. `bearer of request` is `maybe text`: the token after `Authorization: Bearer …`, or `missing` when that header is absent or not Bearer, so a route can use `found` / `missing` instead of crashing. Store `hash token` in the database, never the raw token. See the new chapter [Staying Signed In](sessions.md).
 - **Passwords: `bring passwords`.** `hash_password(password)` gives text to store in place of a password: Argon2id with a new random salt each time, so the same password never gives the same text, and a stolen database can't be guessed through quickly. `check_password(password, stored)` is `true` or `false`. Text that `hash_password` didn't make stops the program, without repeating it. See the new chapter [Keeping Passwords Safe](passwords.md).
