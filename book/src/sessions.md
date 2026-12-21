@@ -88,18 +88,18 @@ fn email_for(key: text) -> maybe text
   return found session.email
 
 route GET "/me"
-  token = bearer of request
-  var key_text = ""
-  when token
-    found key -> set key_text = key
+  when bearer of request
+    found key ->
+      person = email_for(key)
+        on DatabaseFailed -> respond 503, "Try again in a moment."
+        on Invalid -> respond 500, "The sessions table isn't what this route expects."
+      when person
+        found email -> respond 200, record email = email
+        missing -> respond 401, "That token isn't signed in."
     missing -> respond 401, "Send Authorization: Bearer …"
-  person = email_for(key_text)
-    on DatabaseFailed -> respond 503, "Try again in a moment."
-    on Invalid -> respond 500, "The sessions table isn't what this route expects."
-  when person
-    found email -> respond 200, record email = email
-    missing -> respond 401, "That token isn't signed in."
 ```
+
+The `found key ->` case holds several lines, indented below it (see [More than one line in a case](decisions.md#more-than-one-line-in-a-case)). `key` and `person` exist only there.
 
 A client then calls:
 

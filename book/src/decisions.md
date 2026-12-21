@@ -170,6 +170,48 @@ delivery would only exist when this case runs. Create it before the when with va
 Did you mean:  set delivery = 0
 ```
 
+## More than one line in a case
+
+Sometimes a case needs a few steps. End the case's line at `->`, then write the steps on the lines below it, indented 2 more spaces. Those lines are the case's **block**:
+
+```quill
+total = 120
+
+when
+  total > 100 ->
+    discount = total * 10 / 100
+    say "Discount: {discount}"
+    say "You pay {total - discount}"
+  else -> say "You pay {total}"
+```
+
+```output
+Discount: 12
+You pay 108
+```
+
+Values created inside a block, like `discount`, exist only inside it. That's why a block can create values when a one-line case can't: everything that uses `discount` is right there with it. After the block ends, `discount` is gone:
+
+```quill,error
+total = 120
+
+when
+  total > 100 ->
+    discount = total * 10 / 100
+say discount
+```
+
+```output
+Problem on line 6 of example.quill:
+
+    say discount
+        ^^^^^^^^
+discount was created on line 5 inside the lines under ->, so it only exists there.
+To use it after the when, create it before the when with var discount = ..., then change it inside with set.
+```
+
+A block can do everything a function's lines can: create values, `set` values from outside, hold another `when` or a `for`, and `return`. You can mix one-line cases and blocks in the same `when`, as above. A function, a type, or a `bring` still goes at the left edge, never inside a case.
+
 ## A when that gives a value
 
 Often a `when` only exists to choose a value. Then you don't need `var` and `set` at all. Put `when` where the value goes, and give a value after each `->`:
@@ -314,3 +356,4 @@ Compare it to something, like count > 0.
 2. A shop gives 10% off orders over 200. Make a `var price` and use `when` to reduce it with `set` when it qualifies.
 3. Rewrite FizzBuzz for a different number. What happens if you move the `FizzBuzz` case to the bottom?
 4. Rewrite exercise 1 as `stage = when ...`, then `say stage`. Remove the `else` case and read what Quill says.
+5. Give the discount case in "More than one line in a case" a third line that says how much was saved as a percentage. Then try to `say discount` after the `when` and read what Quill says.

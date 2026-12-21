@@ -19,7 +19,7 @@ when find_price("bread")
 
 `-> maybe number` means the function gives back a number, or it gives back nothing. `found 2.50` is the number. `missing` is the gap. `return missing` is allowed only inside a function that gives a maybe back.
 
-`when` followed by the call opens that maybe. `found price` holds the number for that one line. `missing` is the other case. Both cases are required:
+`when` followed by the call opens that maybe. `found price` holds the number inside that case. `missing` is the other case. Both cases are required:
 
 ```quill,error
 fn find_price(name: text) -> maybe number
@@ -44,6 +44,27 @@ Did you mean:  missing -> say "none"
 
 `say find_price("bread")` is a mistake too. `say` would hide the gap. Open the maybe with `when` first.
 
+When a case needs more than one step, end its line at `->` and indent the steps below it, as with any `when` (see [Making Decisions with when](decisions.md)). `price` exists in the whole `found` block:
+
+```quill
+fn find_price(name: text) -> maybe number
+  when
+    name == "bread" -> return found 2.50
+    else -> return missing
+
+when find_price("bread")
+  found price ->
+    two = price * 2
+    say "One costs {price}, two cost {two}"
+  missing ->
+    say "We don't sell that."
+    say "Try bread."
+```
+
+```output
+One costs 2.50, two cost 5.00
+```
+
 The kind after `maybe` can be `text`, `number`, `true/false`, a currency such as `USD`, or a list of one of those.
 
 ## Try it
@@ -51,3 +72,4 @@ The kind after `maybe` can be `text`, `number`, `true/false`, a currency such as
 1. Call `find_price("cake")` and handle both cases. The cake is missing.
 2. Change the function so `"cake"` is found at `4`.
 3. Remove the `missing` case and read what Quill says.
+4. Turn the `missing` case into a block that says two lines: what was asked for, and that it isn't sold.

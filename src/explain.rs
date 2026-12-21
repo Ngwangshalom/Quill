@@ -163,7 +163,7 @@ fn find_in(statement: &Statement, line: usize) -> Option<Found<'_>> {
             }
             None
         }
-        Statement::For { body, .. } => {
+        Statement::For { body, .. } | Statement::Block { body, .. } => {
             for statement in body {
                 if statement.line() == line {
                     return Some(Found::Statement(statement));
@@ -174,6 +174,7 @@ fn find_in(statement: &Statement, line: usize) -> Option<Found<'_>> {
             }
             None
         }
+        Statement::Match { arms, .. } => arms.iter().find_map(|arm| find_in(&arm.body, line)),
         _ => None,
     }
 }
@@ -328,6 +329,9 @@ impl Describer<'_> {
                     format!("allow origin {target:?}"),
                     "let that site call every route of this service".to_string(),
                 )]
+            }
+            Statement::Block { body, .. } => {
+                body.iter().flat_map(|line| self.statement(line)).collect()
             }
             Statement::Seed { value, .. } => {
                 let mut rows = vec![(

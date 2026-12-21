@@ -6,6 +6,8 @@ What changed in each version of Quill. The newest version is at the top.
 
 Changes that are finished but not yet in a release.
 
+- **More than one line in a case.** End a case's line at `->` and indent its steps below it: `total > 100 ->`, then `discount = total * 10 / 100` and `say "Discount: {discount}"` on the next lines. The same works after `found NAME ->` and `missing ->`. Values created in such a block exist only inside it, and using one afterwards says where it was created. A route can now check a session in one `when` instead of a `var` and a helper. See [More than one line in a case](decisions.md#more-than-one-line-in-a-case).
+
 ## v0.7.0 (12 December 2026)
 
 - **PostgreSQL behind `query` / `change`.** The first argument is still where the data lives: a file path keeps using SQLite; a `postgres://` or `postgresql://` URL uses PostgreSQL, with the same `:name` binding, exact text for money and decimals, and `DatabaseFailed` for runtime trouble. A Postgres URL needs `permit net` for its host (and `permit env` when the URL comes from `env`). SQLite still needs `permit read` / `permit write` on the file. See [Saving Data in a Database](database.md#postgresql).

@@ -424,6 +424,13 @@ impl Compiler {
                     }
                 }
             }
+            Statement::Block { body, .. } => {
+                let outside = self.slots.clone();
+                for statement in body {
+                    self.statement(statement)?;
+                }
+                self.slots = outside;
+            }
             Statement::Function { .. } => self.function(statement)?,
             Statement::Match {
                 subject,

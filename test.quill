@@ -166,14 +166,12 @@ fn report_for(email: text) -> ReportCard
   return ReportCard email = email, average = (sum score of students) / 3, passed = count of students where score >= 50, report = report_text()
 
 route POST "/logout"
-  token = bearer of request
-  var key_text = ""
-  when token
-    found key -> set key_text = key
+  when bearer of request
+    found key ->
+      message = sign_out(key)
+        on DatabaseFailed -> respond 503, "Try again in a moment."
+      respond 200, message
     missing -> respond 401, "Send Authorization: Bearer …"
-  message = sign_out(key_text)
-    on DatabaseFailed -> respond 503, "Try again in a moment."
-  respond 200, message
 
 route GET "/me"
   person = who(bearer of request)

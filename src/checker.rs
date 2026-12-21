@@ -225,6 +225,8 @@ struct Checker<'a> {
     program: &'a Program,
     /// Values created so far, in order.
     defined: Vec<KnownValue>,
+    /// Values whose block under `->` has ended, so a later use can say why it's gone.
+    ended: Vec<KnownValue>,
     /// Names from outside a function, while its body is being checked.
     outer: Vec<KnownValue>,
     functions: Vec<KnownFn>,
@@ -439,6 +441,7 @@ impl<'a> Checker<'a> {
         Checker {
             program,
             defined: Vec::new(),
+            ended: Vec::new(),
             outer: Vec::new(),
             functions: native_signatures(&program_modules(program)),
             in_function: None,
@@ -660,6 +663,16 @@ impl<'a> Checker<'a> {
                 self.defined.pop();
                 self.restore(saved);
             }
+            Statement::Block { body, .. } => {
+                let known = self.defined.len();
+                for statement in body {
+                    if self.statement(statement) {
+                        return true;
+                    }
+                }
+                let ended = self.defined.split_off(known);
+                self.ended.extend(ended);
+            }
             Statement::Function { .. } => return self.function(statement),
             Statement::Return { value, span } => self.return_value(value.as_ref(), *span),
             Statement::Call {
@@ -824,6 +837,7 @@ impl<'a> Checker<'a> {
         let known = known_function(name, name_span, params, result, fails, &self.types);
         self.functions.push(known.clone());
         self.outer = std::mem::take(&mut self.defined);
+        self.ended.clear();
         self.in_function = Some(name.to_string());
         for (param_name, kind) in &known.params {
             let param = params.iter().find(|param| &param.name == param_name);
@@ -884,6 +898,7 @@ impl<'a> Checker<'a> {
             }
             self.report_dead_code(body);
             self.defined = std::mem::take(&mut self.outer);
+            self.ended.clear();
             self.in_function = None;
         }
         stopped
@@ -2548,7 +2563,14 @@ impl<'a> Checker<'a> {
                         self.report_dead_code(std::slice::from_ref(arm.body.as_ref()));
                     }
                 }
-                Statement::For { body, .. } | Statement::Function { body, .. } => {
+                Statement::Match { arms, .. } => {
+                    for arm in arms {
+                        self.report_dead_code(std::slice::from_ref(arm.body.as_ref()));
+                    }
+                }
+                Statement::For { body, .. }
+                | Statement::Function { body, .. }
+                | Statement::Block { body, .. } => {
                     self.report_dead_code(body);
                 }
                 _ => {}
@@ -4251,6 +4273,17 @@ impl<'a> Checker<'a> {
                     later.line
                 ),
             )
+        } else if let Some(gone) = self.ended.iter().rev().find(|known| known.name == name) {
+            Diagnostic::new(
+                expr.span,
+                format!(
+                    "{name} was created on line {} inside the lines under ->, so it only \
+                     exists there.\n\
+                     To use it after the when, create it before the when with var {name} = ..., \
+                     then change it inside with set.",
+                    gone.span.line
+                ),
+            )
         } else {
             let problem = Diagnostic::new(
                 expr.span,
@@ -4439,6 +4472,7 @@ fn body_returns(body: &[Statement]) -> bool {
 fn always_returns(statement: &Statement) -> bool {
     match statement {
         Statement::Return { .. } | Statement::Fail { .. } => true,
+        Statement::Block { body, .. } => body_returns(body),
         Statement::Match { arms, .. } => arms.iter().all(|arm| always_returns(&arm.body)),
         Statement::When { arms, .. } => {
             arms.iter().any(|arm| arm.condition.is_none())
@@ -4464,7 +4498,8 @@ fn span_of(statement: &Statement) -> Span {
         | Statement::Bring { span, .. }
         | Statement::Permit { span, .. }
         | Statement::Allow { span, .. }
-        | Statement::Seed { span, .. } => *span,
+        | Statement::Seed { span, .. }
+        | Statement::Block { span, .. } => *span,
     }
 }
 
@@ -5876,6 +5911,54 @@ say count
         );
         assert!(problems(
             "bring web\nbring sessions\nroute GET \"/me\"\n  when bearer of request\n    found key -> respond 200, key\n    missing -> respond 401, \"no\"\n"
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn values_in_a_case_block_stay_inside_it() {
+        assert!(problems("when\n  1 < 2 ->\n    inside = 5\n    say inside\n").is_empty());
+        let found = problem("when\n  1 < 2 ->\n    inside = 5\nsay inside\n");
+        assert_eq!(found.line, 4);
+        assert!(
+            found
+                .message
+                .starts_with("inside was created on line 3 inside the lines under ->"),
+            "{}",
+            found.message
+        );
+        assert!(problems(
+            "when\n  1 < 2 ->\n    inside = 5\n    say inside\n  else ->\n    inside = 6\n    say inside\n"
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn case_blocks_count_toward_every_path() {
+        assert!(problems(
+            "fn pick(n: number) -> text\n  when\n    n > 1 ->\n      word = \"big\"\n      return word\n    else -> return \"small\"\n"
+        )
+        .is_empty());
+        let found = problem(
+            "fn pick(n: number) -> text\n  when\n    n > 1 ->\n      say n\n    else -> return \"small\"\n",
+        );
+        assert!(
+            found.message.contains("has to give back"),
+            "{}",
+            found.message
+        );
+        let found = problems(
+            "fn pick(n: number) -> text\n  when\n    n > 1 ->\n      return \"big\"\n      say n\n    else -> return \"small\"\n",
+        );
+        assert!(found
+            .iter()
+            .any(|problem| problem.line == 5 && problem.message.contains("can never run")));
+    }
+
+    #[test]
+    fn a_route_can_handle_a_session_in_a_block() {
+        assert!(problems(
+            "bring web\nbring sessions\nroute GET \"/me\"\n  when bearer of request\n    found key ->\n      greeting = \"hello {key}\"\n      respond 200, greeting\n    missing ->\n      respond 401, \"Sign in first.\"\n"
         )
         .is_empty());
     }

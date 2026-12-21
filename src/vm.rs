@@ -1682,6 +1682,18 @@ mod tests {
     }
 
     #[test]
+    fn runs_the_lines_under_a_case() {
+        let source = "fn price(item: text) -> maybe number\n  when\n    item == \"bread\" -> return found 3\n    else -> return missing\n\
+fn describe(item: text) -> text\n  when price(item)\n    found p ->\n      doubled = p * 2\n      return \"{item} {doubled}\"\n    missing ->\n      say \"looked\"\n      return \"{item} none\"\n\
+say describe(\"bread\")\nsay describe(\"milk\")\n\
+var total = 0\nfor n in 1..4\n  when\n    n > 2 ->\n      big = n * 10\n      set total = total + big\n    else -> set total = total + n\nsay total\n";
+        assert_eq!(
+            run_source(source).unwrap(),
+            "bread 6\nlooked\nmilk none\n73\n"
+        );
+    }
+
+    #[test]
     fn says_constants() {
         let chunk = chunk(
             vec![Op::Constant(0), Op::Say, Op::Constant(1), Op::Say],

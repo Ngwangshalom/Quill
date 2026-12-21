@@ -546,7 +546,7 @@ CONDITION -> STATEMENT
 **`->` separates the question from the answer.** It reads as "then": when `total > 100` is true, then `say "Free delivery"`.
 
 - On the left of `->` is a condition, which must be true/false.
-- On the right of `->` is the statement to run when that case is chosen, on the same line.
+- On the right of `->` is the statement to run when that case is chosen, on the same line. When the line ends at `->`, the lines indented below it are the case's block instead (§8.3.1).
 - `->` is only used inside `when`. Anywhere else it is a mistake.
 
 `->` is used instead of `:` or `then` so the condition and the action are clearly separated even when lined up in a column, as above. The README uses the same arrow for matching `maybe` values and failures (§12), so it will always mean "in this case, do this".
@@ -570,7 +570,7 @@ when
   else -> say "Please log in"
 ```
 
-A case **can't create a value** (`name = ...` or `var name = ...`), because the value would only exist when that case runs. Create it before the `when` with `var`, then change it inside with `set`, or use a `when` that gives a value (§8.4.1):
+A one-line case **can't create a value** (`name = ...` or `var name = ...`), because the value would only exist when that case runs. Create it before the `when` with `var`, then change it inside with `set`, use a `when` that gives a value (§8.4.1), or give the case a block (§8.3.1):
 
 ```quill
 var label = ""
@@ -579,6 +579,27 @@ when
   else        -> set label = "order"
 say label
 ```
+
+#### 8.3.1 A block under `->`
+
+When a case's line ends at `->`, the lines below it, indented further than the case, are its **block**. They run in order when the case is chosen:
+
+```quill
+total = 120
+when
+  total > 100 ->
+    discount = total * 10 / 100
+    say "Discount: {discount}"
+    say "You pay {total - discount}"
+  else -> say "You pay {total}"
+```
+
+- A block holds the statements a function body holds (`fn_body`, §13), plus `respond` inside a route and calls with `on` under them.
+- Values created in a block, with `name = ...` or `var name = ...`, exist only inside that block. Using one after the block ends is a mistake that says where it was created. Each block may reuse a name another block used.
+- `set` inside a block changes a value created outside it, as on a one-line case.
+- `fn`, `route`, `type`, `bring`, `permit` and `allow` can't go inside a block; they are a mistake there.
+- A block ends every path when its last line does (`return`, `respond` or `fail`). A line after one of those in the block can never run, and is a mistake.
+- The same block form works after `found NAME ->` and `missing ->` (§8.8). It does not apply to `on NAME ->` or to a `when` that gives a value.
 
 ### 8.4 Rules
 
@@ -711,7 +732,7 @@ convert VALUE "to" CURRENCY "at" VALUE
 
 - `return found VALUE` gives the value back. The value's kind is `KIND`.
 - `return missing` gives nothing back. It is allowed when the function's result is a maybe.
-- `when VALUE` opens a maybe. The cases are `found NAME -> STATEMENT` and `missing -> STATEMENT`. Both are required. `NAME` exists only on the `found` line.
+- `when VALUE` opens a maybe. The cases are `found NAME -> STATEMENT` and `missing -> STATEMENT`, or either with a block below it (§8.3.1). Both are required. `NAME` exists only in the `found` case: on its line, or in its block.
 - Using a maybe with `say`, or as a number, is a mistake. Open it with `when` first.
 
 ### 8.9 Failures
@@ -1148,7 +1169,9 @@ create      = [ "var" ] NAME "=" value ;
 change      = "set" NAME { "." NAME | "at" sum } "=" value ;
 check       = ( "check" | "--- example:" ) sum COMPARE sum ;
 when        = "when" NEWLINE INDENT case { case } DEDENT ;
-case        = ( value | "else" ) "->" case_body NEWLINE ;
+case        = ( value | "else" ) "->" ( case_body NEWLINE | block ) ;
+block       = NEWLINE INDENT block_line { block_line } DEDENT ;   (values created here stay inside)
+block_line  = fn_body NEWLINE ;
 when_value  = "when" NEWLINE INDENT value_case { value_case } DEDENT ;   (the last case is else)
 value_case  = ( value | "else" ) "->" value NEWLINE ;
 handler     = "on" NAME "->" ( statement | value ) NEWLINE ;
@@ -1161,7 +1184,7 @@ parameter   = NAME ":" kind [ "where" bound ".." bound ] ;
 bound       = [ "-" ] NUMBER [ CURRENCY ] ;
 kind        = "text" | "number" | "true/false" | "date" | "time" | CURRENCY | TYPE | "maybe" kind | "list" "of" kind ;
 match       = "when" value NEWLINE INDENT catch { catch } DEDENT ;
-catch       = ( "found" NAME | "missing" ) "->" statement ;
+catch       = ( "found" NAME | "missing" ) "->" ( statement NEWLINE | block ) ;
 fail        = "fail" NAME ;
 CURRENCY    = three capital letters ;
 fn_body     = say | create | change | check | when | for | seed | return ;

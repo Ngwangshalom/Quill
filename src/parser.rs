@@ -139,6 +139,9 @@ pub enum Statement {
     },
     /// `seed 42`: make later `random` and `pick` draws follow from this number.
     Seed { value: Expr, span: Span },
+    /// The indented lines under a case that ends with `->`. Values created here
+    /// exist only inside it. `span` covers the `->`.
+    Block { body: Vec<Statement>, span: Span },
     /// `type Booking`, then indented fields like `guests: number where 1..500`.
     /// `span` covers the `type` keyword.
     Type {
@@ -483,6 +486,7 @@ impl Statement {
             | Statement::Permit { span, .. }
             | Statement::Allow { span, .. }
             | Statement::Seed { span, .. }
+            | Statement::Block { span, .. }
             | Statement::Bring { span, .. } => *span,
         }
     }
@@ -1355,6 +1359,10 @@ impl fmt::Display for Statement {
             }
             Statement::Allow { target, .. } => write!(f, "allow origin {target:?}"),
             Statement::Seed { value, .. } => write!(f, "seed {value}"),
+            Statement::Block { body, .. } => {
+                let lines = if body.len() == 1 { "line" } else { "lines" };
+                write!(f, "the {} {lines} below", body.len())
+            }
             Statement::Bring { target, quoted, .. } => {
                 if *quoted {
                     write!(f, "bring {target:?}")
@@ -3187,10 +3195,18 @@ impl<'a> Parser<'a> {
         }
         let arrow = self.advance();
         if self.at_end_of_line() {
+            if self.block_follows() {
+                let body = self.case_block(arrow.span())?;
+                return Ok(Arm {
+                    condition,
+                    body: Box::new(body),
+                    span,
+                });
+            }
             return Err(Diagnostic::new(
                 arrow.span(),
-                "-> needs something to do after it, on the same line.\n\
-                 Write the statement that runs when this case is chosen.",
+                "-> needs something to do after it.\n\
+                 Write the statement on the same line, or indent the lines below it.",
             )
             .suggest(format!("{written} -> say \"...\"")));
         }
@@ -3211,6 +3227,55 @@ impl<'a> Parser<'a> {
             body: Box::new(body),
             span,
         })
+    }
+
+    /// Whether indented lines come next, after the end of this line.
+    fn block_follows(&self) -> bool {
+        let mut offset = 0;
+        while self.peek_at(offset).kind == TokenKind::Newline {
+            offset += 1;
+        }
+        self.peek_at(offset).kind == TokenKind::Indent
+    }
+
+    /// The indented lines under a case that ends with `->`.
+    fn case_block(&mut self, arrow: Span) -> Result<Statement, Diagnostic> {
+        while self.peek().kind == TokenKind::Newline {
+            self.advance();
+        }
+        self.advance(); // Indent
+        let mut body = Vec::new();
+        loop {
+            let token = self.peek();
+            match &token.kind {
+                TokenKind::Newline => {
+                    self.advance();
+                }
+                TokenKind::Dedent => {
+                    self.advance();
+                    break;
+                }
+                TokenKind::EndOfFile => break,
+                TokenKind::Fn
+                | TokenKind::Route
+                | TokenKind::Type
+                | TokenKind::Bring
+                | TokenKind::Permit
+                | TokenKind::Allow => {
+                    let word = token.kind.to_string();
+                    return Err(Diagnostic::new(
+                        token.span(),
+                        format!(
+                            "{word} can't go inside a case.\n\
+                             The lines under -> are steps to run. Write {word} at the left \
+                             edge, outside the when."
+                        ),
+                    ));
+                }
+                _ => body.push(self.full_statement()?),
+            }
+        }
+        Ok(Statement::Block { body, span: arrow })
     }
 
     /// `when` in the place of a value, with indented cases that each give one.
@@ -5271,11 +5336,22 @@ impl<'a> Parser<'a> {
             )
             .suggest(format!("{written} -> say \"...\"")));
         }
-        self.advance();
+        let arrow = self.advance();
         if self.at_end_of_line() {
+            if self.block_follows() {
+                let body = self.case_block(arrow.span())?;
+                return Ok(Catch {
+                    found,
+                    body: Box::new(body),
+                    span,
+                });
+            }
             return Err(Diagnostic::new(
                 span,
-                format!("{written} needs what to do after ->, on the same line."),
+                format!(
+                    "{written} needs what to do after ->.\n\
+                     Write the statement on the same line, or indent the lines below it."
+                ),
             )
             .suggest(format!("{written} -> say \"...\"")));
         }
@@ -5668,6 +5744,7 @@ fn contains_record(statement: &Statement) -> bool {
         | Statement::For { .. }
         | Statement::Function { .. }
         | Statement::Type { .. }
+        | Statement::Block { .. }
         | Statement::Bring { .. }
         | Statement::Permit { .. }
         | Statement::Allow { .. }
@@ -6228,6 +6305,45 @@ mod tests {
         };
         assert_eq!(arms.len(), 2);
         assert!(matches!(*arms[0].body, Statement::When { .. }));
+    }
+
+    #[test]
+    fn when_cases_can_hold_indented_lines() {
+        let program =
+            parse_source("when\n  a ->\n    total = 5\n    say total\n  else -> say 3\nsay 4")
+                .unwrap();
+        assert_eq!(program.statements.len(), 2);
+        let Statement::When { arms, .. } = &program.statements[0] else {
+            panic!()
+        };
+        let Statement::Block { body, span: arrow } = &*arms[0].body else {
+            panic!()
+        };
+        assert_eq!(*arrow, span(2, 5, 2));
+        assert_eq!(body.len(), 2);
+        assert_eq!(body[0].to_string(), "total = 5");
+        assert_eq!(arms[1].body.to_string(), "say 3");
+    }
+
+    #[test]
+    fn found_and_missing_can_hold_indented_lines() {
+        let program = parse_source(
+            "when price(\"x\")\n  found p ->\n    doubled = p * 2\n    say doubled\n  missing ->\n    say \"none\"\nsay 4",
+        )
+        .unwrap();
+        assert_eq!(program.statements.len(), 2);
+        let Statement::Match { arms, .. } = &program.statements[0] else {
+            panic!()
+        };
+        assert!(matches!(&*arms[0].body, Statement::Block { body, .. } if body.len() == 2));
+        assert!(matches!(&*arms[1].body, Statement::Block { body, .. } if body.len() == 1));
+    }
+
+    #[test]
+    fn a_case_block_cannot_hold_definitions() {
+        let err = error("when\n  a ->\n    fn f() -> number\n      return 1");
+        assert_eq!((err.line, err.column), (3, 5));
+        assert!(err.message.starts_with("fn can't go inside a case."));
     }
 
     #[test]
