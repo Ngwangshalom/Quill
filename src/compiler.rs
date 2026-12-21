@@ -147,6 +147,13 @@ pub enum Op {
     Fail,
     /// If the top value is the failure named by this constant, pop it and jump.
     OnFail(usize, usize),
+    /// Pop the database's name, and open a transaction on it. A failure to open is
+    /// pushed as a failure, like any other failed database call.
+    Begin,
+    /// Keep the changes of the open transaction. A failure is pushed as a failure.
+    Commit,
+    /// Undo the changes of the open transaction, if one is still open.
+    Rollback,
     /// Pop true/false, and stop the program unless it is true.
     /// `contracts[index]` says which `require` or `ensure` it was.
     Contract(usize),
@@ -236,6 +243,7 @@ pub fn compile(program: &Program) -> Result<Chunk, Diagnostic> {
         ensures: Vec::new(),
         result_slot: None,
         halts: Vec::new(),
+        transaction_jumps: None,
     };
     for statement in &program.statements {
         compiler.statement(statement)?;
@@ -277,6 +285,9 @@ struct Compiler {
     result_slot: Option<usize>,
     /// Jumps that should leave the whole program, patched once `code` is finished.
     halts: Vec<usize>,
+    /// `Some` while compiling the lines of a `transaction`: the failure checks that
+    /// jump to its rollback.
+    transaction_jumps: Option<Vec<usize>>,
 }
 
 impl Compiler {
@@ -294,6 +305,7 @@ impl Compiler {
                 ..
             } => {
                 self.expression(value)?;
+                self.database_failure_check(*name_span);
                 self.handlers(handlers, *name_span)?;
                 let slot = self.slot_count;
                 self.slot_count += 1;
@@ -310,6 +322,7 @@ impl Compiler {
             } => {
                 if !handlers.is_empty() && steps.is_empty() {
                     self.expression(value)?;
+                    self.database_failure_check(*name_span);
                     self.handlers(handlers, *name_span)?;
                     let slot = self.slot(name, *name_span)?;
                     self.emit(Op::Store(slot), *name_span);
@@ -318,6 +331,7 @@ impl Compiler {
                 let slot = self.slot(name, *name_span)?;
                 if steps.is_empty() {
                     self.expression(value)?;
+                    self.database_failure_check(*name_span);
                     self.emit(Op::Store(slot), *name_span);
                 } else {
                     self.emit(Op::Load(slot), *name_span);
@@ -326,6 +340,7 @@ impl Compiler {
                         self.get_step(step)?;
                     }
                     self.expression(value)?;
+                    self.database_failure_check(*name_span);
                     self.set_step(steps.last().unwrap())?;
                     for step in steps[..steps.len() - 1].iter().rev() {
                         self.set_step(step)?;
@@ -431,6 +446,12 @@ impl Compiler {
                 }
                 self.slots = outside;
             }
+            Statement::Transaction {
+                target,
+                body,
+                handler,
+                span,
+            } => self.transaction(target, body, handler.as_ref(), *span)?,
             Statement::Function { .. } => self.function(statement)?,
             Statement::Match {
                 subject,
@@ -476,6 +497,7 @@ impl Compiler {
                 span,
             } => {
                 self.call(name, *name_span, args, *span)?;
+                self.database_failure_check(*span);
                 self.handlers(handlers, *span)?;
             }
         }
@@ -1270,6 +1292,75 @@ impl Compiler {
             Some(Op::Jump(to) | Op::JumpIfFalse(to) | Op::MatchFound(to)) => *to = target,
             Some(Op::OnFail(_, to)) => *to = target,
             _ => {}
+        }
+    }
+
+    /// `transaction`: begin, run the lines, commit. A failure on the way, or in the
+    /// commit, undoes the changes and then runs the `on DatabaseFailed` line.
+    fn transaction(
+        &mut self,
+        target: &Expr,
+        body: &[Statement],
+        handler: Option<&crate::parser::Handler>,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        self.expression(target)?;
+        self.transaction_jumps = Some(Vec::new());
+        self.emit(Op::Begin, span);
+        self.database_failure_check(span);
+        for statement in body {
+            self.statement(statement)?;
+        }
+        self.emit(Op::Commit, span);
+        self.database_failure_check(span);
+        let rollbacks = self.transaction_jumps.take().unwrap_or_default();
+        let done = self.emit(Op::Jump(0), span);
+        for jump in rollbacks {
+            self.patch(jump);
+        }
+        self.emit(Op::Rollback, span);
+        match handler {
+            Some(crate::parser::Handler {
+                body: Recovery::Stop(body),
+                span: handler_span,
+                ..
+            }) => {
+                self.statement(body)?;
+                match self.fn_returns {
+                    None => {
+                        let halt = self.emit(Op::Jump(0), *handler_span);
+                        self.halts.push(halt);
+                    }
+                    Some(false) => {
+                        self.emit(Op::Return(false), *handler_span);
+                    }
+                    Some(true) => {}
+                }
+            }
+            _ => {
+                // The checker asks for an `on DatabaseFailed` line, so this is only a
+                // failure that carries on to whatever is outside the transaction.
+                self.constant(Value::Text(crate::database::FAILED.to_string()), span);
+                self.emit(Op::Fail, span);
+            }
+        }
+        self.patch(done);
+        Ok(())
+    }
+
+    /// Inside a transaction, a failure that the last statement left on the stack jumps
+    /// to the rollback. Outside one, nothing is added.
+    fn database_failure_check(&mut self, span: Span) {
+        if self.transaction_jumps.is_none() {
+            return;
+        }
+        let name = self.chunk.constants.len();
+        self.chunk
+            .constants
+            .push(Value::Text(crate::database::FAILED.to_string()));
+        let jump = self.emit(Op::OnFail(name, 0), span);
+        if let Some(jumps) = self.transaction_jumps.as_mut() {
+            jumps.push(jump);
         }
     }
 

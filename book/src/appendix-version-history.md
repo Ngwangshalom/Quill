@@ -6,6 +6,7 @@ What changed in each version of Quill. The newest version is at the top.
 
 Changes that are finished but not yet in a release.
 
+- **Transactions.** `transaction "data/shop.db"`, then the changes indented below it, keeps them together: they are all kept when the block ends, or all undone when one fails with `DatabaseFailed`. The `on DatabaseFailed` line goes at the same column as `transaction`, after the block. Calls inside name the same database, and `return`, `respond` and `fail` can't go inside. The changes run on one connection, for SQLite and PostgreSQL alike. See [Several changes that stand together](database.md#several-changes-that-stand-together). `transaction` is a new word, colored with the failures.
 - **More than one line in a case.** End a case's line at `->` and indent its steps below it: `total > 100 ->`, then `discount = total * 10 / 100` and `say "Discount: {discount}"` on the next lines. The same works after `found NAME ->` and `missing ->`. Values created in such a block exist only inside it, and using one afterwards says where it was created. A route can now check a session in one `when` instead of a `var` and a helper. See [More than one line in a case](decisions.md#more-than-one-line-in-a-case).
 
 ## v0.7.0 (12 December 2026)

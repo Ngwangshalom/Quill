@@ -163,7 +163,9 @@ fn find_in(statement: &Statement, line: usize) -> Option<Found<'_>> {
             }
             None
         }
-        Statement::For { body, .. } | Statement::Block { body, .. } => {
+        Statement::For { body, .. }
+        | Statement::Block { body, .. }
+        | Statement::Transaction { body, .. } => {
             for statement in body {
                 if statement.line() == line {
                     return Some(Found::Statement(statement));
@@ -332,6 +334,17 @@ impl Describer<'_> {
             }
             Statement::Block { body, .. } => {
                 body.iter().flat_map(|line| self.statement(line)).collect()
+            }
+            Statement::Transaction { target, body, .. } => {
+                let mut rows = vec![(
+                    format!("transaction {target}"),
+                    "the changes below are kept together, or undone together".to_string(),
+                )];
+                rows.extend(self.value(target));
+                for line in body {
+                    rows.extend(self.statement(line));
+                }
+                rows
             }
             Statement::Seed { value, .. } => {
                 let mut rows = vec![(

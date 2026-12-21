@@ -142,6 +142,16 @@ pub enum Statement {
     /// The indented lines under a case that ends with `->`. Values created here
     /// exist only inside it. `span` covers the `->`.
     Block { body: Vec<Statement>, span: Span },
+    /// `transaction "data/shop.db"`, then the indented lines. Their database changes
+    /// are kept together or undone together. `handler` is the `on DatabaseFailed` line
+    /// written at the same column as the transaction, after the lines. `span` covers
+    /// the keyword.
+    Transaction {
+        target: Expr,
+        body: Vec<Statement>,
+        handler: Option<Handler>,
+        span: Span,
+    },
     /// `type Booking`, then indented fields like `guests: number where 1..500`.
     /// `span` covers the `type` keyword.
     Type {
@@ -487,6 +497,7 @@ impl Statement {
             | Statement::Allow { span, .. }
             | Statement::Seed { span, .. }
             | Statement::Block { span, .. }
+            | Statement::Transaction { span, .. }
             | Statement::Bring { span, .. } => *span,
         }
     }
@@ -1363,6 +1374,7 @@ impl fmt::Display for Statement {
                 let lines = if body.len() == 1 { "line" } else { "lines" };
                 write!(f, "the {} {lines} below", body.len())
             }
+            Statement::Transaction { target, .. } => write!(f, "transaction {target}"),
             Statement::Bring { target, quoted, .. } => {
                 if *quoted {
                     write!(f, "bring {target:?}")
@@ -1469,6 +1481,7 @@ impl<'a> Parser<'a> {
                 | Statement::For { .. }
                 | Statement::Function { .. }
                 | Statement::Type { .. }
+                | Statement::Transaction { .. }
         ) && !contains_record(&statement)
         {
             self.end_of_line(&statement)?;
@@ -1491,6 +1504,7 @@ impl<'a> Parser<'a> {
             TokenKind::Var => self.var_statement(),
             TokenKind::Set => self.set_statement(),
             TokenKind::When => self.when_statement(),
+            TokenKind::Transaction => self.transaction_statement(),
             TokenKind::For => self.for_statement(),
             TokenKind::Fn => self.function_statement(),
             TokenKind::Type => self.type_statement(),
@@ -3276,6 +3290,103 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(Statement::Block { body, span: arrow })
+    }
+
+    /// `transaction "data/shop.db"`, then the indented lines, then an optional
+    /// `on DatabaseFailed` written at the same column as `transaction`.
+    fn transaction_statement(&mut self) -> Result<Statement, Diagnostic> {
+        let keyword = self.advance().clone();
+        let example = "transaction \"data/shop.db\"\n  change(\"data/shop.db\", \"...\")\non DatabaseFailed -> say \"Nothing was saved.\"";
+        if self.at_end_of_line() {
+            return Err(Diagnostic::new(
+                keyword.span(),
+                "transaction needs the database it changes, in quotes, after the word.\n\
+                 Its lines go below it, indented.",
+            )
+            .suggest("transaction \"data/shop.db\""));
+        }
+        let target = self.expression()?;
+        if !self.at_end_of_line() {
+            return Err(Diagnostic::new(
+                self.peek().span(),
+                format!(
+                    "transaction {target} is followed by {}, but the lines of the transaction go below it.\n\
+                     Write the database alone on the line, then indent the changes.",
+                    describe(&self.peek().kind)
+                ),
+            )
+            .suggest(format!("transaction {target}")));
+        }
+        while self.peek().kind == TokenKind::Newline {
+            self.advance();
+        }
+        if self.peek().kind != TokenKind::Indent {
+            return Err(Diagnostic::new(
+                keyword.span(),
+                "This transaction has no lines.\n\
+                 The changes go on the lines below it, indented.",
+            )
+            .suggest(example));
+        }
+        self.advance(); // Indent
+        let mut body = Vec::new();
+        loop {
+            let token = self.peek();
+            match &token.kind {
+                TokenKind::Newline => {
+                    self.advance();
+                }
+                TokenKind::Dedent => {
+                    self.advance();
+                    break;
+                }
+                TokenKind::EndOfFile => break,
+                TokenKind::Fn
+                | TokenKind::Route
+                | TokenKind::Type
+                | TokenKind::Bring
+                | TokenKind::Permit
+                | TokenKind::Allow
+                | TokenKind::Transaction => {
+                    let word = token.kind.to_string();
+                    return Err(Diagnostic::new(
+                        token.span(),
+                        format!(
+                            "{word} can't go inside a transaction.\n\
+                             The lines under a transaction are its changes. Write {word} at the \
+                             left edge, outside the transaction."
+                        ),
+                    ));
+                }
+                _ => body.push(self.full_statement()?),
+            }
+        }
+        if body.is_empty() {
+            return Err(Diagnostic::new(
+                keyword.span(),
+                "This transaction has no lines.\n\
+                 The changes go on the lines below it, indented.",
+            )
+            .suggest(example));
+        }
+        // The `on` line sits at the transaction's own column, so it follows the block
+        // directly. Without one, the lines after the block are left for the caller.
+        let saved = self.pos;
+        while self.peek().kind == TokenKind::Newline {
+            self.advance();
+        }
+        let handler = if self.peek().kind == TokenKind::On {
+            Some(self.handler()?)
+        } else {
+            self.pos = saved;
+            None
+        };
+        Ok(Statement::Transaction {
+            target,
+            body,
+            handler,
+            span: keyword.span(),
+        })
     }
 
     /// `when` in the place of a value, with indented cases that each give one.
@@ -5745,6 +5856,7 @@ fn contains_record(statement: &Statement) -> bool {
         | Statement::Function { .. }
         | Statement::Type { .. }
         | Statement::Block { .. }
+        | Statement::Transaction { .. }
         | Statement::Bring { .. }
         | Statement::Permit { .. }
         | Statement::Allow { .. }
@@ -6337,6 +6449,36 @@ mod tests {
         };
         assert!(matches!(&*arms[0].body, Statement::Block { body, .. } if body.len() == 2));
         assert!(matches!(&*arms[1].body, Statement::Block { body, .. } if body.len() == 1));
+    }
+
+    #[test]
+    fn transactions_take_their_on_line_after_the_block() {
+        let program = parse_source(
+            "transaction \"data/a.db\"\n  x = 1\n  say x\non DatabaseFailed -> say \"no\"\nsay 2",
+        )
+        .unwrap();
+        assert_eq!(program.statements.len(), 2);
+        let Statement::Transaction { body, handler, .. } = &program.statements[0] else {
+            panic!()
+        };
+        assert_eq!(body.len(), 2);
+        assert_eq!(handler.as_ref().unwrap().name, "DatabaseFailed");
+        assert_eq!(program.statements[1].to_string(), "say 2");
+    }
+
+    #[test]
+    fn transactions_need_a_database_lines_and_no_nesting() {
+        let err = error("transaction\n  x = 1");
+        assert!(err.message.contains("needs the database it changes"));
+        let err = error("transaction \"a.db\"\nsay 1");
+        assert!(err.message.contains("has no lines"));
+        let err = error("transaction \"a.db\"\n  transaction \"b.db\"\n    x = 1");
+        assert!(
+            err.message
+                .starts_with("transaction can't go inside a transaction."),
+            "{}",
+            err.message
+        );
     }
 
     #[test]

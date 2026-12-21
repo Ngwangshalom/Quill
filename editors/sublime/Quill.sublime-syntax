@@ -57,7 +57,7 @@ contexts:
       scope: keyword.other.function.quill
     - match: '\b(maybe|found|missing)\b'
       scope: keyword.other.maybe.quill
-    - match: '\b(fails|fail|on|try)\b'
+        - match: '\b(fails|fail|on|try|transaction)\b'
       scope: keyword.other.failure.quill
     - match: '\b(ensure)\b'
       scope: keyword.other.contract.quill

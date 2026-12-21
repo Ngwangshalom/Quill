@@ -218,6 +218,75 @@ Still owed: 1500.50 USD
 
 `create table if not exists` makes the table the first time and does nothing after that, so `setup()` is safe to run every time the program starts. A function can't see names made outside it, so each one writes the file name. That also lets Quill check the permit before the program runs.
 
+## Several changes that stand together
+
+A transfer takes money from one row and adds it to another. If the program stops between the two changes, the money is lost. A `transaction` keeps them together: every change inside it is kept when the block ends, or every change is undone if one of them fails.
+
+```quill
+bring db
+permit read "data"
+permit write "data"
+
+made = change("data/shop.db", "create table if not exists accounts (id integer primary key, name text, balance integer check (balance >= 0))")
+  on DatabaseFailed -> say "The database can't be opened."
+amina = change("data/shop.db", "insert or ignore into accounts (id, name, balance) values (1, 'Amina', 100)")
+  on DatabaseFailed -> say "Amina's account wasn't made."
+omar = change("data/shop.db", "insert or ignore into accounts (id, name, balance) values (2, 'Omar', 20)")
+  on DatabaseFailed -> say "Omar's account wasn't made."
+
+transaction "data/shop.db"
+  taken = change("data/shop.db", "update accounts set balance = balance - :amount where id = 1", record amount = 50)
+  given = change("data/shop.db", "update accounts set balance = balance + :amount where id = 2", record amount = 50)
+on DatabaseFailed -> say "Nothing moved."
+say "Moved 50."
+
+rows = query("data/shop.db", "select name, balance from accounts order by id")
+  on DatabaseFailed -> say "The accounts can't be read."
+say rows
+
+transaction "data/shop.db"
+  taken = change("data/shop.db", "update accounts set balance = balance - :amount where id = 1", record amount = 500)
+  given = change("data/shop.db", "update accounts set balance = balance + :amount where id = 2", record amount = 500)
+on DatabaseFailed -> say "Nothing moved."
+```
+
+```output
+Moved 50.
+[{"name":"Amina","balance":50},{"name":"Omar","balance":70}]
+Nothing moved.
+```
+
+Here's how it reads:
+
+- The `transaction` line names the database. Each change inside it names the same one, and Quill checks that before the program runs.
+- The changes sit on the lines below it, indented. They run in order, on one connection.
+- When the last line finishes, the changes are kept. Nothing else is needed.
+- The second transfer takes 500 from Amina's 50. The `check` on `balance` refuses that row, which is a failure. The database undoes the first change too, so Omar's balance is not touched by a half-finished transfer.
+- The `on DatabaseFailed` line goes at the same column as `transaction`, after the block. It runs when the transfer was undone. As with any failed call at the top of a program, the program stops after that line.
+
+A transaction works on one database, and it can't stop early. A `return`, `respond` or `fail` inside it is a mistake, because the changes wouldn't be kept or undone yet. Write it after the block, once you know the answer:
+
+```quill,error
+bring db
+permit write "data"
+
+fn move(amount: number) -> number
+  transaction "data/shop.db"
+    taken = change("data/shop.db", "update accounts set balance = balance - :amount where id = 1", record amount = amount)
+    return taken
+  on DatabaseFailed -> return 0
+  return 1
+```
+
+```output
+Problem on line 7 of example.quill:
+
+        return taken
+        ^^^^^^
+return would leave the transaction before its changes are kept.
+A transaction ends when its last line does. Write the return after it.
+```
+
 ## PostgreSQL
 
 When more than one program, or more than one machine, needs the same rows, put the data on a PostgreSQL server and pass its URL to the same `query` and `change` words. The SQL, `:name` binding, money-as-text, and `DatabaseFailed` rules stay the same. Only the first argument and the permits change:

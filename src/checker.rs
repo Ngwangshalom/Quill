@@ -227,6 +227,9 @@ struct Checker<'a> {
     defined: Vec<KnownValue>,
     /// Values whose block under `->` has ended, so a later use can say why it's gone.
     ended: Vec<KnownValue>,
+    /// `true` while the lines of a `transaction` are being checked: database calls
+    /// there are covered by the `on DatabaseFailed` line after the block.
+    in_transaction: bool,
     /// Names from outside a function, while its body is being checked.
     outer: Vec<KnownValue>,
     functions: Vec<KnownFn>,
@@ -442,6 +445,7 @@ impl<'a> Checker<'a> {
             program,
             defined: Vec::new(),
             ended: Vec::new(),
+            in_transaction: false,
             outer: Vec::new(),
             functions: native_signatures(&program_modules(program)),
             in_function: None,
@@ -673,6 +677,16 @@ impl<'a> Checker<'a> {
                 let ended = self.defined.split_off(known);
                 self.ended.extend(ended);
             }
+            Statement::Transaction {
+                target,
+                body,
+                handler,
+                span,
+            } => {
+                if self.transaction(target, body, handler.as_ref(), *span) {
+                    return true;
+                }
+            }
             Statement::Function { .. } => return self.function(statement),
             Statement::Return { value, span } => self.return_value(value.as_ref(), *span),
             Statement::Call {
@@ -747,6 +761,186 @@ impl<'a> Checker<'a> {
     }
 
     /// Takes a value of this name out of scope, so a `for` can use the name itself.
+    /// `transaction "data/shop.db"`: checks the database, the lines, and the `on` line
+    /// after them. Returns `true` when the lines stop the program.
+    fn transaction(
+        &mut self,
+        target: &Expr,
+        body: &[Statement],
+        handler: Option<&Handler>,
+        span: Span,
+    ) -> bool {
+        let kind = self.value(target, None, &|fixed| format!("transaction {fixed}"));
+        if kind.known() && kind != Kind::Text {
+            self.problems.push(Diagnostic::new(
+                target.span,
+                format!(
+                    "transaction needs the database it changes as text, but {target} is {}.\n\
+                     Write the path in quotes, like transaction \"data/shop.db\", or the URL \
+                     of a PostgreSQL server.",
+                    kind.with_article()
+                ),
+            ));
+        }
+        let named = match &target.kind {
+            ExprKind::Text(text) => Some(text.trim().to_string()),
+            _ => None,
+        };
+        match handler {
+            None => self.problems.push(
+                Diagnostic::new(
+                    span,
+                    "A transaction can fail with DatabaseFailed, so it needs an on line for \
+                     that after its lines.\n\
+                     The on line goes at the same column as transaction, and runs when the \
+                     changes are undone.",
+                )
+                .suggest("on DatabaseFailed -> say \"Nothing was saved.\""),
+            ),
+            Some(handler) => {
+                if handler.name != crate::database::FAILED {
+                    self.problems.push(Diagnostic::new(
+                        handler.span,
+                        format!(
+                            "A transaction only handles DatabaseFailed, but this on handles {}.\n\
+                             Other failures inside the lines are handled under their own call.",
+                            handler.name
+                        ),
+                    ));
+                }
+                if matches!(handler.body, crate::parser::Recovery::Value(_)) {
+                    self.problems.push(Diagnostic::new(
+                        handler.span,
+                        "on DatabaseFailed under a transaction runs a statement, like say or \
+                         respond, because the changes are undone rather than replaced.",
+                    ));
+                }
+            }
+        }
+        for statement in body {
+            self.transaction_line(statement, named.as_deref());
+        }
+
+        let known = self.defined.len();
+        let saved_transaction = std::mem::replace(&mut self.in_transaction, true);
+        let mut stopped = false;
+        for statement in body {
+            if self.statement(statement) {
+                stopped = true;
+                break;
+            }
+        }
+        self.in_transaction = saved_transaction;
+        let ended = self.defined.split_off(known);
+        self.ended.extend(ended);
+
+        if let Some(handler) = handler {
+            if let crate::parser::Recovery::Stop(line) = &handler.body {
+                // The handler runs after the changes are undone, so it can't see the lines.
+                if self.statement(line) {
+                    stopped = true;
+                }
+                let function_gives = self
+                    .in_function
+                    .clone()
+                    .and_then(|name| self.func(&name))
+                    .is_some_and(|func| func.result.is_some());
+                if function_gives && !always_returns(line) {
+                    self.problems.push(Diagnostic::new(
+                        handler.span,
+                        "This on DatabaseFailed is the last word of a function that gives \
+                         something back, so it has to return.\n\
+                         A transaction that fails leaves the function here.",
+                    ));
+                }
+            }
+        }
+        stopped
+    }
+
+    /// The rules for each line of a transaction: nothing that leaves early, and only
+    /// the one database named on the transaction line.
+    fn transaction_line(&mut self, statement: &Statement, target: Option<&str>) {
+        match statement {
+            Statement::Return { span, .. } => self.problems.push(Diagnostic::new(
+                *span,
+                "return would leave the transaction before its changes are kept.\n\
+                 A transaction ends when its last line does. Write the return after it.",
+            )),
+            Statement::Fail { span, .. } => self.problems.push(Diagnostic::new(
+                *span,
+                "fail would leave the transaction before its changes are kept.\n\
+                 Write the fail after the transaction, so the changes are undone first.",
+            )),
+            Statement::Let {
+                value, handlers, ..
+            }
+            | Statement::Set {
+                value, handlers, ..
+            } => {
+                self.transaction_call(value, target);
+                self.transaction_handlers(handlers);
+            }
+            Statement::Call { handlers, .. } => self.transaction_handlers(handlers),
+            Statement::When { arms, .. } => {
+                for arm in arms {
+                    self.transaction_line(&arm.body, target);
+                }
+            }
+            Statement::Match { arms, .. } => {
+                for arm in arms {
+                    self.transaction_line(&arm.body, target);
+                }
+            }
+            Statement::For { body, .. } | Statement::Block { body, .. } => {
+                for line in body {
+                    self.transaction_line(line, target);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A query or change inside a transaction must name the transaction's database.
+    fn transaction_call(&mut self, value: &Expr, target: Option<&str>) {
+        let (ExprKind::Call { name, args, .. }, Some(target)) = (&value.kind, target) else {
+            return;
+        };
+        if name != "query" && name != "change" {
+            return;
+        }
+        if let Some(Expr {
+            kind: ExprKind::Text(path),
+            ..
+        }) = args.first()
+        {
+            if path.trim() != target {
+                self.problems.push(Diagnostic::new(
+                    value.span,
+                    format!(
+                        "{name} works on {path}, but this transaction is on {target}.\n\
+                         A transaction works on one database. Write the same path or URL on \
+                         the transaction line and in each call inside it."
+                    ),
+                ));
+            }
+        }
+    }
+
+    /// A failure inside a transaction goes to the `on` line after it, not to a line here.
+    fn transaction_handlers(&mut self, handlers: &[Handler]) {
+        for handler in handlers {
+            if handler.name == crate::database::FAILED {
+                self.problems.push(Diagnostic::new(
+                    handler.span,
+                    "A DatabaseFailed inside a transaction isn't handled here.\n\
+                     The changes are undone, and the on DatabaseFailed line after the \
+                     transaction runs. Remove this line.",
+                ));
+            }
+        }
+    }
+
     fn hide(&mut self, name: &str) -> Option<(usize, KnownValue)> {
         let index = self.defined.iter().position(|known| known.name == name)?;
         Some((index, self.defined.remove(index)))
@@ -1879,6 +2073,14 @@ impl<'a> Checker<'a> {
         handlers: &[Handler],
         gives: Option<&Kind>,
     ) {
+        // Inside a transaction, a database call without its own `on` is covered by the
+        // `on DatabaseFailed` line after the block.
+        if self.in_transaction
+            && handlers.is_empty()
+            && (func.name == "query" || func.name == "change")
+        {
+            return;
+        }
         if func.fails.is_empty() {
             if !handlers.is_empty() {
                 self.problems.push(Diagnostic::new(
@@ -2570,7 +2772,8 @@ impl<'a> Checker<'a> {
                 }
                 Statement::For { body, .. }
                 | Statement::Function { body, .. }
-                | Statement::Block { body, .. } => {
+                | Statement::Block { body, .. }
+                | Statement::Transaction { body, .. } => {
                     self.report_dead_code(body);
                 }
                 _ => {}
@@ -4499,7 +4702,8 @@ fn span_of(statement: &Statement) -> Span {
         | Statement::Permit { span, .. }
         | Statement::Allow { span, .. }
         | Statement::Seed { span, .. }
-        | Statement::Block { span, .. } => *span,
+        | Statement::Block { span, .. }
+        | Statement::Transaction { span, .. } => *span,
     }
 }
 
@@ -5953,6 +6157,51 @@ say count
         assert!(found
             .iter()
             .any(|problem| problem.line == 5 && problem.message.contains("can never run")));
+    }
+
+    #[test]
+    fn transactions_need_their_on_line() {
+        let found = problem(
+            "bring db\npermit write \"data\"\ntransaction \"data/a.db\"\n  made = change(\"data/a.db\", \"select 1\")\n",
+        );
+        assert!(
+            found
+                .message
+                .starts_with("A transaction can fail with DatabaseFailed"),
+            "{}",
+            found.message
+        );
+        assert!(problems(
+            "bring db\npermit write \"data\"\npermit read \"data\"\ntransaction \"data/a.db\"\n  made = change(\"data/a.db\", \"select 1\")\n  say \"made\"\non DatabaseFailed -> say \"x\"\n"
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn a_transaction_cannot_return_early() {
+        let found = problems(
+            "fn f() -> number\n  transaction \"data/a.db\"\n    return 1\n  on DatabaseFailed -> say \"x\"\n  return 2\n",
+        );
+        assert!(
+            found
+                .iter()
+                .any(|p| p.message.starts_with("return would leave the transaction")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn a_transaction_names_one_database() {
+        let found = problem(
+            "bring db\npermit write \"data\"\npermit read \"data\"\ntransaction \"data/a.db\"\n  made = change(\"data/b.db\", \"select 1\")\non DatabaseFailed -> say \"x\"\n",
+        );
+        assert!(
+            found
+                .message
+                .contains("works on data/b.db, but this transaction is on data/a.db"),
+            "{}",
+            found.message
+        );
     }
 
     #[test]

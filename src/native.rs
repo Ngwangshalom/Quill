@@ -375,7 +375,45 @@ pub enum Outcome {
 }
 
 /// Runs native function number `index`. An `Err` stops the program with that message.
-pub fn call(index: usize, args: Vec<Value>, permits: &Permits) -> Result<Outcome, String> {
+/// `transaction "data/shop.db"`: the permit a change on that database needs, then begin.
+/// A path is counted from the program's folder, as `query` and `change` count it.
+pub fn begin_transaction(
+    target: &str,
+    permits: &Permits,
+) -> Result<crate::database::Transaction, crate::database::Trouble> {
+    let mistake = crate::database::Trouble::Mistake;
+    let path_or_url = if crate::database::is_postgres(target) {
+        if !permits.allows(Permission::Net, target) {
+            return Err(mistake(format!(
+                "transaction can't reach {}, because the program has no permit for it.\n\
+                 A program touches only what its permits allow. If it should, add this \
+                 at the top of the program: {}",
+                host_of(target),
+                permit_for(Permission::Net, target)
+            )));
+        }
+        target.trim().to_string()
+    } else {
+        if !permits.allows(Permission::Write, target) {
+            return Err(mistake(format!(
+                "transaction can't {} {target}, because the program has no permit for it.\n\
+                 A program touches only what its permits allow. If it should, add this \
+                 at the top of the program: {}",
+                verb(Permission::Write),
+                permit_for(Permission::Write, target)
+            )));
+        }
+        place(permits, target).to_string_lossy().into_owned()
+    };
+    crate::database::begin(&path_or_url)
+}
+
+pub fn call(
+    index: usize,
+    args: Vec<Value>,
+    permits: &Permits,
+    transaction: &mut Option<crate::database::Transaction>,
+) -> Result<Outcome, String> {
     let native = &NATIVES[index];
     let text = |at: usize| match args.get(at) {
         Some(Value::Text(text)) => Ok(text.clone()),
@@ -565,11 +603,29 @@ pub fn call(index: usize, args: Vec<Value>, permits: &Permits) -> Result<Outcome
             } else {
                 place(permits, &target).to_string_lossy().into_owned()
             };
-            let done = if native.name == "query" {
-                crate::database::query(&path_or_url, &sql, values).map(Value::Text)
-            } else {
-                crate::database::change(&path_or_url, &sql, values)
-                    .map(|count| Value::Number(crate::decimal::Decimal::from_int(count as i128)))
+            let done = match transaction.as_mut() {
+                Some(open) => {
+                    if open.target != path_or_url {
+                        return Err(format!(
+                            "{} works on {target}, but this transaction is on {}.\n\
+                             A transaction works on one database. Write the same path or URL \
+                             on the transaction line and in each call inside it.",
+                            native.name, open.target
+                        ));
+                    }
+                    if native.name == "query" {
+                        crate::database::query_in(open, &sql, values).map(Value::Text)
+                    } else {
+                        crate::database::change_in(open, &sql, values).map(|count| {
+                            Value::Number(crate::decimal::Decimal::from_int(count as i128))
+                        })
+                    }
+                }
+                None if native.name == "query" => {
+                    crate::database::query(&path_or_url, &sql, values).map(Value::Text)
+                }
+                None => crate::database::change(&path_or_url, &sql, values)
+                    .map(|count| Value::Number(crate::decimal::Decimal::from_int(count as i128))),
             };
             match done {
                 Ok(value) => Ok(Outcome::Value(value)),

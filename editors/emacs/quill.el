@@ -68,7 +68,7 @@
 (defface quill-fail
   '((((background light)) :foreground "#A33B3B")
     (t :foreground "#E08A8A"))
-  "fails, fail, on, and try." :group 'quill)
+  "fails, fail, on, transaction, and try." :group 'quill)
 (defface quill-contract
   '((((background light)) :foreground "#7A5A20")
     (t :foreground "#C8A06A"))
@@ -138,7 +138,7 @@
     ("\\b\\(sorted\\)[ \t]+by\\b" 1 'quill-ask)
     ("\\b\\(fn\\|return\\)\\b" . 'quill-fn)
     ("\\b\\(maybe\\|found\\|missing\\)\\b" . 'quill-maybe)
-    ("\\b\\(fails\\|fail\\|on\\|try\\)\\b" . 'quill-fail)
+    ("\\b\\(fails\\|fail\\|on\\|try\\|transaction\\)\\b" . 'quill-fail)
     ("\\b\\(require\\|ensure\\)\\b" . 'quill-contract)
     ("\\b\\(where\\|type\\|as\\)\\b" . 'quill-rule)
     ("\\b\\(round\\|split\\|convert\\)\\b" . 'quill-money)

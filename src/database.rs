@@ -14,6 +14,7 @@
 //! Things that can go wrong while a correct program runs are the failure
 //! `DatabaseFailed`, which the caller handles with `on` or `try`.
 
+#[cfg(feature = "host")]
 use std::path::Path;
 
 #[cfg(feature = "host")]
@@ -87,6 +88,143 @@ pub fn change(target: &str, sql: &str, values: &Value) -> Result<usize, Trouble>
     } else {
         sqlite::change(Path::new(target), sql, values)
     }
+}
+
+/// An open transaction: one connection, held from `begin` until `commit` or `rollback`.
+/// `target` is the path or URL it was begun on, and each call inside must name it.
+#[cfg(feature = "host")]
+pub struct Transaction {
+    pub target: String,
+    link: Link,
+}
+
+#[cfg(feature = "host")]
+enum Link {
+    Sqlite(rusqlite::Connection),
+    Postgres(Box<::postgres::Client>),
+}
+
+/// Opens `target` and begins a transaction on it.
+#[cfg(feature = "host")]
+pub fn begin(target: &str) -> Result<Transaction, Trouble> {
+    if is_postgres(target) {
+        let target = target.trim().to_string();
+        let mut client = pg::connect(&target)?;
+        client.batch_execute("BEGIN").map_err(|_| Trouble::Failed)?;
+        Ok(Transaction {
+            target,
+            link: Link::Postgres(Box::new(client)),
+        })
+    } else {
+        let connection = sqlite::open_for_writing(Path::new(target))?;
+        connection
+            .execute_batch("BEGIN IMMEDIATE")
+            .map_err(|_| Trouble::Failed)?;
+        Ok(Transaction {
+            target: target.to_string(),
+            link: Link::Sqlite(connection),
+        })
+    }
+}
+
+/// Keeps the changes made inside the transaction.
+#[cfg(feature = "host")]
+pub fn commit(transaction: Transaction) -> Result<(), Trouble> {
+    match transaction.link {
+        Link::Sqlite(connection) => connection
+            .execute_batch("COMMIT")
+            .map_err(|_| Trouble::Failed),
+        Link::Postgres(mut client) => client.batch_execute("COMMIT").map_err(|_| Trouble::Failed),
+    }
+}
+
+/// Undoes the changes made inside the transaction. Nothing is reported: a rollback
+/// that can't be sent is undone when the connection closes.
+#[cfg(feature = "host")]
+pub fn rollback(transaction: Transaction) {
+    match transaction.link {
+        Link::Sqlite(connection) => {
+            let _ = connection.execute_batch("ROLLBACK");
+        }
+        Link::Postgres(mut client) => {
+            let _ = client.batch_execute("ROLLBACK");
+        }
+    }
+}
+
+/// `query` on the open transaction, rather than on a new connection.
+#[cfg(feature = "host")]
+pub fn query_in(
+    transaction: &mut Transaction,
+    sql: &str,
+    values: &Value,
+) -> Result<String, Trouble> {
+    match &mut transaction.link {
+        Link::Sqlite(connection) => sqlite::query_on(connection, sql, values),
+        Link::Postgres(client) => {
+            let prepared = pg::prepare_query(sql, values)?;
+            pg::query_on(client, sql, prepared)
+        }
+    }
+}
+
+/// `change` on the open transaction, rather than on a new connection.
+#[cfg(feature = "host")]
+pub fn change_in(
+    transaction: &mut Transaction,
+    sql: &str,
+    values: &Value,
+) -> Result<usize, Trouble> {
+    match &mut transaction.link {
+        Link::Sqlite(connection) => sqlite::change_on(connection, sql, values),
+        Link::Postgres(client) => {
+            let prepared = pg::prepare_change(sql, values)?;
+            pg::change_on(client, sql, prepared)
+        }
+    }
+}
+
+/// Without a database, a transaction can't be begun: the playground has none.
+#[cfg(not(feature = "host"))]
+pub struct Transaction {
+    pub target: String,
+}
+
+#[cfg(not(feature = "host"))]
+pub fn begin(target: &str) -> Result<Transaction, Trouble> {
+    let _ = target;
+    Err(Trouble::Mistake(PLAYGROUND.to_string()))
+}
+
+#[cfg(not(feature = "host"))]
+pub fn commit(transaction: Transaction) -> Result<(), Trouble> {
+    let _ = transaction;
+    Err(Trouble::Mistake(PLAYGROUND.to_string()))
+}
+
+#[cfg(not(feature = "host"))]
+pub fn rollback(transaction: Transaction) {
+    let _ = transaction;
+}
+
+#[cfg(not(feature = "host"))]
+pub fn query_in(
+    transaction: &mut Transaction,
+    sql: &str,
+    values: &Value,
+) -> Result<String, Trouble> {
+    let _ = (transaction, sql, values);
+    Err(Trouble::Mistake(PLAYGROUND.to_string()))
+}
+
+#[cfg(not(feature = "host"))]
+pub fn change_in(
+    transaction: &mut Transaction,
+    sql: &str,
+    values: &Value,
+) -> Result<usize, Trouble> {
+    let _ = (transaction, sql, values);
+    Err(Trouble::Mistake(PLAYGROUND.to_string()))
 }
 
 /// Shared bind values and JSON helpers for both backends.
@@ -372,7 +510,12 @@ mod sqlite {
         let connection = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|_| Trouble::Failed)?;
         connection.busy_timeout(WAIT).map_err(|_| Trouble::Failed)?;
-        let mut statement = prepare(&connection, sql, "query")?;
+        query_on(&connection, sql, values)
+    }
+
+    /// Runs a read-only statement on a connection that is already open.
+    pub fn query_on(connection: &Connection, sql: &str, values: &Value) -> Result<String, Trouble> {
+        let mut statement = prepare(connection, sql, "query")?;
         if !statement.readonly() {
             return Err(Trouble::Mistake(format!(
                 "query only reads, but this SQL changes the database: {sql}\n\
@@ -409,6 +552,13 @@ mod sqlite {
     }
 
     pub fn change(file: &Path, sql: &str, values: &Value) -> Result<usize, Trouble> {
+        let connection = open_for_writing(file)?;
+        change_on(&connection, sql, values)
+    }
+
+    /// Opens a file for reading and writing, making it and its folders when they are
+    /// missing, and waits for other writers as long as `WAIT`.
+    pub fn open_for_writing(file: &Path) -> Result<Connection, Trouble> {
         if let Some(folder) = file.parent() {
             if !folder.as_os_str().is_empty() && std::fs::create_dir_all(folder).is_err() {
                 return Err(Trouble::Failed);
@@ -416,7 +566,12 @@ mod sqlite {
         }
         let connection = Connection::open(file).map_err(|_| Trouble::Failed)?;
         connection.busy_timeout(WAIT).map_err(|_| Trouble::Failed)?;
-        let mut statement = prepare(&connection, sql, "change")?;
+        Ok(connection)
+    }
+
+    /// Runs one changing statement on a connection that is already open.
+    pub fn change_on(connection: &Connection, sql: &str, values: &Value) -> Result<usize, Trouble> {
+        let mut statement = prepare(connection, sql, "change")?;
         bind(&mut statement, sql, values)?;
         statement.raw_execute().map_err(|error| trouble(error, sql))
     }
@@ -562,7 +717,17 @@ mod pg {
     use bytes::BytesMut;
     use rust_decimal::Decimal as PgDecimal;
 
+    /// SQL checked and ready to send: the SQL with `$1`, `$2`, … and the values to bind.
+    pub type Prepared = (String, Vec<(String, Bound)>);
+
     pub fn query(url: &str, sql: &str, values: &Value) -> Result<String, Trouble> {
+        let prepared = prepare_query(sql, values)?;
+        let mut client = connect(url)?;
+        query_on(&mut client, sql, prepared)
+    }
+
+    /// Checks a read before connecting, so a mistake stops the program without a server.
+    pub fn prepare_query(sql: &str, values: &Value) -> Result<Prepared, Trouble> {
         if shared::has_second_statement(sql) {
             return Err(Trouble::Mistake(format!(
                 "query runs one SQL statement at a time, but this SQL has more than one: {sql}\n\
@@ -583,7 +748,12 @@ mod pg {
                     .to_string(),
             ));
         }
-        let mut client = connect(url)?;
+        Ok((rewritten, bound))
+    }
+
+    /// Runs a checked read on a client that is already connected.
+    pub fn query_on(client: &mut Client, sql: &str, prepared: Prepared) -> Result<String, Trouble> {
+        let (rewritten, bound) = prepared;
         let params = to_params(&bound);
         let refs = param_refs(&params);
         let rows = client
@@ -601,6 +771,13 @@ mod pg {
     }
 
     pub fn change(url: &str, sql: &str, values: &Value) -> Result<usize, Trouble> {
+        let prepared = prepare_change(sql, values)?;
+        let mut client = connect(url)?;
+        change_on(&mut client, sql, prepared)
+    }
+
+    /// Checks a change before connecting, so a mistake stops the program without a server.
+    pub fn prepare_change(sql: &str, values: &Value) -> Result<Prepared, Trouble> {
         if shared::has_second_statement(sql) {
             return Err(Trouble::Mistake(format!(
                 "change runs one SQL statement at a time, but this SQL has more than one: {sql}\n\
@@ -615,7 +792,12 @@ mod pg {
                     .to_string(),
             ));
         }
-        let mut client = connect(url)?;
+        Ok((rewritten, bound))
+    }
+
+    /// Runs a checked change on a client that is already connected.
+    pub fn change_on(client: &mut Client, sql: &str, prepared: Prepared) -> Result<usize, Trouble> {
+        let (rewritten, bound) = prepared;
         let params = to_params(&bound);
         let refs = param_refs(&params);
         let changed = client
@@ -624,7 +806,7 @@ mod pg {
         Ok(changed as usize)
     }
 
-    fn connect(url: &str) -> Result<Client, Trouble> {
+    pub fn connect(url: &str) -> Result<Client, Trouble> {
         let config: Config = url.parse().map_err(|error| {
             Trouble::Mistake(format!(
                 "That PostgreSQL address isn't valid: {error}.\n\

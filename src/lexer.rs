@@ -45,6 +45,8 @@ pub enum TokenKind {
     Found,
     /// `missing`, a maybe with no value.
     Missing,
+    /// `transaction "data/shop.db"`, a block whose database changes happen together.
+    Transaction,
     /// `fails`, the failures a function declares.
     Fails,
     /// `fail`, leaving a function with one of those failures.
@@ -205,6 +207,7 @@ impl fmt::Display for TokenKind {
             TokenKind::Maybe => "maybe",
             TokenKind::Found => "found",
             TokenKind::Missing => "missing",
+            TokenKind::Transaction => "transaction",
             TokenKind::Fails => "fails",
             TokenKind::Fail => "fail",
             TokenKind::On => "on",
@@ -796,6 +799,7 @@ impl Lexer {
             "maybe" => TokenKind::Maybe,
             "found" => TokenKind::Found,
             "missing" => TokenKind::Missing,
+            "transaction" => TokenKind::Transaction,
             "fails" => TokenKind::Fails,
             "fail" => TokenKind::Fail,
             "on" => TokenKind::On,
@@ -1149,7 +1153,7 @@ mod tests {
     #[test]
     fn keywords() {
         let kinds: Vec<TokenKind> = tokens(
-            "var set when else for in list record of at get sum with fn return maybe found missing fails fail on try true false and or not variable",
+            "var set when else for in list record of at get sum with fn return maybe found missing transaction fails fail on try true false and or not variable",
         )
         .into_iter()
         .map(|(kind, _, _)| kind)
@@ -1175,6 +1179,7 @@ mod tests {
                 Maybe,
                 Found,
                 Missing,
+                Transaction,
                 Fails,
                 Fail,
                 On,

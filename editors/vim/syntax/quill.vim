@@ -24,7 +24,7 @@ syn match quillText "[A-Za-z0-9_\")][ \t]\+\zscontains\ze[ \t]\+[^ \t=]"
 syn match quillText "\<\(starts\|ends\)\s\+with\>"
 syn keyword quillFn fn return
 syn keyword quillMaybe maybe found missing
-syn keyword quillFail fails fail on try
+syn keyword quillFail fails fail on try transaction
 syn keyword quillContract require ensure
 syn keyword quillRule where type as
 syn keyword quillMoney round split convert

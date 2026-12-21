@@ -186,7 +186,7 @@
       "name": "keyword.other.maybe.quill"
     },
     "failure": {
-      "match": "\\b(fails|fail|on|try)\\b",
+      "match": "\\b(fails|fail|on|try|transaction)\\b",
       "name": "keyword.other.failure.quill"
     },
     "contract": {

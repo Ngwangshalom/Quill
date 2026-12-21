@@ -144,6 +144,8 @@ fn execute(
         list: chunk.permits.clone(),
         folder: std::path::PathBuf::from(&chunk.folder),
     };
+    // The open connection of a `transaction` block, from Begin until Commit or Rollback.
+    let mut transaction: Option<crate::database::Transaction> = None;
 
     loop {
         if frames.is_empty() {
@@ -428,7 +430,7 @@ fn execute(
                 }
                 args.reverse();
                 let called = deadline.as_ref().map(|_| Instant::now());
-                let outcome = crate::native::call(index, args, &permits);
+                let outcome = crate::native::call(index, args, &permits, &mut transaction);
                 if let (Some(clock), Some(called)) = (deadline.as_mut(), called) {
                     clock.waited += called.elapsed();
                 }
@@ -655,6 +657,42 @@ fn execute(
                     Value::Missing => next = target,
                     Value::Found(inner) => stack.push(*inner),
                     _ => return Err(internal(span, "when opened a value that isn't a maybe")),
+                }
+            }
+            Op::Begin => {
+                let Value::Text(target) = pop(&mut stack, span)? else {
+                    return Err(internal(span, "a transaction begun without a database"));
+                };
+                if transaction.is_some() {
+                    return Err(internal(span, "a transaction begun inside another"));
+                }
+                match crate::native::begin_transaction(&target, &permits) {
+                    Ok(open) => transaction = Some(open),
+                    Err(crate::database::Trouble::Failed) => {
+                        stack.push(Value::Failure(crate::database::FAILED.to_string()));
+                    }
+                    Err(crate::database::Trouble::Mistake(message)) => {
+                        return Err(Diagnostic::new(span, message));
+                    }
+                }
+            }
+            Op::Commit => {
+                let Some(open) = transaction.take() else {
+                    return Err(internal(span, "a transaction committed without one open"));
+                };
+                match crate::database::commit(open) {
+                    Ok(()) => {}
+                    Err(crate::database::Trouble::Failed) => {
+                        stack.push(Value::Failure(crate::database::FAILED.to_string()));
+                    }
+                    Err(crate::database::Trouble::Mistake(message)) => {
+                        return Err(Diagnostic::new(span, message));
+                    }
+                }
+            }
+            Op::Rollback => {
+                if let Some(open) = transaction.take() {
+                    crate::database::rollback(open);
                 }
             }
             Op::Fail => {

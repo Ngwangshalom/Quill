@@ -250,7 +250,7 @@ On a dark editor:
 | `at` | `#B07CFF` violet | one item, by its position |
 | `fn` and `return` | `#E8A0D4` pink | a function |
 | `maybe`, `found`, `missing` | `#F0B090` peach | a value that might be missing |
-| `fails`, `fail`, `on`, `try` | `#E08A8A` red | a failure the caller must handle |
+| `fails`, `fail`, `on`, `try`, and `transaction` | `#E08A8A` red | a failure the caller must handle, and a block undone when one happens |
 | `require`, `ensure`, and `result` in an `ensure` | `#C8A06A` brass | a function's rules |
 | `where`, `type` and `as` | `#6AA8C8` steel | which values fit: a range, the records to keep, a kind of record |
 | `round`, `split`, `convert` | `#8FD3B5` mint | money that never loses a cent |
