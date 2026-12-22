@@ -170,6 +170,104 @@ fn decode(part: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// `%20` back to a space, `+` to a space, and so on, in one part of a query string.
+fn decode_query(part: &str) -> String {
+    let bytes = part.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(byte) = u8::from_str_radix(&part[i + 1..i + 3], 16) {
+                out.push(byte);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// One parameter from `request.query`, URL-decoded, or `missing` when it isn't there.
+pub fn query_param(request: &Value, name: &str) -> Result<Value, String> {
+    let Value::Record(fields) = request else {
+        return Err("query_param needs the request a route gets.\n\
+             Write query_param(request, \"page\") inside a route."
+            .to_string());
+    };
+    let Some(Value::Text(query)) = fields
+        .iter()
+        .find(|(field, _)| field == "query")
+        .map(|(_, value)| value)
+    else {
+        return Err("query_param needs the request a route gets.\n\
+             Write query_param(request, \"page\") inside a route."
+            .to_string());
+    };
+    if query.is_empty() || name.is_empty() {
+        return Ok(Value::Missing);
+    }
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (raw_key, raw_val) = pair.split_once('=').unwrap_or((pair, ""));
+        if decode_query(raw_key) == name {
+            return Ok(Value::Found(Box::new(Value::Text(decode_query(raw_val)))));
+        }
+    }
+    Ok(Value::Missing)
+}
+
+/// One cookie from `request.headers.cookie`, or `missing` when it isn't there.
+pub fn cookie(request: &Value, name: &str) -> Result<Value, String> {
+    let Value::Record(fields) = request else {
+        return Err("cookie needs the request a route gets.\n\
+             Write cookie(request, \"session\") inside a route."
+            .to_string());
+    };
+    let Some(Value::Record(headers)) = fields
+        .iter()
+        .find(|(field, _)| field == "headers")
+        .map(|(_, value)| value)
+    else {
+        return Err("cookie needs the request a route gets.\n\
+             Write cookie(request, \"session\") inside a route."
+            .to_string());
+    };
+    if name.is_empty() {
+        return Ok(Value::Missing);
+    }
+    let Some(Value::Text(header)) = headers
+        .iter()
+        .find(|(field, _)| field == "cookie")
+        .map(|(_, value)| value)
+    else {
+        return Ok(Value::Missing);
+    };
+    for pair in header.split(';') {
+        let pair = pair.trim();
+        let Some((raw_key, raw_val)) = pair.split_once('=') else {
+            continue;
+        };
+        if raw_key.trim() == name {
+            let val = raw_val.trim();
+            let val = val
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .unwrap_or(val);
+            return Ok(Value::Found(Box::new(Value::Text(val.to_string()))));
+        }
+    }
+    Ok(Value::Missing)
+}
+
 /// A header name as a Quill field: lowercase, with `-` written as `_`.
 pub fn header_field(name: &str) -> String {
     name.to_ascii_lowercase().replace('-', "_")
@@ -181,6 +279,13 @@ pub fn headers_record<'a>(headers: impl IntoIterator<Item = (&'a str, &'a str)>)
     for (name, value) in headers {
         let field = header_field(name);
         if let Some((_, held)) = fields.iter_mut().find(|(held, _)| *held == field) {
+            if field == "cookie" {
+                if let Value::Text(existing) = held {
+                    existing.push_str("; ");
+                    existing.push_str(value);
+                    continue;
+                }
+            }
             *held = Value::Text(value.to_string());
         } else {
             fields.push((field, Value::Text(value.to_string())));
@@ -829,5 +934,103 @@ mod tests {
     fn free_port_finds_one_that_binds() {
         let open = free_port().expect("a free port");
         assert!(std::net::TcpListener::bind(("127.0.0.1", open)).is_ok());
+    }
+
+    #[test]
+    fn query_param_reads_and_decodes_values() {
+        let req = request_record(
+            "GET",
+            "/search",
+            "q=hello+world&page=2&tag=a%26b&empty=&flag",
+            String::new(),
+            headers_record([]),
+        );
+        assert_eq!(
+            query_param(&req, "q").unwrap(),
+            Value::Found(Box::new(Value::Text("hello world".into())))
+        );
+        assert_eq!(
+            query_param(&req, "page").unwrap(),
+            Value::Found(Box::new(Value::Text("2".into())))
+        );
+        assert_eq!(
+            query_param(&req, "tag").unwrap(),
+            Value::Found(Box::new(Value::Text("a&b".into())))
+        );
+        assert_eq!(
+            query_param(&req, "empty").unwrap(),
+            Value::Found(Box::new(Value::Text(String::new())))
+        );
+        assert_eq!(
+            query_param(&req, "flag").unwrap(),
+            Value::Found(Box::new(Value::Text(String::new())))
+        );
+        assert_eq!(query_param(&req, "missing").unwrap(), Value::Missing);
+    }
+
+    #[test]
+    fn cookie_reads_values_and_handles_multiple_headers() {
+        let headers = headers_record([
+            ("Cookie", "theme=dark; session=\"abc=123\""),
+            ("Cookie", "lang=en"),
+        ]);
+        let req = request_record("GET", "/me", "", String::new(), headers);
+        assert_eq!(
+            cookie(&req, "theme").unwrap(),
+            Value::Found(Box::new(Value::Text("dark".into())))
+        );
+        assert_eq!(
+            cookie(&req, "session").unwrap(),
+            Value::Found(Box::new(Value::Text("abc=123".into())))
+        );
+        assert_eq!(
+            cookie(&req, "lang").unwrap(),
+            Value::Found(Box::new(Value::Text("en".into())))
+        );
+        assert_eq!(cookie(&req, "absent").unwrap(), Value::Missing);
+    }
+
+    #[test]
+    fn a_route_can_read_query_params_and_cookies() {
+        let source = "\
+bring web
+route GET \"/items\"
+  when query_param(request, \"page\")
+    found page ->
+      when cookie(request, \"session\")
+        found key -> respond 200, \"{page}:{key}\"
+        missing -> respond 200, \"{page}:guest\"
+    missing -> respond 200, \"default\"
+";
+        let chunk = compiled(source);
+        let routes = routes(&chunk);
+        let mut log = Vec::new();
+        let sent = answer(
+            &chunk,
+            &routes,
+            "GET",
+            "/items?page=3",
+            String::new(),
+            headers_record([("Cookie", "session=tok9")]),
+            &[],
+            Duration::from_secs(5),
+            &mut log,
+        );
+        assert_eq!(sent.status, 200);
+        assert_eq!(sent.body, "3:tok9");
+
+        let sent = answer(
+            &chunk,
+            &routes,
+            "GET",
+            "/items",
+            String::new(),
+            headers_record([]),
+            &[],
+            Duration::from_secs(5),
+            &mut log,
+        );
+        assert_eq!(sent.status, 200);
+        assert_eq!(sent.body, "default");
     }
 }

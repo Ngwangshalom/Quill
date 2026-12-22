@@ -104,6 +104,8 @@ fn convert(json: &Json, shape: &Shape, place: &str) -> Result<Value, String> {
         (Shape::Number, Json::Number(number)) => {
             Ok(Value::Number(exact(&number.to_string(), place)?))
         }
+        // A database keeps a number that isn't whole as exact text: "2.5".
+        (Shape::Number, Json::String(text)) => Ok(Value::Number(exact(text.trim(), place)?)),
         (Shape::Money(code), Json::Number(number)) => Ok(Value::Money {
             amount: exact(&number.to_string(), place)?,
             currency: code.clone(),
@@ -283,6 +285,18 @@ mod tests {
         );
         let numbers = read("[0.10, -2, 3.5]", &Shape::List(Box::new(Shape::Number))).unwrap();
         assert_eq!(numbers.to_string(), "0.10, -2, 3.5");
+    }
+
+    #[test]
+    fn numbers_read_from_exact_text() {
+        let numbers = read(
+            r#"["2.5", " 0.10 ", "-3"]"#,
+            &Shape::List(Box::new(Shape::Number)),
+        )
+        .unwrap();
+        assert_eq!(numbers.to_string(), "2.5, 0.10, -3");
+        assert!(read(r#""lots""#, &Shape::Number).is_err());
+        assert!(read(r#""1e3""#, &Shape::Number).is_err());
     }
 
     #[test]

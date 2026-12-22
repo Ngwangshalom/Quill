@@ -1,0 +1,263 @@
+-- Kopsala Market: people sell things to each other and pay from a wallet.
+--
+-- What it shows: accounts with hashed passwords, sessions by Bearer token or
+-- cookie, exact money with fees, shipping and euro prices, a ledger where every
+-- movement is a row, and a transaction so that a purchase moves the stock, the
+-- buyer's money, the seller's money and the market's fee together, or not at all.
+--
+-- Run:   quill run examples/market/server.quill
+-- Try:
+--   curl -X POST localhost:8080/signup -d '{"email":"omar@kopsala.app","password":"correct horse battery"}'
+--   curl -X POST localhost:8080/signup -d '{"email":"amina@kopsala.app","password":"staple battery horse"}'
+--   curl -i -X POST localhost:8080/login -d '{"email":"omar@kopsala.app","password":"correct horse battery"}'
+--   curl -X POST localhost:8080/listings -H "Authorization: Bearer OMAR_TOKEN" \
+--     -d '{"title":"Brass lamp","price":"37.45","kilos":2,"stock":5}'
+--   curl 'localhost:8080/listings?max=50'
+--   curl 'localhost:8080/listings/1/split?people=3'
+--   curl -X POST localhost:8080/orders -H "Authorization: Bearer AMINA_TOKEN" -d '{"listing":1,"quantity":2}'
+--   curl localhost:8080/wallet -H "Cookie: session=AMINA_TOKEN"
+bring web
+bring db
+bring passwords
+bring sessions
+bring types
+bring pricing
+permit read "data"
+permit write "data"
+
+type TopUp
+  amount: USD where 1 USD..1000 USD
+
+-- The Bearer token wins; a browser that signed in sends the session cookie instead.
+fn token_of(bearer: maybe text, kept: maybe text) -> maybe text
+  when bearer
+    found key -> return found key
+    missing -> return kept
+
+--- Who owns this token. Only its hash is stored, never the token itself.
+fn signed_in(bearer: maybe text, kept: maybe text) -> text
+  fails SignedOut, DatabaseFailed, Invalid
+  var key = ""
+  when token_of(bearer, kept)
+    found token -> set key = token
+    missing -> fail SignedOut
+  lookup = record token = hash key
+  matches = try query("data/market.db", "select token, email from sessions where token = :token", lookup) as list of Session
+  when
+    count of matches == 0 -> fail SignedOut
+  return (matches at 1).email
+
+fn wallet_of(email: text) -> Wallet
+  fails DatabaseFailed, Invalid
+  lookup = record email = email
+  rows = try query("data/market.db", "select email, balance, version from wallets where email = :email", lookup) as list of Wallet
+  return rows at 1
+
+fn listing(id: number) -> maybe Listing
+  fails DatabaseFailed, Invalid
+  wanted = record id = id
+  rows = try query("data/market.db", "select id, seller, title, price, kilos, stock from listings where id = :id", wanted) as list of Listing
+  return when
+    count of rows == 0 -> missing
+    else -> found (rows at 1)
+
+-- One movement of money on a wallet: the ledger row, and the wallet's new balance.
+-- The ledger keeps (email, version) unique, so a second movement that read the
+-- same version fails, and its whole transaction is undone.
+fn movement(wallet: Wallet, amount: USD, note: text) -> Movement
+  require wallet.balance + amount >= 0 USD
+  return Movement email = wallet.email, before = wallet.version, version = wallet.version + 1, amount = amount, balance = wallet.balance + amount, note = note
+
+type Movement
+  email: text
+  before: number
+  version: number
+  amount: USD
+  balance: USD
+  note: text
+
+transaction "data/market.db"
+  accounts = change("data/market.db", "create table if not exists accounts (email text primary key, password text not null)")
+  sessions = change("data/market.db", "create table if not exists sessions (token text primary key, email text not null)")
+  wallets = change("data/market.db", "create table if not exists wallets (email text primary key, balance text not null, version integer not null)")
+  ledger = change("data/market.db", "create table if not exists ledger (email text not null, version integer not null, amount text not null, note text not null, unique (email, version))")
+  listings = change("data/market.db", "create table if not exists listings (id integer primary key, seller text not null, title text not null, price text not null, kilos text not null, stock integer not null check (stock >= 0))")
+  orders = change("data/market.db", "create table if not exists orders (id integer primary key, buyer text not null, listing integer not null, quantity integer not null, total text not null, placed text not null, arrives text not null)")
+  house = change("data/market.db", "insert or ignore into wallets (email, balance, version) values ('market@kopsala.app', '0', 0)")
+on DatabaseFailed -> say "The market's database couldn't be set up in data/market.db."
+
+say "Kopsala Market is open."
+
+route GET "/health"
+  respond 200, "ok"
+
+route POST "/signup"
+  form = request.body as Signup
+    on Invalid -> respond 400, "Send an email and a password."
+  when
+    length of form.password < 12 -> respond 400, "Use a password of at least 12 letters."
+  account = record email = form.email, password = hash_password(form.password)
+  opening = Wallet email = form.email, balance = 0 USD, version = 0
+  welcome = movement(opening, 100 USD, "Welcome credit")
+  transaction "data/market.db"
+    made = change("data/market.db", "insert into accounts (email, password) values (:email, :password)", account)
+    opened = change("data/market.db", "insert into wallets (email, balance, version) values (:email, :balance, :version)", welcome)
+    noted = change("data/market.db", "insert into ledger (email, version, amount, note) values (:email, :version, :amount, :note)", welcome)
+  on DatabaseFailed -> respond 409, "That email already has an account."
+  respond 201, "Welcome. Your wallet starts with 100 USD."
+
+route POST "/login"
+  form = request.body as Signup
+    on Invalid -> respond 400, "Send an email and a password."
+  matches = query("data/market.db", "select email, password from accounts where email = :email", form) as list of Account
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid -> respond 500, "The accounts table isn't what this route expects."
+  when
+    count of matches == 0 -> respond 401, "That email and password don't match."
+  account = matches at 1
+  when
+    not check_password(form.password, account.password) -> respond 401, "That email and password don't match."
+  token = issue_token()
+  session = record token = hash token, email = account.email
+  saved = change("data/market.db", "insert into sessions (token, email) values (:token, :email)", session)
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+  reply = record token = token
+  respond 200, reply, list "Set-Cookie: session={token}; HttpOnly; SameSite=Lax; Path=/"
+
+route POST "/logout"
+  when token_of(bearer of request, cookie(request, "session"))
+    found key ->
+      lookup = record token = hash key
+      removed = change("data/market.db", "delete from sessions where token = :token", lookup)
+        on DatabaseFailed -> respond 503, "Try again in a moment."
+      respond 200, "Signed out.", list "Set-Cookie: session=; Max-Age=0; Path=/"
+    missing -> respond 401, "You weren't signed in."
+
+route GET "/wallet"
+  email = signed_in(bearer of request, cookie(request, "session"))
+    on SignedOut -> respond 401, "Sign in first."
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid -> respond 500, "The sessions table isn't what this route expects."
+  wallet = wallet_of(email)
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid -> respond 500, "The wallets table isn't what this route expects."
+  lookup = record email = email
+  history = query("data/market.db", "select amount, note, version from ledger where email = :email", lookup) as list of Entry
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid -> respond 500, "The ledger isn't what this route expects."
+  reply = record email = email, balance = wallet.balance, in_euros = round (convert wallet.balance to EUR at 0.92) to cents, history = history sorted by highest version
+  respond 200, reply
+
+route POST "/wallet/top-up"
+  email = signed_in(bearer of request, cookie(request, "session"))
+    on SignedOut -> respond 401, "Sign in first."
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid -> respond 500, "The sessions table isn't what this route expects."
+  top_up = request.body as TopUp
+    on Invalid -> respond 400, "Send an amount from 1 to 1000 USD."
+  wallet = wallet_of(email)
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid -> respond 500, "The wallets table isn't what this route expects."
+  credit = movement(wallet, top_up.amount, "Top-up")
+  transaction "data/market.db"
+    noted = change("data/market.db", "insert into ledger (email, version, amount, note) values (:email, :version, :amount, :note)", credit)
+    kept = change("data/market.db", "update wallets set balance = :balance, version = :version where email = :email and version = :before", credit)
+  on DatabaseFailed -> respond 409, "Your wallet changed just now. Nothing was added; try again."
+  reply = record balance = credit.balance
+  respond 200, reply
+
+route GET "/listings"
+  everything = query("data/market.db", "select id, seller, title, price, kilos, stock from listings where stock > 0") as list of Listing
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid -> respond 500, "The listings table isn't what this route expects."
+  var shown = everything
+  when query_param(request, "max")
+    found written ->
+      most = written as USD
+        on Invalid -> respond 400, "max is an amount, like ?max=50."
+      set shown = everything where price <= most
+    missing -> set shown = everything
+  respond 200, shown sorted by price
+
+route POST "/listings"
+  seller = signed_in(bearer of request, cookie(request, "session"))
+    on SignedOut -> respond 401, "Sign in first."
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid -> respond 500, "The sessions table isn't what this route expects."
+  item = request.body as NewListing
+    on Invalid -> respond 400, "Send a title, a price from 1 to 100000 USD, kilos from 0 to 50, and a stock from 1 to 1000."
+  row = record seller = seller, title = item.title, price = item.price, kilos = item.kilos, stock = item.stock
+  added = change("data/market.db", "insert into listings (seller, title, price, kilos, stock) values (:seller, :title, :price, :kilos, :stock)", row)
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+  respond 201, item
+
+route GET "/listings/{id}/split"
+  number_id = id as number
+    on Invalid -> respond 400, "{id} isn't a listing number."
+  var people = 2
+  when query_param(request, "people")
+    found written ->
+      asked = written as number
+        on Invalid -> respond 400, "people is a whole number, like ?people=3."
+      set people = asked
+    missing -> set people = 2
+  when
+    people < 1 or people > 50 or people != round people -> respond 400, "people is a whole number from 1 to 50."
+  wanted = listing(number_id)
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid -> respond 500, "The listings table isn't what this route expects."
+  when wanted
+    found item ->
+      when
+        item.stock == 0 -> respond 409, "{item.title} is sold out."
+      bill = receipt(item, 1, today)
+      reply = record title = item.title, total = bill.total, people = people, shares = split bill.total into people
+      respond 200, reply
+    missing -> respond 404, "There's no listing {id}."
+
+route POST "/orders"
+  buyer = signed_in(bearer of request, cookie(request, "session"))
+    on SignedOut -> respond 401, "Sign in first."
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid -> respond 500, "The sessions table isn't what this route expects."
+  order = request.body as Order
+    on Invalid -> respond 400, "Send a listing number and a quantity from 1 to 20."
+  wanted = listing(order.listing)
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid -> respond 500, "The listings table isn't what this route expects."
+  when wanted
+    found item ->
+      when
+        item.seller == buyer -> respond 400, "You can't buy your own listing."
+        item.stock == 0 -> respond 409, "{item.title} is sold out."
+        order.quantity > item.stock -> respond 409, "Only {item.stock} of {item.title} left."
+      bill = receipt(item, order.quantity, today)
+      payer = wallet_of(buyer)
+        on DatabaseFailed -> respond 503, "Try again in a moment."
+        on Invalid -> respond 500, "The wallets table isn't what this route expects."
+      when
+        payer.balance < bill.total -> respond 402, "That costs {bill.total}, and your wallet holds {payer.balance}."
+      payee = wallet_of(item.seller)
+        on DatabaseFailed -> respond 503, "Try again in a moment."
+        on Invalid -> respond 500, "The wallets table isn't what this route expects."
+      house = wallet_of("market@kopsala.app")
+        on DatabaseFailed -> respond 503, "Try again in a moment."
+        on Invalid -> respond 500, "The wallets table isn't what this route expects."
+      note = "{order.quantity} x {item.title}"
+      take = movement(payer, 0 USD - bill.total, "Bought {note}")
+      pay = movement(payee, payout(bill.subtotal) + bill.shipping, "Sold {note}")
+      fee = movement(house, bill.fee, "Fee on {note}")
+      when
+        take.amount + pay.amount + fee.amount != 0 USD -> respond 500, "The money doesn't add up, so nothing was moved."
+      placed = record buyer = buyer, listing = item.id, quantity = order.quantity, total = bill.total, placed = now, arrives = bill.arrives
+      transaction "data/market.db"
+        sold = change("data/market.db", "update listings set stock = stock - :quantity where id = :listing", order)
+        made = change("data/market.db", "insert into orders (buyer, listing, quantity, total, placed, arrives) values (:buyer, :listing, :quantity, :total, :placed, :arrives)", placed)
+        var noted = 0
+        var kept = 0
+        for step in list take, pay, fee
+          set noted = change("data/market.db", "insert into ledger (email, version, amount, note) values (:email, :version, :amount, :note)", step)
+          set kept = change("data/market.db", "update wallets set balance = :balance, version = :version where email = :email and version = :before", step)
+      on DatabaseFailed -> respond 409, "Someone bought or paid at the same moment. Nothing was charged; try again."
+      respond 201, bill
+    missing -> respond 404, "There's no listing {order.listing}."

@@ -1,0 +1,53 @@
+-- The shapes of everything the market keeps or sends.
+
+type Signup
+  email: text
+  password: text
+
+type Account
+  email: text
+  password: text
+
+type Session
+  token: text
+  email: text
+
+-- A wallet's version goes up by one on every movement, so two movements that
+-- read the same balance can't both be saved.
+type Wallet
+  email: text
+  balance: USD
+  version: number
+
+type Entry
+  amount: USD
+  note: text
+  version: number
+
+type Listing
+  id: number
+  seller: text
+  title: text
+  price: USD
+  kilos: number
+  stock: number
+
+type NewListing
+  title: text
+  price: USD where 1 USD..100000 USD
+  kilos: number where 0..50
+  stock: number where 1..1000
+
+type Order
+  listing: number
+  quantity: number where 1..20
+
+type Receipt
+  title: text
+  quantity: number
+  subtotal: USD
+  shipping: USD
+  fee: USD
+  total: USD
+  in_euros: EUR
+  arrives: date

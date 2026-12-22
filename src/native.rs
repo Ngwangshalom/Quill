@@ -28,6 +28,8 @@ pub enum Kind {
     Number,
     /// What a route sends back: `status`, `body`, and `kind`, the type of the body.
     Response,
+    /// The `request` record a route gets.
+    Request,
 }
 
 /// One of Quill's own functions.
@@ -107,6 +109,22 @@ pub const NATIVES: &[Native] = &[
             ("headers", Kind::TextList),
         ],
         result: Some(Kind::Response),
+        fails: &[],
+        guard: None,
+        module: Some("web"),
+    },
+    Native {
+        name: "query_param",
+        params: &[("request", Kind::Request), ("name", Kind::Text)],
+        result: Some(Kind::MaybeText),
+        fails: &[],
+        guard: None,
+        module: Some("web"),
+    },
+    Native {
+        name: "cookie",
+        params: &[("request", Kind::Request), ("name", Kind::Text)],
+        result: Some(Kind::MaybeText),
         fails: &[],
         guard: None,
         module: Some("web"),
@@ -549,6 +567,14 @@ pub fn call(
         "check_password" => crate::passwords::check(&text(0)?, &text(1)?)
             .map(|same| Outcome::Value(Value::Bool(same))),
         "issue_token" => Ok(Outcome::Value(Value::Text(crate::sessions::issue_token()))),
+        "query_param" => {
+            let request = args.first().unwrap_or(&Value::Missing);
+            crate::web::query_param(request, &text(1)?).map(Outcome::Value)
+        }
+        "cookie" => {
+            let request = args.first().unwrap_or(&Value::Missing);
+            crate::web::cookie(request, &text(1)?).map(Outcome::Value)
+        }
         "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan2" | "radians" => {
             let number = |at: usize| match args.get(at) {
                 Some(Value::Number(number)) => Ok(*number),

@@ -1,0 +1,61 @@
+-- The market's rules for money and delivery. Nothing here touches the database,
+-- so every rule is tested on its own: quill test examples/market/pricing.quill
+bring types
+
+--- The market keeps 3% of a sale, rounded to cents, and never less than 1 USD.
+--- example: market_fee(100 USD) == 3 USD
+--- example: market_fee(37.45 USD) == 1.12 USD
+--- example: market_fee(10 USD) == 1 USD
+fn market_fee(subtotal: USD where 0.01 USD..2000000 USD) -> USD
+  ensure result >= 1 USD
+  fee = round 3% of subtotal to cents
+  return when
+    fee < 1 USD -> 1 USD
+    else -> fee
+
+--- Shipping: 4 USD for the first kilo, then 1.50 USD for each kilo after it.
+--- example: shipping(1) == 4 USD
+--- example: shipping(5) == 10 USD
+--- example: shipping(0) == 4 USD
+fn shipping(kilos: number where 0..1000) -> USD
+  return when
+    kilos <= 1 -> 4 USD
+    else -> 4 USD + (kilos - 1) * 1.5 USD
+
+--- What the seller is paid: the subtotal less the market's fee.
+--- example: payout(100 USD) == 97 USD
+fn payout(subtotal: USD) -> USD
+  ensure result >= 0 USD
+  return subtotal - market_fee(subtotal)
+
+--- Orders arrive three days later, but nothing is delivered on a Sunday.
+--- example: arrival(date "2026-12-21") == date "2026-12-24"
+--- example: arrival(date "2026-12-24") == date "2026-12-28"
+fn arrival(placed: date) -> date
+  arrives = placed + 3 days
+  return when
+    arrives.weekday == "Sunday" -> arrives + 1 day
+    else -> arrives
+
+--- The full bill for buying `quantity` of one listing.
+fn receipt(item: Listing, quantity: number where 1..20, placed: date) -> Receipt
+  require quantity <= item.stock
+  ensure result.total == result.subtotal + result.shipping
+  subtotal = item.price * quantity
+  carry = shipping(item.kilos * quantity)
+  total = subtotal + carry
+  return Receipt title = item.title, quantity = quantity, subtotal = subtotal, shipping = carry, fee = market_fee(subtotal), total = total, in_euros = round (convert total to EUR at 0.92) to cents, arrives = arrival(placed)
+
+-- Two brass lamps of 2 kilos each, bought on a Monday.
+fn two_lamps() -> Receipt
+  lamp = Listing id = 1, seller = "omar@kopsala.app", title = "Brass lamp", price = 37.45 USD, kilos = 2, stock = 5
+  return receipt(lamp, 2, date "2026-12-21")
+
+check two_lamps().subtotal == 74.9 USD
+check two_lamps().shipping == 8.5 USD
+check two_lamps().total == 83.4 USD
+check two_lamps().fee == 2.25 USD
+check two_lamps().in_euros == 76.73 EUR
+check two_lamps().arrives == date "2026-12-24"
+check payout(two_lamps().subtotal) == 72.65 USD
+check split two_lamps().total into 3 == list 27.8 USD, 27.8 USD, 27.8 USD

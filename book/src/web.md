@@ -64,6 +64,31 @@ route GET "/me"
   respond 200, request.headers.authorization
 ```
 
+To read one value from the query string (`?page=2&q=brass+band`) or from a `Cookie` header without crashing when it is absent, use `query_param(request, name)` and `cookie(request, name)`. Both give back a [maybe text](maybe.md):
+
+```quill,ignore
+bring web
+
+route GET "/acts"
+  when query_param(request, "page")
+    found page -> respond 200, "Page {page}"
+    missing -> respond 200, "Page 1"
+
+route GET "/account"
+  when cookie(request, "session")
+    found key -> respond 200, "Signed in with {key}"
+    missing -> respond 401, "Sign in first."
+```
+
+`query_param` decodes `+` and `%20` to spaces, and `cookie` trims whitespace and optional surrounding quotes. To set a cookie on an answer, pass a `Set-Cookie` header to `respond`:
+
+```quill,ignore
+bring web
+
+route POST "/login"
+  respond 200, "Signed in.", list "Set-Cookie: session=abc123; HttpOnly; SameSite=Lax; Path=/"
+```
+
 A body is usually JSON. Read it as a type with `as`, and every rule is checked before your code uses it:
 
 ```quill,ignore

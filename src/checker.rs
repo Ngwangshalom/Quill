@@ -333,6 +333,28 @@ fn native_signatures(modules: &[String]) -> Vec<KnownFn> {
                         kind: Kind::List(Box::new(Kind::Text)),
                     },
                 ]),
+                native::Kind::Request => Kind::Record(vec![
+                    FieldKind {
+                        name: "method".to_string(),
+                        kind: Kind::Text,
+                    },
+                    FieldKind {
+                        name: "path".to_string(),
+                        kind: Kind::Text,
+                    },
+                    FieldKind {
+                        name: "query".to_string(),
+                        kind: Kind::Text,
+                    },
+                    FieldKind {
+                        name: "body".to_string(),
+                        kind: Kind::Text,
+                    },
+                    FieldKind {
+                        name: "headers".to_string(),
+                        kind: Kind::Record(vec![]),
+                    },
+                ]),
                 native::Kind::Answer => Kind::Record(vec![
                     FieldKind {
                         name: "status".to_string(),
