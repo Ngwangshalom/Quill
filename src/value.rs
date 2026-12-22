@@ -94,21 +94,22 @@ impl fmt::Display for Value {
             Value::Number(number) => write!(f, "{number}"),
             Value::Bool(value) => write!(f, "{value}"),
             Value::List(items) if items.is_empty() => write!(f, "an empty list"),
-            Value::List(items) => {
-                for (index, item) in items.iter().enumerate() {
-                    if index > 0 {
-                        write!(f, ", ")?;
-                    }
-                    write!(f, "{item}")?;
-                }
-                Ok(())
+            // A list of records shows one record on each line, its fields side by side.
+            Value::List(items) if matches!(items[0], Value::Record(_)) => {
+                let lines: Vec<String> = items.iter().map(Value::one_line).collect();
+                write!(f, "{}", lines.join("\n"))
             }
+            Value::List(items) => {
+                let shown: Vec<String> = items.iter().map(Value::inside).collect();
+                write!(f, "{}", shown.join(", "))
+            }
+            // One record on its own shows one field on each line.
             Value::Record(fields) => {
                 for (index, (name, value)) in fields.iter().enumerate() {
                     if index > 0 {
                         writeln!(f)?;
                     }
-                    write!(f, "{name}: {value}")?;
+                    write!(f, "{name}: {}", value.inside())?;
                 }
                 Ok(())
             }
@@ -126,6 +127,37 @@ impl fmt::Display for Value {
 }
 
 impl Value {
+    /// A record as one line, `name: Amina, fee: 500 USD`. Anything else as usual.
+    fn one_line(&self) -> String {
+        match self {
+            Value::Record(fields) => fields
+                .iter()
+                .map(|(name, value)| format!("{name}: {}", value.inside()))
+                .collect::<Vec<_>>()
+                .join(", "),
+            other => other.inside(),
+        }
+    }
+
+    /// A value put inside text, `"Orders: {orders}"`: always one line.
+    pub fn in_text(&self) -> String {
+        self.one_line()
+    }
+
+    /// A value shown inside a line, as a field or a list item: a record is in brackets,
+    /// so its fields don't run into the fields around it.
+    fn inside(&self) -> String {
+        match self {
+            Value::Record(_) => format!("({})", self.one_line()),
+            Value::List(items) if !items.is_empty() => {
+                let shown: Vec<String> = items.iter().map(Value::inside).collect();
+                shown.join(", ")
+            }
+            Value::Found(value) => format!("found {}", value.inside()),
+            other => other.to_string(),
+        }
+    }
+
     /// A failure called `name`, with the reason the caller reads in `on name why -> ...`.
     pub fn failure(name: &str, reason: impl Into<String>) -> Value {
         Value::Failure {

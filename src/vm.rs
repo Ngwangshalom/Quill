@@ -308,11 +308,7 @@ fn execute(
                     .len()
                     .checked_sub(count)
                     .ok_or_else(|| internal(span, "the value stack is empty"))?;
-                let text: String = stack
-                    .split_off(start)
-                    .iter()
-                    .map(Value::to_string)
-                    .collect();
+                let text: String = stack.split_off(start).iter().map(Value::in_text).collect();
                 stack.push(Value::Text(text));
             }
             Op::JumpIfFalse(target) => {
@@ -2694,6 +2690,20 @@ e = \"\"\"\\{\"guests\": 900\\}\"\"\" as Booking\n  on Invalid why -> say why\n"
             run_source(source).unwrap(),
             "the amount is 0 USD\ntry: the amount is -1 USD\nagain: the amount is 0 USD\nDeclined\n\
 guests is 900, but it has to be from 1 through 500\n"
+        );
+    }
+
+    #[test]
+    fn a_list_of_records_shows_one_record_on_each_line() {
+        let source =
+            "a = record city = \"Oslo\", fee = 30 USD\nb = record city = \"Lagos\", fee = 1 USD\n\
+all = list a, b\nsay all\ndesk = record name = \"Front\", boss = a, team = all\nsay desk\n\
+say \"{a} / {all}\"\nsay list 1, 2\n";
+        assert_eq!(
+            run_source(source).unwrap(),
+            "city: Oslo, fee: 30 USD\ncity: Lagos, fee: 1 USD\n\
+name: Front\nboss: (city: Oslo, fee: 30 USD)\nteam: (city: Oslo, fee: 30 USD), (city: Lagos, fee: 1 USD)\n\
+city: Oslo, fee: 30 USD / (city: Oslo, fee: 30 USD), (city: Lagos, fee: 1 USD)\n1, 2\n"
         );
     }
 

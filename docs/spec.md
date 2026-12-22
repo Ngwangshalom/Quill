@@ -144,8 +144,9 @@ Comparing ignores trailing zeros: `0.10 == 0.1` is `true`.
 - Number: as described in §4.2.
 - Money: the amount, a space, and the currency. The amount is shown in whole units (`90 USD`), or with every digit of the currency's smallest unit (`7.50 USD`, not `7.5 USD`; `1.500 KWD`). Digits smaller than that unit stay visible (`0.125 USD`). Most currencies have 2 digits. BIF, CLP, DJF, GNF, ISK, JPY, KMF, KRW, PYG, RWF, UGX, VND, VUV, XAF, XOF and XPF have none. BHD, IQD, JOD, KWD, LYD, OMR and TND have 3.
 - true/false: the word `true` or `false`.
-- list: the items separated by commas, or `an empty list` when there are none. `list "coding", "reading"` is shown as `coding, reading`.
-- record: one field per line, as `name: value`.
+- list: the items separated by commas, or `an empty list` when there are none. `list "coding", "reading"` is shown as `coding, reading`. A list of records shows one record on each line, its fields on that line: `name: Amina, fee: 500 USD`.
+- record: one field per line, as `name: value`. Inside text (`{}`), a record is one line, its fields separated by commas.
+- A record inside another value (a field of a record, or an item of a list of records shown inside text) is shown in brackets on one line: `boss: (name: Amina, fee: 500 USD)`.
 - date: year-month-day, `2026-12-04`.
 - time: the date, the hour and minute, and the zone, `2026-12-04 18:30 Asia/Dubai`; seconds are shown when there are any (`18:30:15`). A zone with no name is shown as its offset, `+04:00`.
 - duration: the count and the unit, `3 days`, `1 hour`.

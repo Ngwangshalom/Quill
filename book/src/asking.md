@@ -116,6 +116,21 @@ Nchang Sisters
 
 The first record in `people` has `name`, `age`, and `fee`. It does not have any other field the original record had.
 
+`say people` shows the whole list, one record on each line:
+
+```quill
+sisters = record name = "Nchang Sisters", age = 24, fee = 80000 USD
+brass = record name = "Bamenda Brass", age = 31, fee = 150000 USD
+roster = list sisters, brass
+
+say get name, fee of roster
+```
+
+```output
+name: Nchang Sisters, fee: 80000 USD
+name: Bamenda Brass, fee: 150000 USD
+```
+
 The same line reads one record. The result is one record with only the fields you named:
 
 ```quill

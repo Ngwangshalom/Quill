@@ -233,6 +233,8 @@ street: 123 Main St
 city: Anytown
 ```
 
+Inside text, a record stays on one line: `say "Send it to {address}"` shows `Send it to street: 123 Main St, city: Anytown`. A record inside another record, or inside a list in text, is put in brackets so its fields don't run into the fields around it.
+
 A short record can sit on one line: `address = record city = "Anytown", state = "CA"`. Braces are not how Quill writes a record. The word is `record`.
 
 Fields can be different kinds. `city` can be text while another field is a number. Two records are the same kind when they have the same field names and each field has the same kind. The order you write the fields does not matter for that.
