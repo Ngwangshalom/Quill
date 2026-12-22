@@ -4351,19 +4351,13 @@ impl<'a> Checker<'a> {
                 return Kind::Unknown;
             }
         };
-        let key = self.field_kind(&fields, by, by_span);
+        // A record whose value is missing is left out, as `sum` leaves out a missing amount.
+        let key = match self.field_kind(&fields, by, by_span) {
+            Kind::Maybe(inner) => *inner,
+            other => other,
+        };
         match &key {
             Kind::Unknown => return Kind::Unknown,
-            Kind::Maybe(_) => {
-                self.problems.push(Diagnostic::new(
-                    by_span,
-                    format!(
-                        "{by} can be missing, and by needs a value in every record to put it in a group.\n\
-                         Group by a field every record has, like a name, a number or a choice."
-                    ),
-                ));
-                return Kind::Unknown;
-            }
             Kind::List(_) | Kind::Record(_) => {
                 self.problems.push(Diagnostic::new(
                     by_span,
@@ -5510,6 +5504,26 @@ fn comparison_problem(
         });
     }
 
+    // `city == missing` and `city != missing` ask whether a maybe has a value.
+    let missing_side = match (&left.kind, &right.kind) {
+        (ExprKind::Missing, ExprKind::Missing) => None,
+        (ExprKind::Missing, _) => Some((right, &right_kind)),
+        (_, ExprKind::Missing) => Some((left, &left_kind)),
+        _ => None,
+    };
+    if let Some((side, kind)) = missing_side {
+        if matches!(kind, Kind::Maybe(_)) {
+            return None;
+        }
+        return Some(Diagnostic::new(
+            side.span,
+            format!(
+                "{side} is {}, so it is always there and never missing.\n\
+                 Only a maybe can be missing, like a field written maybe text.",
+                kind.with_article()
+            ),
+        ));
+    }
     if left_kind == right_kind {
         return None;
     }
@@ -7181,6 +7195,10 @@ say count
         assert!(found
             .message
             .starts_with("This groups by fee and also gives the fee"));
+        let found = problem("n = 3\nsay n == missing");
+        assert!(found
+            .message
+            .starts_with("n is a Number, so it is always there and never missing."));
         let found = problem(&format!("{start}say count of orders by citty"));
         assert!(found
             .message

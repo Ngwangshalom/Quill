@@ -1019,7 +1019,11 @@ fn shift(
 fn compare(op: Comparison, left: &Value, right: &Value) -> Option<bool> {
     match op {
         Comparison::Equal | Comparison::NotEqual => {
-            if std::mem::discriminant(left) != std::mem::discriminant(right) {
+            let maybes = matches!(
+                (left, right),
+                (Value::Found(_), Value::Missing) | (Value::Missing, Value::Found(_))
+            );
+            if !maybes && std::mem::discriminant(left) != std::mem::discriminant(right) {
                 return None;
             }
             let equal = left == right;
@@ -1377,7 +1381,9 @@ fn group(
     };
     let mut groups: Vec<(Value, Vec<Value>)> = Vec::new();
     for item in items {
-        let key = record_field(&item, by, span)?;
+        let Some(key) = present(record_field(&item, by, span)?) else {
+            continue;
+        };
         match groups.iter_mut().find(|(seen, _)| *seen == key) {
             Some((_, members)) => members.push(item),
             None => groups.push((key, vec![item])),
@@ -2691,6 +2697,15 @@ e = \"\"\"\\{\"guests\": 900\\}\"\"\" as Booking\n  on Invalid why -> say why\n"
             "the amount is 0 USD\ntry: the amount is -1 USD\nagain: the amount is 0 USD\nDeclined\n\
 guests is 900, but it has to be from 1 through 500\n"
         );
+    }
+
+    #[test]
+    fn equals_missing_asks_whether_a_maybe_is_there() {
+        let source = "fn city(id: number) -> maybe text\n  when\n    id == 1 -> return missing\n    else -> return found \"Oslo\"\n\
+a = record id = 1, city = city(1)\nb = record id = 2, city = city(2)\nall = list a, b\n\
+say count of all where city != missing\nsay city(1) == missing\nsay missing != city(2)\n\
+for row in count of all by city\n  say \"{row.city} {row.count}\"\n";
+        assert_eq!(run_source(source).unwrap(), "1\ntrue\ntrue\nOslo 1\n");
     }
 
     #[test]

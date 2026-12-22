@@ -67,9 +67,51 @@ One costs 2.50, two cost 5.00
 
 The kind after `maybe` can be `text`, `number`, `true/false`, a currency such as `USD`, or a list of one of those.
 
+## Is it there? `== missing`
+
+Sometimes you only want to know whether there is a value, not what it is. `== missing` asks that, and `!= missing` asks the opposite. Both give `true` or `false`, so they work in a `when` or after `where`:
+
+```quill
+fn city_for(id: number) -> maybe text
+  when
+    id == 1 -> return missing
+    else -> return found "Oslo"
+
+a = record id = 1, city = city_for(1)
+b = record id = 2, city = city_for(2)
+orders = list a, b
+
+say count of orders where city != missing
+say get id of orders where city == missing
+```
+
+```output
+1
+1
+```
+
+Use `when` with `found` and `missing` when you need the value itself. Use `== missing` when the answer is yes or no.
+
+Only a maybe can be missing. A plain value is always there, so asking is a mistake:
+
+```quill,error
+price = 2.50
+say price == missing
+```
+
+```output
+Problem on line 2 of example.quill:
+
+    say price == missing
+        ^^^^^
+price is a Number, so it is always there and never missing.
+Only a maybe can be missing, like a field written maybe text.
+```
+
 ## Try it
 
 1. Call `find_price("cake")` and handle both cases. The cake is missing.
 2. Change the function so `"cake"` is found at `4`.
 3. Remove the `missing` case and read what Quill says.
 4. Turn the `missing` case into a block that says two lines: what was asked for, and that it isn't sold.
+5. `say find_price("cake") == missing`, then try it with `"bread"`.

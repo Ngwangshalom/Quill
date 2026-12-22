@@ -502,7 +502,7 @@ Oslo: 1
 Lagos: 2
 ```
 
-Read it as: "the sum of the fee of the orders, by status." The answer is a list with one row for each status. Each row is a record with two fields: the status, and the total. The total keeps the name of the amount, so `sum fee` gives rows with `fee`. `count` gives rows with `count`. The rows come in the order their value first appears in the list.
+Read it as: "the sum of the fee of the orders, by status." The answer is a list with one row for each status. Each row is a record with two fields: the status, and the total. The total keeps the name of the amount, so `sum fee` gives rows with `fee`. `count` gives rows with `count`. The rows come in the order their value first appears in the list. A record whose value is `missing` is left out, the way `sum` leaves out a missing amount.
 
 You don't keep a running total for each group, and you don't need a record of totals to fill in by hand. `for` walks the rows, the same way it walks any list.
 
