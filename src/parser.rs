@@ -5381,6 +5381,28 @@ impl<'a> Parser<'a> {
                      Write the next item, or remove the comma.",
                 ));
             }
+            // `ages = list 1, 2, note = "x"` inside a record: `note =` starts the next
+            // field, but a list would take it as one more item.
+            if let TokenKind::Identifier(name) = &self.peek().kind {
+                if self.peek_at(1).kind == TokenKind::Equals {
+                    let so_far = Expr {
+                        span: keyword.span(),
+                        kind: ExprKind::List {
+                            items: items.clone(),
+                            empty: None,
+                        },
+                    };
+                    return Err(Diagnostic::new(
+                        self.peek().span(),
+                        format!(
+                            "{so_far}, {name} = ... reads {name} as one more item of the list, \
+                             so the list doesn't end where the field {name} begins.\n\
+                             Put the list in brackets, so the comma after it starts the next field."
+                        ),
+                    )
+                    .suggest(format!("({so_far}), {name} =")));
+                }
+            }
             items.push(self.sum()?);
         }
         if let Some(problem) = joined_inside(&keyword, &items) {
@@ -7580,6 +7602,21 @@ mod tests {
             .starts_with("list 1, 2 + list 3 reads as one list, whose last item is 2 + list 3."));
         assert_eq!(wrong.suggestion.as_deref(), Some("(list 1, 2) + (list 3)"));
         assert!(parse_source("xs = (list 1, 2) + (list 3)\nys = list 1 + 2, 3\n").is_ok());
+    }
+
+    #[test]
+    fn a_list_before_another_field_needs_brackets() {
+        let wrong = parse_source("p = record tags = list 1, 2, note = \"x\"\n").unwrap_err();
+        assert!(wrong
+            .message
+            .starts_with("list 1, 2, note = ... reads note as one more item of the list"));
+        assert_eq!(wrong.suggestion.as_deref(), Some("(list 1, 2), note ="));
+        let wrong = parse_source("q = p with tags = list 1, note = \"y\"\n").unwrap_err();
+        assert!(wrong.message.starts_with("list 1, note = ..."));
+        assert!(parse_source(
+            "p = record tags = (list 1, 2), note = \"x\"\nq = record note = \"x\", tags = list 1, 2\n"
+        )
+        .is_ok());
     }
 
     #[test]
