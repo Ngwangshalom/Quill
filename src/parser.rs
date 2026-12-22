@@ -3293,7 +3293,9 @@ impl<'a> Parser<'a> {
                 self.advance();
                 SigKind::Money(code)
             }
-            TokenKind::Identifier(name) if is_type_name(name) && !currency_letters(name) => {
+            // `Age` is a type here. The checker knows every type, so it says when a
+            // name like `Usd` that no type writes was meant as a currency.
+            TokenKind::Identifier(name) if is_type_name(name) => {
                 let name = name.clone();
                 self.advance();
                 SigKind::Named(name)

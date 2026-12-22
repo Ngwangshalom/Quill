@@ -7,7 +7,7 @@ type Status is one of draft, sent, paid, void
 type Method is one of card, transfer, cash
 
 -- How late an unpaid invoice is, for the aging report.
-type Aging is one of on_time, late, very_late
+type Age is one of on_time, late, very_late
 
 type Client
   id: number
@@ -58,7 +58,7 @@ type Open
   client: number
   owed: USD
   days_late: number
-  age: Aging
+  age: Age
   late_fee: USD
 
 -- What the requests send.
@@ -93,7 +93,7 @@ type Summary
   late_fees: USD
   by_status: list of StatusTotal
   count_by_status: list of StatusCount
-  by_age: list of AgingTotal
+  by_age: list of AgeTotal
   by_client: list of ClientOwed
   largest: maybe Open
 
@@ -105,8 +105,8 @@ type StatusCount
   status: Status
   count: number
 
-type AgingTotal
-  age: Aging
+type AgeTotal
+  age: Age
   owed: USD
 
 type ClientOwed

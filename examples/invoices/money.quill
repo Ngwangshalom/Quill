@@ -52,15 +52,15 @@ fn days_late(due: date, day: date) -> number
     late > 0 -> late
     else -> 0
 
---- example: age_of(0) == Aging.on_time
---- example: age_of(14) == Aging.on_time
---- example: age_of(15) == Aging.late
---- example: age_of(31) == Aging.very_late
-fn age_of(days: number) -> Aging
+--- example: age_of(0) == Age.on_time
+--- example: age_of(14) == Age.on_time
+--- example: age_of(15) == Age.late
+--- example: age_of(31) == Age.very_late
+fn age_of(days: number) -> Age
   return when
-    days > 30 -> Aging.very_late
-    days > 14 -> Aging.late
-    else -> Aging.on_time
+    days > 30 -> Age.very_late
+    days > 14 -> Age.late
+    else -> Age.on_time
 
 --- Two weeks' grace, then 1.5% of what is owed, and 3% after 30 days.
 --- example: late_fee(1000 USD, 14) == 0 USD

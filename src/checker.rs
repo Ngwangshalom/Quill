@@ -1185,6 +1185,22 @@ impl<'a> Checker<'a> {
         if self.types.iter().any(|known| known.name == name) {
             return;
         }
+        let names = self.types.iter().map(|known| known.name.as_str());
+        let closest = closest_match(name, names).map(str::to_string);
+        if name.len() == 3 && name.chars().all(|c| c.is_ascii_alphabetic()) && closest.is_none() {
+            let code = name.to_uppercase();
+            self.problems.push(
+                Diagnostic::new(
+                    span,
+                    format!(
+                        "A currency is written in capitals, like {code}.\n\
+                         There's no type called {name}, and {code} is the same three letters, in capitals."
+                    ),
+                )
+                .suggest(code),
+            );
+            return;
+        }
         let problem = Diagnostic::new(
             span,
             format!(
@@ -1192,9 +1208,8 @@ impl<'a> Checker<'a> {
                  Write it with type {name}, then its fields on the lines below, indented."
             ),
         );
-        let names = self.types.iter().map(|known| known.name.as_str());
-        self.problems.push(match closest_match(name, names) {
-            Some(fixed) => problem.suggest(fixed.to_string()),
+        self.problems.push(match closest {
+            Some(fixed) => problem.suggest(fixed),
             None => problem.suggest(format!("type {name}\n  name: text")),
         });
     }
@@ -7175,6 +7190,21 @@ say count
             .message
             .starts_with("with changes fields of a record, but n is a Number."));
         assert!(problems(&format!("{start}b = a with x = 2, y = \"c\"\nsay b.x")).is_empty());
+    }
+
+    #[test]
+    fn a_three_letter_type_is_a_kind_and_a_near_currency_is_a_mistake() {
+        assert!(problems(
+            "type Age is one of young, old\ntype Person\n  age: Age\n  ages: list of Age\n\
+             fn next(a: Age) -> maybe Age\n  return found a\n\
+             p = Person age = Age.old, ages = list Age.young\nsay p.age"
+        )
+        .is_empty());
+        let found = problem("fn f(n: Usd) -> number\n  return 1");
+        assert!(found
+            .message
+            .starts_with("A currency is written in capitals, like USD."));
+        assert_eq!(found.suggestion.as_deref(), Some("USD"));
     }
 
     #[test]

@@ -6,6 +6,7 @@ What changed in each version of Quill. The newest version is at the top.
 
 Changes that are finished but not yet in a release.
 
+- A type whose name has three letters, like `type Age is one of young, old`, now works as a kind: `fn next(a: Age) -> Age`, `age: Age`. Before, `Age` was taken for a misspelled currency. `Usd` with no type of that name still suggests `USD`.
 - **A bigger example: [Ledger](https://github.com/Ngwangshalom/Quill/tree/main/examples/invoices).** Invoices and payments for a small studio: an invoice's status and a payment's method are choices, a payment on a draft or for more than is owed fails with the reason, VAT, discounts, late fees and installments are exact to the cent, a transaction keeps two payments that arrive at once from both being saved, and the report is built with `sum ... by`, `count ... by` and `first of`. `quill run examples/invoices/demo.quill` runs it without a server.
 
 ## v0.8.0 (22 December 2026)

@@ -1251,7 +1251,10 @@ fn the_sample_programs_in_the_repository_still_work() {
     }
     let output = quill(&["test", "examples/market/pricing.quill"]);
     assert!(output.status.success(), "{}", stderr(&output));
-    for path in ["examples/invoices/money.quill", "examples/invoices/demo.quill"] {
+    for path in [
+        "examples/invoices/money.quill",
+        "examples/invoices/demo.quill",
+    ] {
         let output = quill(&["test", path]);
         assert!(output.status.success(), "{path}: {}", stderr(&output));
     }
