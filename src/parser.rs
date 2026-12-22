@@ -675,6 +675,13 @@ pub enum ExprKind {
     Record {
         fields: Vec<Field>,
     },
+    /// `booking with paid = true, fee = 0 USD`: a copy of a record with some fields
+    /// changed. The record itself stays as it was.
+    With {
+        record: Box<Expr>,
+        fields: Vec<Field>,
+        with_span: Span,
+    },
     /// `found 2.50`, a maybe that holds a value.
     Found(Box<Expr>),
     /// `missing`, a maybe that holds nothing.
@@ -1004,6 +1011,12 @@ impl Expr {
                     field.value.collect_names(names);
                 }
             }
+            ExprKind::With { record, fields, .. } => {
+                record.collect_names(names);
+                for field in fields {
+                    field.value.collect_names(names);
+                }
+            }
             ExprKind::Call { args, .. } => {
                 for arg in args {
                     arg.collect_names(names);
@@ -1149,6 +1162,16 @@ impl fmt::Display for Expr {
                         write!(f, ",")?;
                     }
                     write!(f, " {item}")?;
+                }
+                Ok(())
+            }
+            ExprKind::With { record, fields, .. } => {
+                write!(f, "{record} with")?;
+                for (index, field) in fields.iter().enumerate() {
+                    if index > 0 {
+                        write!(f, ",")?;
+                    }
+                    write!(f, " {} = {}", field.name, field.value)?;
                 }
                 Ok(())
             }
@@ -3767,7 +3790,41 @@ impl<'a> Parser<'a> {
 
     fn expression(&mut self) -> Result<Expr, Diagnostic> {
         let value = self.or()?;
+        let value = self.changed_copy(value)?;
         self.filters(value)
+    }
+
+    /// `booking with paid = true, fee = 0 USD`, after the record. Anything else is left
+    /// as it is.
+    fn changed_copy(&mut self, record: Expr) -> Result<Expr, Diagnostic> {
+        let changes = self.peek().kind == TokenKind::With
+            && matches!(self.peek_at(1).kind, TokenKind::Identifier(_))
+            && self.peek_at(2).kind == TokenKind::Equals;
+        if !changes {
+            return Ok(record);
+        }
+        let with = self.advance().clone();
+        let mut fields = vec![self.record_field()?];
+        while self.peek().kind == TokenKind::Comma {
+            let comma = self.advance().clone();
+            if !matches!(self.peek().kind, TokenKind::Identifier(_)) {
+                return Err(Diagnostic::new(
+                    comma.span(),
+                    "This comma has no field after it.\n\
+                     After with, each change is a field's name, then =, then its new value.",
+                ));
+            }
+            fields.push(self.record_field()?);
+        }
+        self.reject_duplicate_fields(&fields)?;
+        Ok(Expr {
+            span: cover(record.span, fields.last().unwrap().value.span),
+            kind: ExprKind::With {
+                record: Box::new(record),
+                fields,
+                with_span: with.span(),
+            },
+        })
     }
 
     /// `students where score >= 50`, and any further `where` or `sorted by` after it.
@@ -6256,6 +6313,12 @@ fn contains_record_expr(expr: &Expr) -> bool {
         ExprKind::Where {
             list, condition, ..
         } => contains_record_expr(list) || contains_record_expr(condition),
+        ExprKind::With { record, fields, .. } => {
+            contains_record_expr(record)
+                || fields
+                    .iter()
+                    .any(|field| contains_record_expr(&field.value))
+        }
         // `body as Booking` and `ask "..."` have no brackets. A call with brackets is
         // closed by them, so a record inside can't end with an indented block.
         ExprKind::Call { name, args, .. } if name.starts_with(AS) || name.starts_with(ASK) => {
@@ -7379,5 +7442,16 @@ mod tests {
             .starts_with("list 1, 2 + list 3 reads as one list, whose last item is 2 + list 3."));
         assert_eq!(wrong.suggestion.as_deref(), Some("(list 1, 2) + (list 3)"));
         assert!(parse_source("xs = (list 1, 2) + (list 3)\nys = list 1 + 2, 3\n").is_ok());
+    }
+
+    #[test]
+    fn with_after_a_record_is_a_changed_copy() {
+        let program =
+            parse_source("b = a with x = 1, y = 2\nsay join names with \", \"\n").unwrap();
+        let Statement::Let { value, .. } = &program.statements[0] else {
+            panic!()
+        };
+        assert!(matches!(&value.kind, ExprKind::With { fields, .. } if fields.len() == 2));
+        assert_eq!(value.to_string(), "a with x = 1, y = 2");
     }
 }

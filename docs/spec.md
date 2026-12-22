@@ -289,6 +289,8 @@ set address.city = "Springfield"
 
 The new value must match the item's or the field's kind. `for NAME in LIST` walks a list (§8.5).
 
+`RECORD with NAME = VALUE, ...` is a copy of a record with some fields changed: `hall with paid = true`. `RECORD` is any value that is a record. Each `NAME` is a field it has, named once, and each `VALUE` is that field's kind (`missing` fits a `maybe` field). The copy has the record's kind, and the record itself doesn't change. A field the record doesn't have, or a value of another kind, is a mistake. A type's ranges (§8.11) are tested again when the copy is given to a function that takes the type. `with` after a value is this form only when a name and `=` follow it.
+
 A list grows with `add` or `+`:
 
 ```quill
@@ -1242,7 +1244,7 @@ fn_body     = say | create | change | check | when | for | seed | return ;
 return      = "return" [ value ] ;
 call        = NAME "(" [ value { "," value } ] ")" ;
 
-value       = or { shaping } ;
+value       = or [ "with" field { "," field } ] { shaping } ;
 shaping     = "where" or | "sorted" "by" [ "highest" | "lowest" ] NAME ;
 or          = and { "or" and } ;
 and         = not { "and" not } ;

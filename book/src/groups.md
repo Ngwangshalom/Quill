@@ -425,6 +425,48 @@ Did you mean:  (list "Amina", "Kofi") + (list "Sola")
 
 Giving each list a name first, as above, is usually easiest to read.
 
+## A copy with changes: with
+
+Often you want a record that is the same as another, except for one or two fields. Write the record, `with`, and the changes, each a field's name, `=`, and its new value:
+
+```quill
+hall = record venue = "Town Hall", guests = 120, paid = false
+done = hall with paid = true
+bigger = hall with guests = hall.guests + 30, paid = true
+
+say done.paid
+say bigger.guests
+say hall.paid
+```
+
+```output
+true
+150
+false
+```
+
+- The record you started from stays as it was, so `hall` doesn't need to be a `var`.
+- Each change names a field the record already has, with a value of the same kind. `with` changes fields; to add a new one, write a new record.
+- It works on records of a [type](types.md) too. The copy is checked against the type's rules again when it reaches a function that takes that type.
+
+A field the record doesn't have is a mistake:
+
+```quill,error
+hall = record venue = "Town Hall", guests = 120
+moved = hall with venu = "Garden"
+```
+
+```output
+Problem on line 2 of example.quill:
+
+    moved = hall with venu = "Garden"
+                      ^^^^
+hall has no field called venu.
+Its fields are venue, guests. with changes fields a record already has.
+
+Did you mean:  venue
+```
+
 ## Asking for one field
 
 When the list holds records, `sum` and `get` read one field from all of them. One record gives that one amount: `sum fees of school`. `get name, fee of roster` keeps several fields together. A dot reaches a field further in: `get place of desk.bookings`, or `get gpa of school.acceptances`. `count of roster` says how many records the list has, `average fee of roster` gives the typical fee, and `roster sorted by fee` puts them in order. [Asking for data](asking.md) shows each form. `for` stays when each record needs its own step.
@@ -448,4 +490,5 @@ say get fee of roster
 2. Walk that list with `for` and add the prices into a `var total`.
 3. Make a record for a person, with a name and an age, and say the name.
 4. `split "red,green,blue" by ","`, then `join` the pieces back `with " / "`.
-5. Start with `var evens = list of number`, walk `1..10`, and `add` each number where `n % 2 == 0`. Say the list, then join it with `list 100` using `+`.
+5. Make a record for an order with `paid = false`, then a copy of it `with paid = true`. Say both.
+6. Start with `var evens = list of number`, walk `1..10`, and `add` each number where `n % 2 == 0`. Say the list, then join it with `list 100` using `+`.

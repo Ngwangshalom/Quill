@@ -570,6 +570,9 @@ impl Describer<'_> {
             ExprKind::Logic { .. } | ExprKind::Not(_) => format!("a condition, {kind}"),
             ExprKind::List { .. } => kind,
             ExprKind::Record { .. } => kind,
+            ExprKind::With { record, .. } => {
+                format!("a copy of {record} with the fields after with changed, {kind}")
+            }
             ExprKind::Typed { name, .. } => format!("a new {name}, {kind}"),
             ExprKind::Round { .. } => format!("a rounded value, {kind}"),
             ExprKind::Split { .. } => {

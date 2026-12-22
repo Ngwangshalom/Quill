@@ -709,6 +709,14 @@ impl Compiler {
                 self.chunk.records.push(names);
                 self.emit(Op::Record(index), span);
             }
+            ExprKind::With { record, fields, .. } => {
+                self.expression(record)?;
+                for field in fields {
+                    self.expression(&field.value)?;
+                    let index = self.field_name(&field.name);
+                    self.emit(Op::SetField(index), field.name_span);
+                }
+            }
             ExprKind::At { list, index, .. } => {
                 self.expression(list)?;
                 self.expression(index)?;

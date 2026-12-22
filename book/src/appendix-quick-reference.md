@@ -182,7 +182,7 @@ Blocks (`when`, `for`, `fn`, `record`) are indented by exactly 2 spaces.
 
 `random 1..100` draws a whole number from 1 through 100. `pick from names` chooses one item. `hash secret` is SHA-256 as 64 lowercase hex letters, and isn't for passwords. `seed 42` makes later `random` and `pick` draws the same every run. None of these words is reserved.
 
-`at` picks one list item: `hobbies at 1` reads the first, and `set hobbies at 2 = "writing"` changes that one item. `add "Kofi" to guests` puts an item at the end of a `var` list, and `morning + evening` joins two lists of the same kind. `of` is required only for an empty list: `list of text`, `list of number`, or `list of true/false`. A list that already has items leaves `of` out.
+`at` picks one list item: `hobbies at 1` reads the first, and `set hobbies at 2 = "writing"` changes that one item. `hall with paid = true` is a copy of a record with that field changed. `add "Kofi" to guests` puts an item at the end of a `var` list, and `morning + evening` joins two lists of the same kind. `of` is required only for an empty list: `list of text`, `list of number`, or `list of true/false`. A list that already has items leaves `of` out.
 
 `type Status is one of pending, paid, refunded` is a choice type, and `Status.paid` one of its values. `when status`, then `pending -> ...` and `paid, refunded -> ...`, must handle every choice or end with `else`. JSON and databases keep a choice as its name.
 

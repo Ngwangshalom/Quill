@@ -117,11 +117,13 @@ get gpa of school.acceptances reads a field of a nested record.
 Name the record before the dot: first = desk.bookings at 1, then first.place.
 get bookings with acts in desk is the longer form.
 
-A record keeps named fields together. A dot reads one field:
+A record keeps named fields together. A dot reads one field, and with makes a
+copy with some fields changed:
 
   address = record
     city = \"Anytown\"
   say address.city
+  moved = address with city = \"Springfield\"
 
 bring uses the functions and types written in another file, next to this one:
 

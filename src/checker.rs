@@ -2259,6 +2259,69 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `booking with paid = true`: the same kind as `booking`, whose fields the changes
+    /// name, each with a value of that field's kind.
+    fn changed_copy(&mut self, record: &Expr, fields: &[parser::Field], context: &Context) -> Kind {
+        let kind = self.infer(record, context);
+        let known = match &kind {
+            Kind::Record(known) => known.clone(),
+            Kind::Unknown => {
+                for field in fields {
+                    self.infer(&field.value, context);
+                }
+                return Kind::Unknown;
+            }
+            other => {
+                self.problems.push(Diagnostic::new(
+                    record.span,
+                    format!(
+                        "with changes fields of a record, but {record} is {}.\n\
+                         booking with paid = true is a copy of the record booking, with paid changed.",
+                        other.with_article()
+                    ),
+                ));
+                return Kind::Unknown;
+            }
+        };
+        let names: Vec<&str> = known.iter().map(|field| field.name.as_str()).collect();
+        for field in fields {
+            let value_kind = self.infer(&field.value, context);
+            let Some(expected) = known.iter().find(|known| known.name == field.name) else {
+                let problem = Diagnostic::new(
+                    field.name_span,
+                    format!(
+                        "{record} has no field called {}.\n\
+                         Its fields are {}. with changes fields a record already has.",
+                        field.name,
+                        names.join(", ")
+                    ),
+                );
+                self.problems
+                    .push(match closest_match(&field.name, names.iter().copied()) {
+                        Some(fixed) => problem.suggest(fixed.to_string()),
+                        None => problem,
+                    });
+                continue;
+            };
+            let fits = matches!(field.value.kind, ExprKind::Missing)
+                && matches!(expected.kind, Kind::Maybe(_));
+            if !fits && value_kind.known() && expected.kind.known() && value_kind != expected.kind {
+                self.problems.push(Diagnostic::new(
+                    field.value.span,
+                    format!(
+                        "{record}.{} is {}, but {} is {}.\n\
+                         A copy keeps the kind of each field.",
+                        field.name,
+                        expected.kind.written_kind(),
+                        field.value,
+                        value_kind.with_article()
+                    ),
+                ));
+            }
+        }
+        kind
+    }
+
     /// The choices of the type `name`, when it is a choice type.
     fn choices_of(&self, name: &str) -> Option<Vec<String>> {
         self.types
@@ -3645,6 +3708,7 @@ impl<'a> Checker<'a> {
                 }
                 Kind::Text
             }
+            ExprKind::With { record, fields, .. } => self.changed_copy(record, fields, context),
             ExprKind::Field {
                 record,
                 name,
@@ -6902,5 +6966,21 @@ say count
         assert!(found
             .message
             .starts_with("charge gives back Text, but 5 is a Number."));
+    }
+
+    #[test]
+    fn with_changes_only_fields_the_record_has() {
+        let start = "a = record x = 1, y = \"b\"\n";
+        let found = problem(&format!("{start}b = a with z = 2"));
+        assert!(found.message.starts_with("a has no field called z."));
+        let found = problem(&format!("{start}b = a with x = \"no\""));
+        assert!(found
+            .message
+            .starts_with("a.x is a number, but \"no\" is Text."));
+        let found = problem("n = 3\nb = n with x = 1");
+        assert!(found
+            .message
+            .starts_with("with changes fields of a record, but n is a Number."));
+        assert!(problems(&format!("{start}b = a with x = 2, y = \"c\"\nsay b.x")).is_empty());
     }
 }

@@ -2638,4 +2638,12 @@ e = \"\"\"\\{\"guests\": 900\\}\"\"\" as Booking\n  on Invalid why -> say why\n"
 guests is 900, but it has to be from 1 through 500\n"
         );
     }
+
+    #[test]
+    fn with_makes_a_changed_copy_and_leaves_the_record() {
+        let source = "hall = record venue = \"Hall\", guests = 120, note = missing\n\
+done = hall with guests = hall.guests + 30, note = found \"paid\"\n\
+say done.guests\nsay hall.guests\nsay done.venue\n";
+        assert_eq!(run_source(source).unwrap(), "150\n120\nHall\n");
+    }
 }
