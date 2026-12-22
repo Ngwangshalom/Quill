@@ -72,7 +72,7 @@ route GET "/invoices"
     on Invalid why -> respond 500, "An invoice row isn't what Ledger expects: {why}"
   when query_param(request, "status")
     found written ->
-      wanted = "\"{written}\"" as Status
+      wanted = written as Status
         on Invalid -> respond 400, "status is draft, sent, paid or void, like ?status=sent."
       respond 200, everything where status == wanted
     missing -> respond 200, everything

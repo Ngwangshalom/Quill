@@ -853,7 +853,7 @@ NAME "." CHOICE
 - A choice type is a kind (§8.6): a field, a parameter, `-> Status`, `list of Status`, `maybe Status`. Two choice types are different kinds, even when their choices are the same. `==` and `!=` compare two choices of one type. A choice is not text: comparing it with text, `<` and the other orderings, calculations, `sorted by` and `where` ranges on it are mistakes.
 - `say` and `{...}` in text show the choice's name: `paid`.
 - `when VALUE` on a choice is followed by cases, each a list of choices separated by commas, or `else`, then `->` and a statement or an indented block (§8.3). Exactly one case runs: the one that names the value's choice, or else `else`. Every choice must be named by a case, or the `when` must end with `else`. These are mistakes: a choice missing with no `else`; a choice named twice; a name that isn't a choice of the type; a case after `else`; an `else` when every choice is already named; `found` or `missing` on a choice; `Status.paid ->` instead of `paid ->`; choice cases under a `when` whose value isn't a choice.
-- In JSON (§8.14) a choice is a string with its name. `as` reads only one of the type's names; any other value is `Invalid`. A database (§8.18) keeps it as text, and `query ... as` checks it the same way. `ask ... as` (§8.16) gives the model the list of choices.
+- In JSON (§8.14) a choice is a string with its name. `as` reads only one of the type's names; any other value is `Invalid`. `TEXT as Status` also reads a plain name without JSON's quotes, such as `paid` from a query parameter. A database (§8.18) keeps it as text, and `query ... as` checks it the same way. `ask ... as` (§8.16) gives the model the list of choices.
 
 ### 8.12 Bringing in files: `bring`
 

@@ -83,15 +83,19 @@ fn shape_inside(kind: &SigKind, types: &[KnownType], inside: &mut Vec<String>) -
 
 /// Reads `text` as `shape`. The `Err` says why it doesn't fit.
 pub fn read(text: &str, shape: &Shape) -> Result<Value, String> {
-    // A date or time on its own may come without JSON's quotes, as from a form field.
-    if matches!(shape, Shape::Date | Shape::Time | Shape::Maybe(_))
+    // A date, a time or a choice on its own may come without JSON's quotes, as from a
+    // form field or a query parameter.
+    if matches!(
+        shape,
+        Shape::Date | Shape::Time | Shape::Choice(_) | Shape::Maybe(_)
+    )
         && serde_json::from_str::<Json>(text).is_err()
     {
         let inner = match shape {
             Shape::Maybe(inner) => inner.as_ref(),
             other => other,
         };
-        if matches!(inner, Shape::Date | Shape::Time) {
+        if matches!(inner, Shape::Date | Shape::Time | Shape::Choice(_)) {
             return convert(&Json::String(text.trim().to_string()), shape, "the value");
         }
     }
@@ -369,5 +373,8 @@ mod tests {
         assert!(read("1", &shape)
             .unwrap_err()
             .contains("one of pending, paid"));
+        // On its own, a plain name reads too, as from ?status=paid.
+        assert_eq!(read(" paid ", &shape), Ok(Value::Text("paid".to_string())));
+        assert!(read("lost", &shape).is_err());
     }
 }

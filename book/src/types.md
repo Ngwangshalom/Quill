@@ -254,6 +254,25 @@ order = text as Order
 That order has a status Quill doesn't know.
 ```
 
+A choice on its own can be read from its plain name, without JSON's quotes. That is how it arrives from a query parameter like `?status=paid`, or from a form field:
+
+```quill
+type Status is one of pending, paid, refunded
+
+fn status_from(written: text) -> text
+  status = written as Status
+    on Invalid -> return "{written} isn't a status."
+  return "Showing the {status} orders."
+
+say status_from("paid")
+say status_from("lost")
+```
+
+```output
+Showing the paid orders.
+lost isn't a status.
+```
+
 When `ask` reads a model's answer `as` a type with a choice, the model is told the choices, too.
 
 ### Common mistakes with choices
