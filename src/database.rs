@@ -30,6 +30,10 @@ use crate::value::Value;
 /// The failure for anything a correct program can meet while it runs.
 pub const FAILED: &str = "DatabaseFailed";
 
+/// The reason a `DatabaseFailed` gives in `on DatabaseFailed why -> ...`.
+pub const FAILED_REASON: &str =
+    "the database is busy or can't be opened, or it refused the change, like a duplicate key";
+
 /// How long a SQLite call waits for another one (or another program) to finish writing.
 #[cfg(feature = "host")]
 const WAIT: Duration = Duration::from_secs(5);
@@ -42,8 +46,8 @@ Run this program with quill on your computer.";
 /// What went wrong: a failure the program handles, or a mistake that stops it.
 #[derive(Debug, PartialEq)]
 pub enum Trouble {
-    /// `DatabaseFailed`.
-    Failed,
+    /// `DatabaseFailed`, with the reason `on DatabaseFailed why -> ...` reads.
+    Failed(String),
     /// The program stops with this message.
     Mistake(String),
 }
@@ -110,7 +114,9 @@ pub fn begin(target: &str) -> Result<Transaction, Trouble> {
     if is_postgres(target) {
         let target = target.trim().to_string();
         let mut client = pg::connect(&target)?;
-        client.batch_execute("BEGIN").map_err(|_| Trouble::Failed)?;
+        client
+            .batch_execute("BEGIN")
+            .map_err(|err| Trouble::Failed(err.to_string()))?;
         Ok(Transaction {
             target,
             link: Link::Postgres(Box::new(client)),
@@ -119,7 +125,7 @@ pub fn begin(target: &str) -> Result<Transaction, Trouble> {
         let connection = sqlite::open_for_writing(Path::new(target))?;
         connection
             .execute_batch("BEGIN IMMEDIATE")
-            .map_err(|_| Trouble::Failed)?;
+            .map_err(|err| Trouble::Failed(err.to_string()))?;
         Ok(Transaction {
             target: target.to_string(),
             link: Link::Sqlite(connection),
@@ -133,8 +139,10 @@ pub fn commit(transaction: Transaction) -> Result<(), Trouble> {
     match transaction.link {
         Link::Sqlite(connection) => connection
             .execute_batch("COMMIT")
-            .map_err(|_| Trouble::Failed),
-        Link::Postgres(mut client) => client.batch_execute("COMMIT").map_err(|_| Trouble::Failed),
+            .map_err(|err| Trouble::Failed(err.to_string())),
+        Link::Postgres(mut client) => client
+            .batch_execute("COMMIT")
+            .map_err(|err| Trouble::Failed(err.to_string())),
     }
 }
 
@@ -461,7 +469,7 @@ mod shared {
             Value::Time(moment) => Bound::Text(crate::clock::exchanged_time(moment)),
             Value::Found(inner) => return bind_value(inner, name),
             Value::Missing => Bound::Null,
-            Value::List(_) | Value::Record(_) | Value::Failure(_) | Value::Duration { .. } => {
+            Value::List(_) | Value::Record(_) | Value::Failure { .. } | Value::Duration { .. } => {
                 return Err(Trouble::Mistake(format!(
                     "The value for :{name} is {}, but a database column holds one text, number, \
                      amount, true or false, or missing.\n\
@@ -505,11 +513,16 @@ mod sqlite {
 
     pub fn query(file: &Path, sql: &str, values: &Value) -> Result<String, Trouble> {
         if !file.is_file() {
-            return Err(Trouble::Failed);
+            return Err(Trouble::Failed(format!(
+                "there's no database file at {}",
+                file.display()
+            )));
         }
         let connection = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|_| Trouble::Failed)?;
-        connection.busy_timeout(WAIT).map_err(|_| Trouble::Failed)?;
+            .map_err(|err| Trouble::Failed(err.to_string()))?;
+        connection
+            .busy_timeout(WAIT)
+            .map_err(|err| Trouble::Failed(err.to_string()))?;
         query_on(&connection, sql, values)
     }
 
@@ -560,12 +573,19 @@ mod sqlite {
     /// missing, and waits for other writers as long as `WAIT`.
     pub fn open_for_writing(file: &Path) -> Result<Connection, Trouble> {
         if let Some(folder) = file.parent() {
-            if !folder.as_os_str().is_empty() && std::fs::create_dir_all(folder).is_err() {
-                return Err(Trouble::Failed);
+            if !folder.as_os_str().is_empty() {
+                if let Err(err) = std::fs::create_dir_all(folder) {
+                    return Err(Trouble::Failed(format!(
+                        "the folder for {} can't be made: {err}",
+                        file.display()
+                    )));
+                }
             }
         }
-        let connection = Connection::open(file).map_err(|_| Trouble::Failed)?;
-        connection.busy_timeout(WAIT).map_err(|_| Trouble::Failed)?;
+        let connection = Connection::open(file).map_err(|err| Trouble::Failed(err.to_string()))?;
+        connection
+            .busy_timeout(WAIT)
+            .map_err(|err| Trouble::Failed(err.to_string()))?;
         Ok(connection)
     }
 
@@ -691,7 +711,7 @@ mod sqlite {
                     | ErrorCode::SystemIoFailure
                     | ErrorCode::PermissionDenied
             ) {
-                return Trouble::Failed;
+                return Trouble::Failed(error.to_string());
             }
         }
         let said = match &error {
@@ -814,18 +834,25 @@ mod pg {
             ))
         })?;
         match config.get_ssl_mode() {
-            SslMode::Disable => config.connect(NoTls).map_err(|_| Trouble::Failed),
+            SslMode::Disable => config
+                .connect(NoTls)
+                .map_err(|err| Trouble::Failed(err.to_string())),
             mode => {
-                let connector = native_tls::TlsConnector::new().map_err(|_| Trouble::Failed)?;
+                let connector = native_tls::TlsConnector::new()
+                    .map_err(|err| Trouble::Failed(err.to_string()))?;
                 let connector = postgres_native_tls::MakeTlsConnector::new(connector);
                 match config.connect(connector) {
                     Ok(client) => Ok(client),
                     Err(_) if matches!(mode, SslMode::Prefer) => {
-                        let mut fallback: Config = url.parse().map_err(|_| Trouble::Failed)?;
+                        let mut fallback: Config = url
+                            .parse()
+                            .map_err(|err: postgres::Error| Trouble::Failed(err.to_string()))?;
                         fallback.ssl_mode(SslMode::Disable);
-                        fallback.connect(NoTls).map_err(|_| Trouble::Failed)
+                        fallback
+                            .connect(NoTls)
+                            .map_err(|err| Trouble::Failed(err.to_string()))
                     }
-                    Err(_) => Err(Trouble::Failed),
+                    Err(err) => Err(Trouble::Failed(err.to_string())),
                 }
             }
         }
@@ -956,8 +983,8 @@ mod pg {
         ))
     }
 
-    fn cell_err(_: postgres::Error) -> Trouble {
-        Trouble::Failed
+    fn cell_err(error: postgres::Error) -> Trouble {
+        Trouble::Failed(error.to_string())
     }
 
     fn pg_trouble(error: postgres::Error, sql: &str) -> Trouble {
@@ -971,7 +998,7 @@ mod pg {
                 || code == "40001"
                 || code == "40P01"
             {
-                return Trouble::Failed;
+                return Trouble::Failed(db.message().to_string());
             }
             return Trouble::Mistake(format!(
                 "PostgreSQL couldn't run this SQL: {}.\nThe SQL was: {sql}\n\
@@ -981,7 +1008,7 @@ mod pg {
             ));
         }
         if error.is_closed() {
-            return Trouble::Failed;
+            return Trouble::Failed("the connection to PostgreSQL was closed".to_string());
         }
         Trouble::Mistake(format!(
             "PostgreSQL couldn't run this SQL: {error}.\nThe SQL was: {sql}\n\
@@ -1074,13 +1101,18 @@ mod tests {
         let folder = folder("trouble");
         let file = folder.join("shop.db");
         let path = file.to_string_lossy().into_owned();
-        assert_eq!(query(&path, "select 1", &none()), Err(Trouble::Failed));
+        assert!(matches!(
+            query(&path, "select 1", &none()),
+            Err(Trouble::Failed(_))
+        ));
         change(&path, "create table t (id integer primary key)", &none()).unwrap();
         let one = record(&[("id", Value::Number(Decimal::from_int(1)))]);
         change(&path, "insert into t values (:id)", &one).unwrap();
         assert_eq!(
             change(&path, "insert into t values (:id)", &one),
-            Err(Trouble::Failed)
+            Err(Trouble::Failed(
+                "UNIQUE constraint failed: t.id".to_string()
+            ))
         );
         let mistake = |result: Result<String, Trouble>| match result {
             Err(Trouble::Mistake(message)) => message,

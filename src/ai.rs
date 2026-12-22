@@ -123,7 +123,7 @@ pub fn ask(question: &str, shape: Option<&Shape>, permits: &Permits) -> Result<V
         ));
     }
     let schema = shape.map(schema_for);
-    let failed = || Ok(Value::Failure("ModelFailed".to_string()));
+    let failed = |reason: String| Ok(Value::failure("ModelFailed", reason));
     let agent = ureq::AgentBuilder::new().timeout(WAIT).build();
     let (request, body) = match &provider {
         Provider::Claude { key, model, .. } => {
@@ -166,21 +166,29 @@ pub fn ask(question: &str, shape: Option<&Shape>, permits: &Permits) -> Result<V
             (request, body)
         }
     };
-    let Ok(answer) = request.send_string(&body.to_string()) else {
-        return failed();
+    let answer = match request.send_string(&body.to_string()) {
+        Ok(answer) => answer,
+        Err(ureq::Error::Status(code, answer)) => {
+            let said = answer.into_string().unwrap_or_default();
+            return failed(format!(
+                "the model's service answered {code}: {}",
+                said.trim()
+            ));
+        }
+        Err(err) => return failed(format!("the model's service couldn't be reached: {err}")),
     };
     let Ok(reply) = answer
         .into_string()
         .map_err(|_| ())
         .and_then(|text| serde_json::from_str::<Json>(&text).map_err(|_| ()))
     else {
-        return failed();
+        return failed("the model's service didn't answer with JSON".to_string());
     };
     let Some(text) = (match provider {
         Provider::Claude { .. } => claude_text(&reply),
         Provider::OpenAi { .. } => openai_text(&reply),
     }) else {
-        return failed();
+        return failed("the model gave no answer, or declined to answer".to_string());
     };
     let Some(shape) = shape else {
         return Ok(Value::Text(text.trim().to_string()));
@@ -192,12 +200,12 @@ pub fn ask(question: &str, shape: Option<&Shape>, permits: &Permits) -> Result<V
         match serde_json::from_str::<Json>(&text) {
             Ok(Json::Object(mut object)) => match object.remove("value") {
                 Some(value) => value.to_string(),
-                None => return Ok(Value::Failure("Invalid".to_string())),
+                None => return Ok(Value::failure("Invalid", "the answer has no value")),
             },
-            _ => return Ok(Value::Failure("Invalid".to_string())),
+            _ => return Ok(Value::failure("Invalid", "the answer isn't JSON")),
         }
     };
-    Ok(json::read(&wanted, shape).unwrap_or_else(|_| Value::Failure("Invalid".to_string())))
+    Ok(json::read(&wanted, shape).unwrap_or_else(|reason| Value::failure("Invalid", reason)))
 }
 
 /// Server-side fallbacks are offered for these models on Anthropic's own API.
@@ -275,6 +283,7 @@ fn schema(shape: &Shape) -> Json {
             "type": "string",
             "description": "a time with its offset, like 2026-12-04T18:30:00+04:00"
         }),
+        Shape::Choice(choices) => json!({"type": "string", "enum": choices}),
         Shape::Maybe(inner) => json!({"anyOf": [schema(inner), {"type": "null"}]}),
         Shape::List(item) => json!({"type": "array", "items": schema(item)}),
         Shape::Record(fields) => {

@@ -303,6 +303,111 @@ Springfield
 
 A record that isn't marked `var` stays as it was written. Change it by writing `var` where it is created, then `set` the field.
 
+## Growing a list
+
+A list can get longer. `add` puts one item at the end of a list, and the list has to be marked `var`, the same as for `set`:
+
+```quill
+var guests = list "Amina"
+add "Kofi" to guests
+add "Sola" to guests
+say guests
+say count of guests
+```
+
+```output
+Amina, Kofi, Sola
+3
+```
+
+This is how a `for` collects what it finds. Start with an empty list, say what kind of item it holds, and `add` to it on each pass:
+
+```quill
+prices = list 12, 45, 8, 60
+var big = list of number
+for price in prices
+  when
+    price > 20 -> add price to big
+say big
+```
+
+```output
+45, 60
+```
+
+`+` joins two lists into one, in order. The two lists are left as they were:
+
+```quill
+morning = list "Amina", "Kofi"
+evening = list "Sola"
+everyone = morning + evening
+say everyone
+say morning
+```
+
+```output
+Amina, Kofi, Sola
+Amina, Kofi
+```
+
+`add` also reaches a list inside a record: `add "b" to shop.items`.
+
+### Common mistakes
+
+A list that isn't marked `var` can't grow:
+
+```quill,error
+guests = list "Amina"
+add "Kofi" to guests
+```
+
+```output
+Problem on line 2 of example.quill:
+
+    add "Kofi" to guests
+                  ^^^^^^
+guests can't change, because it isn't marked var.
+It was created on line 1 as a value that stays the same. To let it change, write line 1 as:
+
+    var guests = list "Amina"
+```
+
+Every item of a list is one kind, so a number can't go in a list of text:
+
+```quill,error
+var guests = list "Amina"
+add 7 to guests
+```
+
+```output
+Problem on line 2 of example.quill:
+
+    add 7 to guests
+        ^
+guests is a list of Text, so 7 can't go in it: it is a Number.
+Every item of a list has the same kind.
+```
+
+`+` joins two lists, not a list and one item. Make the item a list of one, or use `add`:
+
+```quill,error
+var guests = list "Amina"
+set guests = guests + "Kofi"
+```
+
+```output
+Problem on line 2 of example.quill:
+
+    set guests = guests + "Kofi"
+                          ^^^^^^
+"Kofi" is one item, and + joins two lists.
+Make it a list of one, or put it in with add "Kofi" to guests.
+
+Did you mean:  set guests = guests + list "Kofi"
+```
+
+A list written out takes everything after `list` as its items, so `list 1, 2 + list 3` is a list whose last item is `2 + list 3`. Give the lists names first, as above, or put each one in brackets: `(list 1, 2) + (list 3)`.
+
 ## Asking for one field
 
 When the list holds records, `sum` and `get` read one field from all of them. One record gives that one amount: `sum fees of school`. `get name, fee of roster` keeps several fields together. A dot reaches a field further in: `get place of desk.bookings`, or `get gpa of school.acceptances`. `count of roster` says how many records the list has, `average fee of roster` gives the typical fee, and `roster sorted by fee` puts them in order. [Asking for data](asking.md) shows each form. `for` stays when each record needs its own step.
@@ -326,3 +431,4 @@ say get fee of roster
 2. Walk that list with `for` and add the prices into a `var total`.
 3. Make a record for a person, with a name and an age, and say the name.
 4. `split "red,green,blue" by ","`, then `join` the pieces back `with " / "`.
+5. Start with `var evens = list of number`, walk `1..10`, and `add` each number where `n % 2 == 0`. Say the list, then join it with `list 100` using `+`.

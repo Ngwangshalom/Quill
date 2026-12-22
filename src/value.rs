@@ -24,8 +24,12 @@ pub enum Value {
     Found(Box<Value>),
     /// A maybe that holds nothing.
     Missing,
-    /// A failure raised by `fail`, caught by `on` or passed on by `try`.
-    Failure(String),
+    /// A failure raised by `fail`, caught by `on` or passed on by `try`. `reason` says
+    /// why, for `on Declined why -> ...`.
+    Failure {
+        name: String,
+        reason: String,
+    },
     /// A day on the calendar: `2026-12-04`.
     Date(jiff::civil::Date),
     /// A moment, shown in a time zone: `2026-12-04 18:30 Asia/Dubai`.
@@ -64,7 +68,9 @@ impl PartialEq for Value {
             ) => left == right && left_code == right_code,
             (Value::Found(left), Value::Found(right)) => left == right,
             (Value::Missing, Value::Missing) => true,
-            (Value::Failure(left), Value::Failure(right)) => left == right,
+            (Value::Failure { name: left, .. }, Value::Failure { name: right, .. }) => {
+                left == right
+            }
             (Value::Date(left), Value::Date(right)) => left == right,
             // The same moment is the same time, in whichever zone it is shown.
             (Value::Time(left), Value::Time(right)) => left.timestamp() == right.timestamp(),
@@ -111,7 +117,7 @@ impl fmt::Display for Value {
             }
             Value::Found(value) => write!(f, "found {value}"),
             Value::Missing => write!(f, "missing"),
-            Value::Failure(name) => write!(f, "{name}"),
+            Value::Failure { name, .. } => write!(f, "{name}"),
             Value::Date(date) => write!(f, "{date}"),
             Value::Time(moment) => write!(f, "{}", crate::clock::show_time(moment)),
             Value::Duration { count, unit } => write!(f, "{count} {}", unit.word(*count)),
@@ -120,6 +126,14 @@ impl fmt::Display for Value {
 }
 
 impl Value {
+    /// A failure called `name`, with the reason the caller reads in `on name why -> ...`.
+    pub fn failure(name: &str, reason: impl Into<String>) -> Value {
+        Value::Failure {
+            name: name.to_string(),
+            reason: reason.into(),
+        }
+    }
+
     /// The value written the way it would appear in Quill source.
     pub fn written(&self) -> String {
         match self {
@@ -143,7 +157,7 @@ impl Value {
             }
             Value::Found(value) => format!("found {}", value.written()),
             Value::Missing => "missing".to_string(),
-            Value::Failure(name) => name.clone(),
+            Value::Failure { name, .. } => name.clone(),
             Value::Date(date) => format!("date \"{date}\""),
             Value::Time(moment) => crate::clock::written_time(moment),
             Value::Duration { count, unit } => format!("{count} {}", unit.word(*count)),
@@ -160,7 +174,7 @@ impl Value {
             Value::Record(_) => "a record",
             Value::Money { .. } => "money",
             Value::Found(_) | Value::Missing => "a maybe",
-            Value::Failure(_) => "a failure",
+            Value::Failure { .. } => "a failure",
             Value::Date(_) => "a date",
             Value::Time(_) => "a time",
             Value::Duration { .. } => "a duration",

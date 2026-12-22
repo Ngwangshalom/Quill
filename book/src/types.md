@@ -152,6 +152,134 @@ A Booking can't be made with a value outside that range. Check the value before 
 
 A function that takes a `Booking` checks the rules too, so even a plain `record` with the same fields can't bring a value outside the range into it. Inside the function, `b.guests` is always from 1 through 500.
 
+## Choices: one of a few values
+
+Some values can only be one of a few things. An order is pending, paid or refunded, and nothing else. Text like `"paid"` would let a typo like `"payd"` slip through, so Quill has **choices**. Write `type`, the name, `is one of`, and the choices:
+
+```quill
+type Status is one of pending, paid, refunded
+
+status = Status.paid
+say status
+```
+
+```output
+paid
+```
+
+- A choice is written with its type's name and a dot: `Status.paid`. Quill checks the name, so `Status.payd` is a mistake found before the program runs.
+- The choices are written in small letters, and each one once.
+- A choice is its own kind. It can be a field of a type, a parameter, or what a function gives back, and `==` and `!=` compare two of the same type.
+
+A choice is most useful in a field:
+
+```quill
+type Status is one of pending, paid, refunded
+
+type Order
+  id: number
+  status: Status
+
+orders = list (Order id = 1, status = Status.paid), (Order id = 2, status = Status.pending)
+say count of orders where status == Status.pending
+```
+
+```output
+1
+```
+
+### A case for every choice
+
+`when`, then a choice, then a case for each choice under it. This is where choices help most: Quill makes sure none is forgotten.
+
+```quill
+type Status is one of pending, paid, refunded
+
+fn label(status: Status) -> text
+  when status
+    pending -> return "waiting for payment"
+    paid -> return "thank you"
+    refunded -> return "money sent back"
+
+say label(Status.paid)
+say label(Status.refunded)
+```
+
+```output
+thank you
+money sent back
+```
+
+Several choices can share one case, with commas: `paid, refunded -> return "done"`. `else` at the end handles every choice not named above it.
+
+Leave a choice out, and Quill says which one. When you add a choice to a type later, every `when` that forgot it is pointed out, so no part of the program quietly does the wrong thing:
+
+```quill,error
+type Status is one of pending, paid, refunded
+
+fn label(status: Status) -> text
+  when status
+    pending -> return "waiting for payment"
+    paid -> return "thank you"
+```
+
+```output
+Problem on line 4 of example.quill:
+
+      when status
+      ^^^^
+This when doesn't handle the choice refunded of Status.
+A when on a Status handles every choice, so none is forgotten. Add a case for it, or end with else.
+
+Did you mean:  refunded -> say "..."
+```
+
+### Choices in JSON and databases
+
+In JSON and in a database, a choice is its name as text: `json(order)` writes `"status":"paid"`. Reading it back with `as` checks the name, so text that isn't one of the choices is `Invalid`:
+
+```quill
+type Status is one of pending, paid, refunded
+
+type Order
+  id: number
+  status: Status
+
+text = """\{"id": 7, "status": "lost"\}"""
+order = text as Order
+  on Invalid -> say "That order has a status Quill doesn't know."
+```
+
+```output
+That order has a status Quill doesn't know.
+```
+
+When `ask` reads a model's answer `as` a type with a choice, the model is told the choices, too.
+
+### Common mistakes with choices
+
+A choice is not text, so it isn't compared with text:
+
+```quill,error
+type Status is one of pending, paid, refunded
+
+status = Status.paid
+say status == "paid"
+```
+
+```output
+Problem on line 4 of example.quill:
+
+    say status == "paid"
+        ^^^^^^^^^^^^^^^^
+This compares a Status (status) to Text ("paid").
+Both sides have to be the same kind of value, and Quill won't turn one into the other.
+
+Did you mean:  say status == Status.paid
+```
+
+Under `when`, a case names the choice alone, because `when` already knows the type. Write `paid ->`, not `Status.paid ->`.
+
 ## Common mistakes
 
 Every field has to be there:
@@ -219,3 +347,4 @@ Hold something that names the other Person instead, like its id.
 2. Make a student with a score of `120` and read what Quill says.
 3. Write `fn passed(s: Student) -> true/false` that gives back whether the score is 50 or more.
 4. Put your students in a list, and `say get name of students where score >= 50`.
+5. Write `type Size is one of small, medium, large`, and a function that gives back a price for each size with `when`. Take one case away and read what Quill says.

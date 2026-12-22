@@ -289,6 +289,19 @@ set address.city = "Springfield"
 
 The new value must match the item's or the field's kind. `for NAME in LIST` walks a list (§8.5).
 
+A list grows with `add` or `+`:
+
+```quill
+var guests = list "Amina"
+add "Kofi" to guests
+everyone = guests + list "Sola", "Omar"
+```
+
+- `add ITEM to NAME` puts `ITEM` at the end of the list `NAME`. `NAME` may be followed by fields and positions, like `add "b" to shop.items`, and it must be a list created with `var` (§7.3). `ITEM` must be the kind of the list's items. `add` on a value that isn't a list, or that isn't marked `var`, is a mistake.
+- `add` is a statement only at the start of a line, followed by a value with a space between. `add(1, 2)`, right against the bracket, calls a function called `add`, and `add` stays free as a name.
+- `LIST + LIST` is a new list: the items of the first, then those of the second. Neither list changes. Both must hold the same kind of item; an empty list (`list of number`) joins any list of its kind. A list and one item, like `guests + "Kofi"`, is a mistake that suggests `list "Kofi"` or `add`. `-`, `*`, `/` and `%` don't work on lists.
+- A written list takes everything after `list` as its items, so `list 1, 2 + list 3` is a list of two items, the second being `2 + list 3`. Write `(list 1, 2) + (list 3)`.
+
 ### 5.6 Asking for a field
 
 `get`, `sum`, `count`, `average`, and `sorted by` read a list of records without a loop. `for` still walks the list when each record needs its own step (§8.5). A program can use either.
@@ -431,6 +444,7 @@ From the tightest binding to the loosest:
 | 2 | `-a` | Number | Number |
 | 3 | `a * b`, `a / b`, `a % b` | Number, Number | Number |
 | 4 | `a + b`, `a - b` | Number, Number | Number |
+| 4 | `a + b` | two lists of the same kind | a list: the items of `a`, then those of `b` |
 | 5 | `a == b`, `a != b` | two values of the same kind | true/false |
 | 5 | `a < b`, `a <= b`, `a > b`, `a >= b` | Number, Number | true/false |
 | 6 | `not a` | true/false | true/false |
@@ -511,6 +525,7 @@ Changes a value created with `var`.
 - The new value must be the same kind as the old one. A Number stays a Number.
 - `set NAME.FIELD = value` and `set NAME at POSITION = value` change one field or one item. The list or record itself must be marked `var`. The new value must match that field or item.
 - `name = ...` on a name that already exists is a mistake, even for a `var`. Use `set` to change it.
+- `add ITEM to NAME` changes a list created with `var` by putting one item at its end (§5.5). It follows the same rules about `var` as `set`.
 
 ### 7.5 `check` and `--- example:`
 
@@ -755,6 +770,10 @@ fn charge(amount: USD) -> text
 - A call on its own line gives nothing back, so the `on` lines under it run statements. A call after `->` there, like `on Oops -> log("x")`, is run as a statement; any other value is a mistake.
 - `try call` is an expression inside a function whose `fails` list includes every failure of that call. It passes those failures upward. `try` on a line by itself is a mistake (§7.7); a call on its own line passes a failure upward with `on NAME -> fail NAME`.
 - A call that can fail, with no `on` and no `try`, is a mistake.
+- `fail NAME TEXT` leaves with a reason: `fail Declined "the amount is {amount}"`. `TEXT` is any text value; anything else is a mistake. `fail NAME` with no reason has `NAME` as its reason, except on an `on NAME` line, where it passes on the reason of the failure being handled. `try` passes the reason on unchanged.
+- `on NAME REASON -> ...` names the reason: `REASON` is a text value that exists only on that `on` line, in its statement or value. It may hide a value of the same name there. `REASON` can't be one of Quill's own words. `on NAME -> ...` ignores the reason.
+- Quill's own failures carry reasons: `Invalid` says what didn't fit (`guests is 900, but it has to be from 1 through 500`); `FileMissing` and `CantWrite` name the file; `NetworkDown` the host and what went wrong; `DatabaseFailed` the database's message, such as `UNIQUE constraint failed: users.email`; `ModelFailed` the model service's answer. The words of these reasons may change between versions; a program compares the failure's name, not its reason.
+- A failure that reaches the top of the program unhandled stops it, naming the failure and its reason.
 
 ### 8.10 Contracts: `require`, `ensure` and `where`
 
@@ -803,6 +822,32 @@ NAME NEWLINE INDENT { field NEWLINE } DEDENT
 - A field's range is tested each time a record of the type is made. A written number or amount outside it is a mistake found before running; any other value stops the program (§10.2), naming the type, the field, the range and the value.
 - Where a kind names a type (`b: Booking`, `-> Booking`, `list of Booking`), a record with the same fields and kinds fits. A function with a parameter of a type tests that type's ranges when it is called, before its own `require` lines.
 - These are mistakes: a type name that isn't capitalized; two types with the same name; a type with no fields, or two fields with the same name; a type inside a function; a kind naming a type that doesn't exist; a type that holds itself, directly or through `maybe`, `list of` or another type; a record of a type with a field missing, an unknown field, or a field of the wrong kind.
+
+#### 8.11.1 Choices
+
+A choice type names every value it can be.
+
+```quill
+type Status is one of pending, paid, refunded
+
+fn label(status: Status) -> text
+  when status
+    pending -> return "waiting"
+    paid, refunded -> return "done"
+```
+
+```
+type NAME "is" "one" "of" CHOICE { "," CHOICE }
+NAME "." CHOICE
+"when" value NEWLINE INDENT ( CHOICE { "," CHOICE } | "else" ) "->" body ... DEDENT
+```
+
+- A choice type is written at the top level, like any type (§8.11), and names one or more choices. A choice is a name that starts with a small letter; it can't be one of Quill's own words (§3.2), and each is written once. `is` and `one` are Quill's words only here, after `type NAME`; elsewhere they are ordinary names.
+- `NAME.CHOICE` is a value of the type. A choice that isn't one of the type's is a mistake that names the choices. `NAME` alone, as a value, is a mistake.
+- A choice type is a kind (§8.6): a field, a parameter, `-> Status`, `list of Status`, `maybe Status`. Two choice types are different kinds, even when their choices are the same. `==` and `!=` compare two choices of one type. A choice is not text: comparing it with text, `<` and the other orderings, calculations, `sorted by` and `where` ranges on it are mistakes.
+- `say` and `{...}` in text show the choice's name: `paid`.
+- `when VALUE` on a choice is followed by cases, each a list of choices separated by commas, or `else`, then `->` and a statement or an indented block (§8.3). Exactly one case runs: the one that names the value's choice, or else `else`. Every choice must be named by a case, or the `when` must end with `else`. These are mistakes: a choice missing with no `else`; a choice named twice; a name that isn't a choice of the type; a case after `else`; an `else` when every choice is already named; `found` or `missing` on a choice; `Status.paid ->` instead of `paid ->`; choice cases under a `when` whose value isn't a choice.
+- In JSON (§8.14) a choice is a string with its name. `as` reads only one of the type's names; any other value is `Invalid`. A database (§8.18) keeps it as text, and `query ... as` checks it the same way. `ask ... as` (§8.16) gives the model the list of choices.
 
 ### 8.12 Bringing in files: `bring`
 
@@ -1167,10 +1212,12 @@ program     = { statement | NEWLINE } ;
 statement   = say | create | change | check | when | match | for | function | type | bring | permit | allow | seed | route | return | call | fail | transaction ;
 transaction = "transaction" value NEWLINE INDENT { fn_body NEWLINE } DEDENT [ "on" "DatabaseFailed" "->" statement NEWLINE ] ;
 seed        = "seed" value ;
-type        = "type" NAME NEWLINE INDENT parameter NEWLINE { parameter NEWLINE } DEDENT ;
+type        = "type" NAME ( NEWLINE INDENT parameter NEWLINE { parameter NEWLINE } DEDENT
+                          | "is" "one" "of" NAME { "," NAME } ) ;
 say         = "say" value ;
 create      = [ "var" ] NAME "=" value ;
-change      = "set" NAME { "." NAME | "at" sum } "=" value ;
+change      = "set" NAME { "." NAME | "at" sum } "=" value
+            | "add" value "to" NAME { "." NAME | "at" sum } ;
 check       = ( "check" | "--- example:" ) sum COMPARE sum ;
 when        = "when" NEWLINE INDENT case { case } DEDENT ;
 case        = ( value | "else" ) "->" ( case_body NEWLINE | block ) ;
@@ -1178,7 +1225,7 @@ block       = NEWLINE INDENT block_line { block_line } DEDENT ;   (values create
 block_line  = fn_body NEWLINE ;
 when_value  = "when" NEWLINE INDENT value_case { value_case } DEDENT ;   (the last case is else)
 value_case  = ( value | "else" ) "->" value NEWLINE ;
-handler     = "on" NAME "->" ( statement | value ) NEWLINE ;
+handler     = "on" NAME [ NAME ] "->" ( statement | value ) NEWLINE ;
 case_body   = say | change | check | when | for ;
 for         = "for" NAME "in" ( value ".." value | value ) NEWLINE INDENT { for_body } DEDENT ;
 for_body    = say | change | check | when | for | return ;
@@ -1188,8 +1235,8 @@ parameter   = NAME ":" kind [ "where" bound ".." bound ] ;
 bound       = [ "-" ] NUMBER [ CURRENCY ] ;
 kind        = "text" | "number" | "true/false" | "date" | "time" | CURRENCY | TYPE | "maybe" kind | "list" "of" kind ;
 match       = "when" value NEWLINE INDENT catch { catch } DEDENT ;
-catch       = ( "found" NAME | "missing" ) "->" ( statement NEWLINE | block ) ;
-fail        = "fail" NAME ;
+catch       = ( "found" NAME | "missing" | NAME { "," NAME } | "else" ) "->" ( statement NEWLINE | block ) ;
+fail        = "fail" NAME [ value ] ;
 CURRENCY    = three capital letters ;
 fn_body     = say | create | change | check | when | for | seed | return ;
 return      = "return" [ value ] ;

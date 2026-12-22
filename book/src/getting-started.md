@@ -238,7 +238,7 @@ On a dark editor:
 | `say` | `#F0A35E` nib orange | the nib |
 | `when` and `else` | `#7EAEF5` feather blue | the feather |
 | `true` and `false` | `#5ECA8C` green | a yes on the page |
-| `var` and `set` | `#C9A6F2` lilac | a name you can change |
+| `var`, `set`, and `add` at the start of a line | `#C9A6F2` lilac | a name you can change, and a list that grows |
 | `check` | `#F0A0B4` rose | a test |
 | `and`, `or`, `not` | `#5EC4C0` teal | words that join a question |
 | `for` and `in` | `#C6D86A` yellow-green | a loop |
@@ -252,7 +252,7 @@ On a dark editor:
 | `maybe`, `found`, `missing` | `#F0B090` peach | a value that might be missing |
 | `fails`, `fail`, `on`, `try`, and `transaction` | `#E08A8A` red | a failure the caller must handle, and a block undone when one happens |
 | `require`, `ensure`, and `result` in an `ensure` | `#C8A06A` brass | a function's rules |
-| `where`, `type` and `as` | `#6AA8C8` steel | which values fit: a range, the records to keep, a kind of record |
+| `where`, `type`, `as`, and `is one` after `type Status` | `#6AA8C8` steel | which values fit: a range, the records to keep, a kind of record, a choice |
 | `round`, `split`, `convert` | `#8FD3B5` mint | money that never loses a cent |
 | `random`, `pick`, `hash`, `seed` | `#E6A07A` ember | a draw, a fingerprint, a fixed seed for tests |
 | `bring`, `route`, `respond` | `#A8C0D8` mist | another file, a Quill module, a web route |

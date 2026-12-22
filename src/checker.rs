@@ -12,7 +12,7 @@ use crate::diagnostic::{closest_match, Diagnostic, Span};
 use crate::native;
 use crate::parser;
 use crate::parser::{
-    Access, Arithmetic, Catch, Comparison, Contract, Expr, ExprKind, Handler, Param, Part,
+    Access, Arithmetic, Case, Catch, Comparison, Contract, Expr, ExprKind, Handler, Param, Part,
     Permission, Program, Recovery, RoundTo, Rule, SigKind, Statement, TextTool, ValueArm,
 };
 
@@ -36,6 +36,9 @@ pub enum Kind {
     Time,
     /// `3 days`, `2 hours`.
     Duration,
+    /// One of the choices of a type written `type Status is one of pending, paid`. The text
+    /// is the type's name; two choice types are different kinds even with the same choices.
+    Choice(String),
     /// Not known because of an earlier problem. Never reported again, so one
     /// mistake gives one error.
     Unknown,
@@ -60,6 +63,7 @@ impl PartialEq for Kind {
             (Kind::List(left), Kind::List(right)) => left == right,
             (Kind::Money(left), Kind::Money(right)) => left == right,
             (Kind::Maybe(left), Kind::Maybe(right)) => left == right,
+            (Kind::Choice(left), Kind::Choice(right)) => left == right,
             (Kind::Record(left), Kind::Record(right)) => {
                 left.len() == right.len()
                     && left.iter().all(|field| {
@@ -90,6 +94,7 @@ impl Kind {
             Kind::Date => "a date".to_string(),
             Kind::Time => "a time".to_string(),
             Kind::Duration => "a duration".to_string(),
+            Kind::Choice(name) => with_a(name),
             Kind::Unknown => "a value".to_string(),
         }
     }
@@ -394,6 +399,8 @@ pub struct KnownType {
     pub name: String,
     pub span: Span,
     pub fields: Vec<Param>,
+    /// The choices of `type Status is one of pending, paid`. Empty for a type with fields.
+    pub choices: Vec<String>,
 }
 
 /// Every `type` written at the top of the program, and the types a brought module gives.
@@ -414,11 +421,13 @@ pub fn program_types(program: &Program) -> Vec<KnownType> {
         types.push(KnownType {
             name: "Headers".to_string(),
             span: Span::default(),
+            choices: Vec::new(),
             fields: vec![],
         });
         types.push(KnownType {
             name: "Request".to_string(),
             span: Span::default(),
+            choices: Vec::new(),
             fields: vec![
                 field("method", SigKind::Text),
                 field("path", SigKind::Text),
@@ -430,6 +439,7 @@ pub fn program_types(program: &Program) -> Vec<KnownType> {
         types.push(KnownType {
             name: "Response".to_string(),
             span: Span::default(),
+            choices: Vec::new(),
             fields: vec![
                 field("status", SigKind::Number),
                 field("body", SigKind::Text),
@@ -450,11 +460,13 @@ fn written_types(program: &Program) -> Vec<KnownType> {
                 name,
                 name_span,
                 fields,
+                choices,
                 ..
             } => Some(KnownType {
                 name: name.clone(),
                 span: *name_span,
                 fields: fields.clone(),
+                choices: choices.iter().map(|(choice, _)| choice.clone()).collect(),
             }),
             _ => None,
         })
@@ -730,7 +742,25 @@ impl<'a> Checker<'a> {
             } => {
                 self.open_maybe(subject, arms, *span);
             }
-            Statement::Fail { name, span } => self.fail_name(name, *span),
+            Statement::Fail { name, reason, span } => {
+                self.fail_name(name, *span);
+                if let Some(reason) = reason {
+                    let kind = self.value(reason, None, &|fixed| format!("fail {name} {fixed}"));
+                    if kind.known() && kind != Kind::Text {
+                        self.problems.push(
+                            Diagnostic::new(
+                                reason.span,
+                                format!(
+                                    "A failure's reason is text, but {reason} is {}.\n\
+                                     Put it inside text, so the caller can read it.",
+                                    kind.with_article()
+                                ),
+                            )
+                            .suggest(format!("fail {name} \"{{{reason}}}\"")),
+                        );
+                    }
+                }
+            }
             Statement::Type {
                 name,
                 name_span,
@@ -750,6 +780,13 @@ impl<'a> Checker<'a> {
                 target_span,
                 ..
             } => self.allow_statement(target, *target_span),
+            Statement::Add {
+                item,
+                name,
+                name_span,
+                steps,
+                ..
+            } => self.add_item(item, name, *name_span, steps),
             Statement::Seed { value, span } => {
                 let kind = self.value(value, None, &|fixed| fixed.to_string());
                 if kind.known() && kind != Kind::Number {
@@ -859,7 +896,7 @@ impl<'a> Checker<'a> {
         if let Some(handler) = handler {
             if let crate::parser::Recovery::Stop(line) = &handler.body {
                 // The handler runs after the changes are undone, so it can't see the lines.
-                if self.statement(line) {
+                if self.with_reason(handler, |checker| checker.statement(line)) {
                     stopped = true;
                 }
                 let function_gives = self
@@ -961,6 +998,26 @@ impl<'a> Checker<'a> {
                 ));
             }
         }
+    }
+
+    /// Checks an `on` line's work with `why` in `on Declined why -> ...` known as text.
+    fn with_reason<T>(&mut self, handler: &Handler, work: impl FnOnce(&mut Self) -> T) -> T {
+        let Some((name, span)) = &handler.reason else {
+            return work(self);
+        };
+        let saved = self.hide(name);
+        self.defined.push(KnownValue {
+            name: name.clone(),
+            span: *span,
+            kind: Kind::Text,
+            mutable: false,
+            loop_counter: false,
+            created: format!("on {} {name}", handler.name),
+        });
+        let done = work(self);
+        self.defined.pop();
+        self.restore(saved);
+        done
     }
 
     fn hide(&mut self, name: &str) -> Option<(usize, KnownValue)> {
@@ -1223,7 +1280,8 @@ impl<'a> Checker<'a> {
                 let problem = Diagnostic::new(
                     field.name_span,
                     format!(
-                        "A {name} has no field called {}.\nIts fields are {}.",
+                        "{} has no field called {}.\nIts fields are {}.",
+                        capital(&with_a(name)),
                         field.name,
                         wanted.join(", ")
                     ),
@@ -1244,11 +1302,12 @@ impl<'a> Checker<'a> {
                 && matches!(expected_kind, Kind::Maybe(_));
             if !fits && kind.known() && expected_kind.known() && kind != expected_kind {
                 ok = false;
-                self.problems.push(Diagnostic::new(
+                let problem = Diagnostic::new(
                     field.value.span,
                     format!(
-                        "A {name}'s {} is {}, but {} is {}.\n\
+                        "{}'s {} is {}, but {} is {}.\n\
                          Line {} says {}: {}.",
+                        capital(&with_a(name)),
                         field.name,
                         expected_kind.written_kind(),
                         field.value,
@@ -1257,7 +1316,15 @@ impl<'a> Checker<'a> {
                         expected.name,
                         expected.kind.written()
                     ),
-                ));
+                );
+                let choice = match &expected_kind {
+                    Kind::Choice(choice) => choice_from_text(&field.value, choice),
+                    _ => None,
+                };
+                self.problems.push(match choice {
+                    Some(choice) => problem.suggest(choice.to_string()),
+                    None => problem,
+                });
                 continue;
             }
             if let (Some(rule), Some(given)) = (&expected.rule, field.value.written_amount()) {
@@ -1268,8 +1335,9 @@ impl<'a> Checker<'a> {
                     self.problems.push(Diagnostic::new(
                         field.value.span,
                         format!(
-                            "A {name} takes {} {}, but this one gives {}.\n\
+                            "{} takes {} {}, but this one gives {}.\n\
                              Line {} says {} {rule}.",
+                            capital(&with_a(name)),
                             field.name,
                             rule.range(),
                             field.value,
@@ -2144,7 +2212,9 @@ impl<'a> Checker<'a> {
             let body = match &handler.body {
                 Recovery::Stop(body) => body,
                 Recovery::Value(value) => {
-                    self.recovery_value(func, handler, value, gives);
+                    self.with_reason(handler, |checker| {
+                        checker.recovery_value(func, handler, value, gives)
+                    });
                     continue;
                 }
             };
@@ -2167,7 +2237,7 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            let _ = self.statement(body);
+            let _ = self.with_reason(handler, |checker| checker.statement(body));
         }
         for name in &func.fails {
             if !seen.contains(name) {
@@ -2189,8 +2259,197 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The choices of the type `name`, when it is a choice type.
+    fn choices_of(&self, name: &str) -> Option<Vec<String>> {
+        self.types
+            .iter()
+            .find(|known| known.name == name && !known.choices.is_empty())
+            .map(|known| known.choices.clone())
+    }
+
+    /// `Status.paid`, when `Status` is a choice type and not a value. `None` when the
+    /// dot reads a field of a value instead.
+    fn choice_value(&mut self, record: &Expr, name: &str, name_span: Span) -> Option<Kind> {
+        let ExprKind::Name(type_name) = &record.kind else {
+            return None;
+        };
+        if self.lookup(type_name).is_some() {
+            return None;
+        }
+        let choices = self.choices_of(type_name)?;
+        if !choices.iter().any(|choice| choice == name) {
+            let problem = Diagnostic::new(
+                name_span,
+                format!(
+                    "{type_name} has no choice called {name}.\n\
+                     Its choices are {}.",
+                    choices.join(", ")
+                ),
+            );
+            self.problems.push(
+                match closest_match(name, choices.iter().map(String::as_str)) {
+                    Some(fixed) => problem.suggest(format!("{type_name}.{fixed}")),
+                    None => problem,
+                },
+            );
+            return Some(Kind::Unknown);
+        }
+        Some(Kind::Choice(type_name.clone()))
+    }
+
+    /// `when order.status`, then a case for each choice of its type, or `else`.
+    fn open_choice(&mut self, subject: &Expr, type_name: &str, arms: &[Catch], span: Span) {
+        let choices = self.choices_of(type_name).unwrap_or_default();
+        let listed = choices.join(", ");
+        let mut handled: Vec<(String, Span)> = Vec::new();
+        let mut otherwise: Option<Span> = None;
+        let mut told_maybe = false;
+        for arm in arms {
+            match &arm.case {
+                Case::Found(..) | Case::Missing if told_maybe => {}
+                Case::Found(..) | Case::Missing => {
+                    told_maybe = true;
+                    self.problems.push(Diagnostic::new(
+                        arm.span,
+                        format!(
+                            "{subject} is {}, not a maybe, so it is never found or missing.\n\
+                         Its cases are its choices: {listed}.",
+                            with_a(type_name)
+                        ),
+                    ));
+                }
+                Case::Choices(names) => {
+                    if let Some(at) = otherwise {
+                        self.problems.push(Diagnostic::new(
+                            arm.span,
+                            format!(
+                                "This case comes after else, on line {}, so it can never run.\n\
+                                 Move else to the end.",
+                                at.line
+                            ),
+                        ));
+                    }
+                    for (name, name_span) in names {
+                        if !choices.contains(name) {
+                            let problem = Diagnostic::new(
+                                *name_span,
+                                format!(
+                                    "{type_name} has no choice called {name}.\n\
+                                     Its choices are {listed}."
+                                ),
+                            );
+                            self.problems.push(
+                                match closest_match(name, choices.iter().map(String::as_str)) {
+                                    Some(fixed) => problem.suggest(fixed.to_string()),
+                                    None => problem,
+                                },
+                            );
+                        } else if let Some((_, first)) =
+                            handled.iter().find(|(known, _)| known == name)
+                        {
+                            self.problems.push(Diagnostic::new(
+                                *name_span,
+                                format!(
+                                    "{name} is already handled on line {}.\n\
+                                     Each choice has one case.",
+                                    first.line
+                                ),
+                            ));
+                        } else {
+                            handled.push((name.clone(), *name_span));
+                        }
+                    }
+                }
+                Case::Else => {
+                    if otherwise.is_some() {
+                        self.problems.push(Diagnostic::new(
+                            arm.span,
+                            "This when already has an else.\nA when has one else, at the end.",
+                        ));
+                    }
+                    otherwise = Some(arm.span);
+                }
+            }
+            let _ = self.statement(&arm.body);
+        }
+        let left: Vec<&str> = choices
+            .iter()
+            .filter(|choice| !handled.iter().any(|(known, _)| known == *choice))
+            .map(String::as_str)
+            .collect();
+        // A found or missing case is already reported; one mistake gives one problem.
+        let maybe_cases = arms
+            .iter()
+            .any(|arm| matches!(arm.case, Case::Found(..) | Case::Missing));
+        match otherwise {
+            None if !left.is_empty() && !maybe_cases => {
+                let (word, them) = if left.len() == 1 {
+                    ("choice", "it")
+                } else {
+                    ("choices", "them")
+                };
+                self.problems.push(
+                    Diagnostic::new(
+                        span,
+                        format!(
+                            "This when doesn't handle the {word} {} of {type_name}.\n\
+                             A when on {} handles every choice, so none is forgotten. \
+                             Add a case for {them}, or end with else.",
+                            left.join(", "),
+                            with_a(type_name)
+                        ),
+                    )
+                    .suggest(format!("{} -> say \"...\"", left.join(", "))),
+                );
+            }
+            Some(at) if left.is_empty() && !choices.is_empty() => {
+                self.problems.push(Diagnostic::new(
+                    at,
+                    format!(
+                        "Every choice of {type_name} is handled above, so else can never run.\n\
+                         Take else away."
+                    ),
+                ));
+            }
+            _ => {}
+        }
+    }
+
     fn open_maybe(&mut self, subject: &Expr, arms: &[Catch], span: Span) {
         let kind = self.value(subject, None, &|fixed| format!("when {fixed}"));
+        if let Kind::Choice(type_name) = &kind {
+            self.open_choice(subject, type_name, arms, span);
+            return;
+        }
+        if let Some(arm) = arms
+            .iter()
+            .find(|arm| matches!(arm.case, Case::Choices(_) | Case::Else))
+        {
+            if kind.known() && !matches!(kind, Kind::Maybe(_)) {
+                self.problems.push(Diagnostic::new(
+                    subject.span,
+                    format!(
+                        "when {subject} names cases, but {subject} is {}.\n\
+                         Cases like paid -> go under a when on a choice, written \
+                         type Status is one of pending, paid. For other values, write a \
+                         condition in each case: when, then {subject} == ... -> ....",
+                        kind.with_article()
+                    ),
+                ));
+            } else if kind.known() {
+                self.problems.push(Diagnostic::new(
+                    arm.span,
+                    format!(
+                        "{subject} is a maybe, so its cases are found and missing.\n\
+                         found name -> ... uses the value when it is there."
+                    ),
+                ));
+            }
+            for arm in arms {
+                let _ = self.statement(&arm.body);
+            }
+            return;
+        }
         let inner = match kind {
             Kind::Maybe(inner) => *inner,
             Kind::Unknown => Kind::Unknown,
@@ -2210,8 +2469,8 @@ impl<'a> Checker<'a> {
         let mut saw_found = false;
         let mut saw_missing = false;
         for arm in arms {
-            match &arm.found {
-                Some((name, name_span)) => {
+            match &arm.case {
+                Case::Found(name, name_span) => {
                     if saw_found {
                         self.problems.push(Diagnostic::new(
                             *name_span,
@@ -2233,7 +2492,8 @@ impl<'a> Checker<'a> {
                     self.defined.pop();
                     self.restore(saved);
                 }
-                None => {
+                Case::Choices(_) | Case::Else => {}
+                Case::Missing => {
                     if saw_missing {
                         self.problems.push(Diagnostic::new(
                             arm.span,
@@ -2803,9 +3063,19 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn set(&mut self, name: &str, name_span: Span, steps: &[Access], value: &Expr) {
-        let place = access_text(steps);
-        let kind = self.value(value, None, &|fixed| format!("set {name}{place} = {fixed}"));
+    /// The kind held at `name` and its steps, when `name` is a value created with `var`
+    /// that this line may change. Otherwise says why not, and gives `None`.
+    /// `word` is `set` or `add`; `rename` writes the line with another name, and `create`
+    /// is the line that would create the value.
+    fn changeable(
+        &mut self,
+        word: &str,
+        name: &str,
+        name_span: Span,
+        steps: &[Access],
+        rename: &dyn Fn(&str) -> String,
+        create: String,
+    ) -> Option<Kind> {
         let Some(target) = self.lookup(name).cloned() else {
             let problem = if let Some(later) = self.created_later(name, name_span.line) {
                 Diagnostic::new(
@@ -2821,7 +3091,7 @@ impl<'a> Checker<'a> {
                     name_span,
                     format!(
                         "There's no value called {name}.\n\
-                         set changes a value that was created with var, so create it first."
+                         {word} changes a value that was created with var, so create it first."
                     ),
                 );
                 let changeable = self
@@ -2830,12 +3100,12 @@ impl<'a> Checker<'a> {
                     .filter(|known| known.mutable)
                     .map(|known| known.name.as_str());
                 match closest_match(name, changeable) {
-                    Some(fixed) => problem.suggest(format!("set {fixed} = {value}")),
-                    None => problem.suggest(format!("var {name} = {value}")),
+                    Some(fixed) => problem.suggest(rename(fixed)),
+                    None => problem.suggest(create.clone()),
                 }
             };
             self.problems.push(problem);
-            return;
+            return None;
         };
 
         if target.loop_counter {
@@ -2848,7 +3118,7 @@ impl<'a> Checker<'a> {
                     target.span.line
                 ),
             ));
-            return;
+            return None;
         }
 
         if !target.mutable {
@@ -2861,13 +3131,29 @@ impl<'a> Checker<'a> {
                     target.span.line, target.span.line, target.created
                 ),
             ));
-            return;
+            return None;
         }
 
         let mut slot_kind = target.kind.clone();
         for step in steps {
             slot_kind = self.follow(step, &slot_kind, name);
         }
+        Some(slot_kind)
+    }
+
+    fn set(&mut self, name: &str, name_span: Span, steps: &[Access], value: &Expr) {
+        let place = access_text(steps);
+        let kind = self.value(value, None, &|fixed| format!("set {name}{place} = {fixed}"));
+        let Some(slot_kind) = self.changeable(
+            "set",
+            name,
+            name_span,
+            steps,
+            &|fixed| format!("set {fixed} = {value}"),
+            format!("var {name} = {value}"),
+        ) else {
+            return;
+        };
         if slot_kind.known() && kind.known() && slot_kind != kind {
             let problem = Diagnostic::new(
                 value.span,
@@ -2884,6 +3170,163 @@ impl<'a> Checker<'a> {
                 }
                 _ => problem,
             });
+        }
+    }
+
+    /// `add item to orders`: `orders` is a list created with `var`, and `item` is the kind
+    /// of its items.
+    fn add_item(&mut self, item: &Expr, name: &str, name_span: Span, steps: &[Access]) {
+        let place = access_text(steps);
+        let kind = self.value(item, None, &|fixed| format!("add {fixed} to {name}{place}"));
+        let Some(slot_kind) = self.changeable(
+            "add",
+            name,
+            name_span,
+            steps,
+            &|fixed| format!("add {item} to {fixed}"),
+            format!("var {name} = list {item}"),
+        ) else {
+            return;
+        };
+        match &slot_kind {
+            Kind::List(inner) => {
+                if inner.known() && kind.known() && **inner != kind {
+                    self.problems.push(Diagnostic::new(
+                        item.span,
+                        format!(
+                            "{name}{place} is {}, so {item} can't go in it: it is {}.\n\
+                             Every item of a list has the same kind.",
+                            slot_kind.name(),
+                            kind.with_article()
+                        ),
+                    ));
+                }
+            }
+            Kind::Unknown => {}
+            other => self.problems.push(
+                Diagnostic::new(
+                    name_span,
+                    format!(
+                        "add puts an item at the end of a list, but {name}{place} is {}.\n\
+                         To change it, use set.",
+                        other.with_article()
+                    ),
+                )
+                .suggest(format!("set {name}{place} = {name}{place} + {item}")),
+            ),
+        }
+    }
+
+    /// `+` with a list on either side. Two lists of the same kind are joined; anything
+    /// else is a mistake that says how to grow a list.
+    fn list_arithmetic(
+        &mut self,
+        op: Arithmetic,
+        expr: &Expr,
+        left: &Expr,
+        right: &Expr,
+        kinds: (&Kind, &Kind),
+        context: &Context,
+    ) -> Kind {
+        let (left_kind, right_kind) = kinds;
+        match (op, left_kind, right_kind) {
+            (Arithmetic::Add, Kind::List(l), Kind::List(r)) => {
+                if !l.known() {
+                    return right_kind.clone();
+                }
+                if !r.known() || l == r {
+                    return left_kind.clone();
+                }
+                self.problems.push(Diagnostic::new(
+                    expr.span,
+                    format!(
+                        "You're joining {} ({left}) and {} ({right}).\n\
+                         Every item of a list has the same kind, so both lists need the \
+                         same kind of item.",
+                        left_kind.name(),
+                        right_kind.name()
+                    ),
+                ));
+                Kind::Unknown
+            }
+            (Arithmetic::Add, Kind::List(inner), item) if **inner == *item || !inner.known() => {
+                let one = Expr {
+                    kind: ExprKind::List {
+                        items: vec![(*right).clone()],
+                        empty: None,
+                    },
+                    span: right.span,
+                };
+                let fixed = replace(context.top, right.span, &one);
+                self.problems.push(
+                    Diagnostic::new(
+                        right.span,
+                        format!(
+                            "{right} is one item, and + joins two lists.\n\
+                             Make it a list of one, or put it in with add {right} to {left}."
+                        ),
+                    )
+                    .suggest((context.rewrite)(&fixed)),
+                );
+                left_kind.clone()
+            }
+            (Arithmetic::Add, item, Kind::List(inner)) if **inner == *item || !inner.known() => {
+                let one = Expr {
+                    kind: ExprKind::List {
+                        items: vec![(*left).clone()],
+                        empty: None,
+                    },
+                    span: left.span,
+                };
+                let fixed = replace(context.top, left.span, &one);
+                self.problems.push(
+                    Diagnostic::new(
+                        left.span,
+                        format!(
+                            "{left} is one item, and + joins two lists.\n\
+                             Make it a list of one: list {left}."
+                        ),
+                    )
+                    .suggest((context.rewrite)(&fixed)),
+                );
+                right_kind.clone()
+            }
+            _ => {
+                let word = match op {
+                    Arithmetic::Add => "added to",
+                    Arithmetic::Subtract => "subtracted",
+                    Arithmetic::Multiply => "multiplied",
+                    Arithmetic::Divide => "divided",
+                    Arithmetic::Remainder => "divided",
+                };
+                let (list, other) = if matches!(left_kind, Kind::List(_)) {
+                    (left, right_kind)
+                } else {
+                    (right, left_kind)
+                };
+                let why = if matches!(op, Arithmetic::Add) {
+                    format!(
+                        "{} ({}) doesn't fit in it",
+                        other.name(),
+                        if matches!(left_kind, Kind::List(_)) {
+                            right
+                        } else {
+                            left
+                        }
+                    )
+                } else {
+                    format!("a list can't be {word}")
+                };
+                self.problems.push(Diagnostic::new(
+                    expr.span,
+                    format!(
+                        "{list} is a list, and {why}.\n\
+                         A list grows with + and another list of the same kind, like \
+                         orders + list item. To keep only some items, use where."
+                    ),
+                ));
+                Kind::Unknown
+            }
         }
     }
 
@@ -3207,6 +3650,9 @@ impl<'a> Checker<'a> {
                 name,
                 name_span,
             } => {
+                if let Some(kind) = self.choice_value(record, name, *name_span) {
+                    return kind;
+                }
                 let kind = self.infer(record, context);
                 match &kind {
                     Kind::Record(fields) => self.field_kind(fields, name, *name_span),
@@ -3488,10 +3934,11 @@ impl<'a> Checker<'a> {
         };
         let used = condition.names();
         let field_names = || fields.iter().map(|field| field.name.as_str());
-        if let Some(unknown) = used
-            .iter()
-            .find(|name| !field_names().any(|field| field == *name) && self.lookup(name).is_none())
-        {
+        if let Some(unknown) = used.iter().find(|name| {
+            !field_names().any(|field| field == *name)
+                && self.lookup(name).is_none()
+                && self.choices_of(name).is_none()
+        }) {
             let problem = Diagnostic::new(
                 where_span,
                 format!(
@@ -4402,6 +4849,9 @@ impl<'a> Checker<'a> {
         if let Some(kind) = self.clock_arithmetic(op, expr, left, right, &left_kind, &right_kind) {
             return kind;
         }
+        if matches!(left_kind, Kind::List(_)) || matches!(right_kind, Kind::List(_)) {
+            return self.list_arithmetic(op, expr, left, right, (&left_kind, &right_kind), context);
+        }
         if left_kind == Kind::Number && right_kind == Kind::Number {
             return Kind::Number;
         }
@@ -4453,6 +4903,32 @@ impl<'a> Checker<'a> {
     fn name(&mut self, expr: &Expr, name: &str, context: &Context) -> Kind {
         if let Some(known) = self.lookup(name) {
             return known.kind.clone();
+        }
+        if let Some(choices) = self.choices_of(name) {
+            let first = choices.first().cloned().unwrap_or_default();
+            let fixed = Expr {
+                kind: ExprKind::Field {
+                    record: Box::new(expr.clone()),
+                    name: first.clone(),
+                    name_span: expr.span,
+                },
+                span: expr.span,
+            };
+            self.problems.push(
+                Diagnostic::new(
+                    expr.span,
+                    format!(
+                        "{name} is a type, not a value.\n\
+                         A {name} is one of its choices, written with a dot: {name}.{first}."
+                    ),
+                )
+                .suggest((context.rewrite)(&replace(
+                    context.top,
+                    expr.span,
+                    &fixed,
+                ))),
+            );
+            return Kind::Unknown;
         }
         if let Some(func) = self.functions.iter().find(|func| func.name == name) {
             self.problems.push(
@@ -4635,6 +5111,9 @@ fn sig_kind_inside(kind: &SigKind, types: &[KnownType], inside: &mut Vec<String>
             let Some(known) = types.iter().find(|known| &known.name == name) else {
                 return Kind::Unknown;
             };
+            if !known.choices.is_empty() {
+                return Kind::Choice(name.clone());
+            }
             if inside.contains(name) {
                 return Kind::Unknown;
             }
@@ -4724,6 +5203,7 @@ fn span_of(statement: &Statement) -> Span {
         | Statement::Permit { span, .. }
         | Statement::Allow { span, .. }
         | Statement::Seed { span, .. }
+        | Statement::Add { span, .. }
         | Statement::Block { span, .. }
         | Statement::Transaction { span, .. } => *span,
     }
@@ -4835,11 +5315,38 @@ fn comparison_problem(
     let suggestion = match (left_kind, right_kind) {
         (Kind::Text, Kind::Number) => number_from_text(left).map(|n| fix_left(&n)),
         (Kind::Number, Kind::Text) => number_from_text(right).map(|n| fix_right(&n)),
+        (Kind::Text, Kind::Choice(name)) => choice_from_text(left, &name).map(|c| fix_left(&c)),
+        (Kind::Choice(name), Kind::Text) => choice_from_text(right, &name).map(|c| fix_right(&c)),
         _ => None,
     };
     Some(match suggestion {
         Some(suggestion) => problem.suggest(suggestion),
         None => problem,
+    })
+}
+
+/// `"paid"` written where a choice of `Status` belongs: `Status.paid`.
+fn choice_from_text(expr: &Expr, type_name: &str) -> Option<Expr> {
+    let ExprKind::Text(text) = &expr.kind else {
+        return None;
+    };
+    let mut letters = text.chars();
+    let starts = letters
+        .next()
+        .is_some_and(|first| first.is_alphabetic() || first == '_');
+    if !starts || !letters.all(|letter| letter.is_alphanumeric() || letter == '_') {
+        return None;
+    }
+    Some(Expr {
+        kind: ExprKind::Field {
+            record: Box::new(Expr {
+                kind: ExprKind::Name(type_name.to_string()),
+                span: expr.span,
+            }),
+            name: text.clone(),
+            name_span: expr.span,
+        },
+        span: expr.span,
     })
 }
 
@@ -5100,6 +5607,28 @@ fn replace(expr: &Expr, span: Span, with: &Expr) -> Expr {
     Expr {
         kind,
         span: expr.span,
+    }
+}
+
+/// `An Order` at the start of a sentence.
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
+    }
+}
+
+/// `a Status`, `an Order`: the name with the article English needs.
+fn with_a(name: &str) -> String {
+    let vowel = name
+        .chars()
+        .next()
+        .is_some_and(|first| "AEIOUaeiou".contains(first));
+    if vowel {
+        format!("an {name}")
+    } else {
+        format!("a {name}")
     }
 }
 
@@ -6232,5 +6761,146 @@ say count
             "bring web\nbring sessions\nroute GET \"/me\"\n  when bearer of request\n    found key ->\n      greeting = \"hello {key}\"\n      respond 200, greeting\n    missing ->\n      respond 401, \"Sign in first.\"\n"
         )
         .is_empty());
+    }
+
+    #[test]
+    fn add_needs_a_list_created_with_var() {
+        let found = problem("names = list \"Amina\"\nadd \"Kofi\" to names");
+        assert!(found
+            .message
+            .starts_with("names can't change, because it isn't marked var."));
+        let found = problem("add 2 to scores");
+        assert!(found
+            .message
+            .contains("add changes a value that was created with var"));
+        assert_eq!(found.suggestion.as_deref(), Some("var scores = list 2"));
+        let found = problem("var n = 1\nadd 2 to n");
+        assert!(found
+            .message
+            .starts_with("add puts an item at the end of a list, but n is a Number."));
+        assert_eq!(found.suggestion.as_deref(), Some("set n = n + 2"));
+    }
+
+    #[test]
+    fn add_needs_an_item_of_the_lists_kind() {
+        let found = problem("var scores = list 1, 2\nadd \"three\" to scores");
+        assert_eq!((found.line, found.column), (2, 5));
+        assert_eq!(
+            found.message,
+            "scores is a list of Number, so \"three\" can't go in it: it is Text.\n\
+             Every item of a list has the same kind."
+        );
+    }
+
+    #[test]
+    fn plus_on_lists_needs_two_lists_of_one_kind() {
+        let found = problem("var xs = list 1\nset xs = xs + 2");
+        assert!(found
+            .message
+            .starts_with("2 is one item, and + joins two lists."));
+        assert_eq!(found.suggestion.as_deref(), Some("set xs = xs + list 2"));
+        let found = problem("a = list 1\nb = list \"a\"\nboth = a + b");
+        assert!(found.message.starts_with("You're joining a list of Number"));
+        let found = problem("xs = list 1\nless = xs - list 1");
+        assert!(found
+            .message
+            .starts_with("xs is a list, and a list can't be subtracted."));
+        assert!(
+            problems("var xs = list of number\nset xs = xs + list 1, 2\nadd 3 to xs").is_empty()
+        );
+    }
+
+    const STATUS: &str = "type Status is one of pending, paid, refunded\ns = Status.paid\n";
+
+    #[test]
+    fn a_when_on_a_choice_handles_every_choice() {
+        let found = problem(&format!(
+            "{STATUS}when s\n  pending -> say 1\n  paid -> say 2"
+        ));
+        assert_eq!(found.line, 3);
+        assert!(found
+            .message
+            .starts_with("This when doesn't handle the choice refunded of Status."));
+        assert_eq!(found.suggestion.as_deref(), Some("refunded -> say \"...\""));
+        assert!(problems(&format!("{STATUS}when s\n  paid -> say 2\n  else -> say 3")).is_empty());
+        let found = problem(&format!(
+            "{STATUS}when s\n  pending, paid, refunded -> say 1\n  else -> say 3"
+        ));
+        assert!(found.message.contains("so else can never run"));
+        let found = problem(&format!("{STATUS}when s\n  else -> say 1\n  paid -> say 2"));
+        assert!(found.message.contains("comes after else"));
+        let found = problem(&format!(
+            "{STATUS}when s\n  paid -> say 1\n  paid -> say 2\n  else -> say 3"
+        ));
+        assert!(found
+            .message
+            .starts_with("paid is already handled on line 4."));
+    }
+
+    #[test]
+    fn a_misspelled_choice_names_the_choices() {
+        let found = problem(&format!("{STATUS}say Status.payd"));
+        assert_eq!(
+            found.message,
+            "Status has no choice called payd.\nIts choices are pending, paid, refunded."
+        );
+        assert_eq!(found.suggestion.as_deref(), Some("Status.paid"));
+        let found = problem(&format!("{STATUS}when s\n  payd -> say 1\n  else -> say 2"));
+        assert_eq!(found.suggestion.as_deref(), Some("paid"));
+        let found = problem(&format!("{STATUS}say Status"));
+        assert!(found.message.starts_with("Status is a type, not a value."));
+        assert_eq!(found.suggestion.as_deref(), Some("say Status.pending"));
+    }
+
+    #[test]
+    fn a_choice_is_its_own_kind() {
+        let found = problem(&format!("{STATUS}say s == \"paid\""));
+        assert_eq!(found.suggestion.as_deref(), Some("say s == Status.paid"));
+        let found = problem(&format!("{STATUS}say s < Status.pending"));
+        assert!(found
+            .message
+            .contains("compares numbers, but s is a Status"));
+        let found = problem(&format!(
+            "{STATUS}when s\n  found x -> say 1\n  missing -> say 2"
+        ));
+        assert!(found
+            .message
+            .contains("not a maybe, so it is never found or missing"));
+        let found = problem("x = 3\nwhen x\n  paid -> say 1\n  else -> say 2");
+        assert!(found
+            .message
+            .starts_with("when x names cases, but x is a Number."));
+        let found = problem(&format!(
+            "{STATUS}type Order\n  status: Status\no = Order status = \"paid\""
+        ));
+        assert!(found.message.starts_with("An Order's status is a Status"));
+        assert_eq!(found.suggestion.as_deref(), Some("Status.paid"));
+        assert!(problems(&format!(
+            "{STATUS}type Order\n  status: Status\norders = list (Order status = s)\nsay count of orders where status == Status.paid"
+        ))
+        .is_empty());
+    }
+
+    #[test]
+    fn a_failure_reason_is_text_known_only_on_its_on_line() {
+        let charge = "fn charge(amount: USD) -> text\n  fails Declined\n  fail Declined \"no\"\n";
+        assert!(problems(&format!(
+            "{charge}x = charge(1 USD)\n  on Declined why -> why\nsay x"
+        ))
+        .is_empty());
+        let found = problem("fn charge(amount: USD) -> text\n  fails Declined\n  fail Declined 5");
+        assert!(found
+            .message
+            .starts_with("A failure's reason is text, but 5 is a Number."));
+        let found = problem(&format!(
+            "{charge}x = charge(1 USD)\n  on Declined why -> \"a\"\nsay why"
+        ));
+        assert!(found.message.contains("There's no value called why"));
+        let found = problem(&format!(
+            "{charge}x = charge(1 USD)\n  on Declined why -> 5"
+        ));
+        assert!(found
+            .message
+            .starts_with("charge gives back Text, but 5 is a Number."));
     }
 }

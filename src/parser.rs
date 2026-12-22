@@ -112,8 +112,13 @@ pub enum Statement {
         arms: Vec<Catch>,
         span: Span,
     },
-    /// `fail Declined`, leaving the function with a declared failure.
-    Fail { name: String, span: Span },
+    /// `fail Declined`, leaving the function with a declared failure, or
+    /// `fail Declined "the card has expired"`, with a reason the caller can read.
+    Fail {
+        name: String,
+        reason: Option<Expr>,
+        span: Span,
+    },
     /// `bring billing` (billing.quill beside this file), `bring "shared/money.quill"`, or a
     /// Quill module such as `bring web`.
     Bring {
@@ -139,6 +144,15 @@ pub enum Statement {
     },
     /// `seed 42`: make later `random` and `pick` draws follow from this number.
     Seed { value: Expr, span: Span },
+    /// `add item to orders`, or `add 5 to order.scores`: put one item at the end of a
+    /// list created with `var`. `span` covers the `add` word.
+    Add {
+        item: Expr,
+        name: String,
+        name_span: Span,
+        steps: Vec<Access>,
+        span: Span,
+    },
     /// The indented lines under a case that ends with `->`. Values created here
     /// exist only inside it. `span` covers the `->`.
     Block { body: Vec<Statement>, span: Span },
@@ -152,12 +166,14 @@ pub enum Statement {
         handler: Option<Handler>,
         span: Span,
     },
-    /// `type Booking`, then indented fields like `guests: number where 1..500`.
+    /// `type Booking`, then indented fields like `guests: number where 1..500`, or
+    /// `type Status is one of pending, paid`, a choice, which has `choices` and no fields.
     /// `span` covers the `type` keyword.
     Type {
         name: String,
         name_span: Span,
         fields: Vec<Param>,
+        choices: Vec<(String, Span)>,
         span: Span,
     },
 }
@@ -282,13 +298,26 @@ impl SigKind {
     }
 }
 
-/// One case under `when value`: `found name` or `missing`.
+/// One case under `when value`: `found name` or `missing` for a maybe, or the names of
+/// choices, or `else`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Catch {
-    /// The name bound by `found`. Absent for `missing`.
-    pub found: Option<(String, Span)>,
+    pub case: Case,
     pub body: Box<Statement>,
     pub span: Span,
+}
+
+/// What a case under `when value` matches.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Case {
+    /// `found price`: the maybe holds a value, now called `price`.
+    Found(String, Span),
+    /// `missing`: the maybe holds nothing.
+    Missing,
+    /// `paid, refunded`: the value is one of these choices.
+    Choices(Vec<(String, Span)>),
+    /// `else`: any choice not named above.
+    Else,
 }
 
 /// `on Declined -> say "Card declined"`, or `on Declined -> "declined"`.
@@ -296,6 +325,8 @@ pub struct Catch {
 pub struct Handler {
     pub name: String,
     pub name_span: Span,
+    /// `why` in `on Declined why -> ...`: the failure's reason, as text.
+    pub reason: Option<(String, Span)>,
     pub body: Recovery,
     pub span: Span,
 }
@@ -496,6 +527,7 @@ impl Statement {
             | Statement::Permit { span, .. }
             | Statement::Allow { span, .. }
             | Statement::Seed { span, .. }
+            | Statement::Add { span, .. }
             | Statement::Block { span, .. }
             | Statement::Transaction { span, .. }
             | Statement::Bring { span, .. } => *span,
@@ -1363,13 +1395,28 @@ impl fmt::Display for Statement {
                 write!(f, ")")
             }
             Statement::Match { .. } => write!(f, "when"),
+            Statement::Fail {
+                name,
+                reason: Some(reason),
+                ..
+            } => write!(f, "fail {name} {reason}"),
             Statement::Fail { name, .. } => write!(f, "fail {name}"),
+            Statement::Type { name, choices, .. } if !choices.is_empty() => {
+                let names: Vec<&str> = choices.iter().map(|(name, _)| name.as_str()).collect();
+                write!(f, "type {name} is one of {}", names.join(", "))
+            }
             Statement::Type { name, .. } => write!(f, "type {name}"),
             Statement::Permit { access, target, .. } => {
                 write!(f, "permit {} {target:?}", access.word())
             }
             Statement::Allow { target, .. } => write!(f, "allow origin {target:?}"),
             Statement::Seed { value, .. } => write!(f, "seed {value}"),
+            Statement::Add {
+                item, name, steps, ..
+            } => {
+                write!(f, "add {item} to {name}")?;
+                write_steps(f, steps)
+            }
             Statement::Block { body, .. } => {
                 let lines = if body.len() == 1 { "line" } else { "lines" };
                 write!(f, "the {} {lines} below", body.len())
@@ -1518,6 +1565,7 @@ impl<'a> Parser<'a> {
             {
                 self.seed_statement()
             }
+            TokenKind::Identifier(name) if name == "add" && self.add_at() => self.add_statement(),
             TokenKind::Return => self.return_statement(),
             TokenKind::Fail => self.fail_statement(),
             TokenKind::Fails => Err(Diagnostic::new(
@@ -2479,6 +2527,63 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// Whether `add` here starts `add item to list`. Right against `(`, as in `add(1, 2)`,
+    /// it calls a function called `add`.
+    fn add_at(&self) -> bool {
+        let word = self.peek();
+        let next = self.peek_at(1);
+        let call = next.kind == TokenKind::LeftParen
+            && next.line == word.line
+            && next.column == word.column + word.length;
+        starts_value(&next.kind) && !call && next.kind != TokenKind::Minus
+    }
+
+    /// `add item to orders`: put one item at the end of a list created with `var`.
+    fn add_statement(&mut self) -> Result<Statement, Diagnostic> {
+        let keyword = self.advance().clone();
+        let item = self.expression()?;
+        if !is_word(self.peek(), "to") {
+            let at = if self.at_end_of_line() {
+                item.span
+            } else {
+                self.peek().span()
+            };
+            let list = match &self.peek().kind {
+                TokenKind::Identifier(name) => name.clone(),
+                _ => "items".to_string(),
+            };
+            return Err(Diagnostic::new(
+                at,
+                format!(
+                    "add {item} needs to and the list to put it in.\n\
+                     add puts one item at the end of a list created with var."
+                ),
+            )
+            .suggest(format!("add {item} to {list}")));
+        }
+        let to = self.advance().clone();
+        let name_token = self.peek().clone();
+        let TokenKind::Identifier(name) = name_token.kind.clone() else {
+            return Err(Diagnostic::new(
+                to.span(),
+                format!(
+                    "add {item} to needs the name of a list after to.\n\
+                     The list has to be created with var, like var items = list of text."
+                ),
+            )
+            .suggest(format!("add {item} to items")));
+        };
+        self.advance();
+        let steps = self.access_steps()?;
+        Ok(Statement::Add {
+            item,
+            name,
+            name_span: name_token.span(),
+            steps,
+            span: keyword.span(),
+        })
+    }
+
     /// `seed 42`: later `random` and `pick` draws follow from this number.
     fn seed_statement(&mut self) -> Result<Statement, Diagnostic> {
         let keyword = self.advance().clone();
@@ -2709,6 +2814,9 @@ impl<'a> Parser<'a> {
             );
         }
         self.advance();
+        if is_word(self.peek(), "is") {
+            return self.choice_type(keyword.span(), name, name_token.span());
+        }
         if !self.at_end_of_line() {
             return Err(Diagnostic::new(
                 self.peek().span(),
@@ -2775,7 +2883,125 @@ impl<'a> Parser<'a> {
             name,
             name_span: name_token.span(),
             fields,
+            choices: Vec::new(),
             span: keyword.span(),
+        })
+    }
+
+    /// `type Status is one of pending, paid, refunded`, after the name.
+    fn choice_type(
+        &mut self,
+        span: Span,
+        name: String,
+        name_span: Span,
+    ) -> Result<Statement, Diagnostic> {
+        let is = self.advance().clone();
+        // The names already written after `is`, so the suggestion keeps them.
+        let mut written = Vec::new();
+        let mut ahead = 0;
+        loop {
+            match &self.peek_at(ahead).kind {
+                TokenKind::Identifier(word) if word != "one" => written.push(word.clone()),
+                TokenKind::Identifier(_) | TokenKind::Of | TokenKind::Comma => {}
+                _ => break,
+            }
+            ahead += 1;
+        }
+        let example = if written.is_empty() {
+            format!("type {name} is one of pending, paid, refunded")
+        } else {
+            format!("type {name} is one of {}", written.join(", "))
+        };
+        let one = self.peek().clone();
+        if !is_word(&one, "one") || self.peek_at(1).kind != TokenKind::Of {
+            return Err(Diagnostic::new(
+                is.span(),
+                format!(
+                    "type {name} is needs one of, then the choices.\n\
+                     A choice type lists every value it can be, separated by commas."
+                ),
+            )
+            .suggest(example));
+        }
+        self.advance();
+        let of = self.advance().clone();
+        let mut choices: Vec<(String, Span)> = Vec::new();
+        loop {
+            let token = self.peek().clone();
+            let choice = match &token.kind {
+                TokenKind::Identifier(choice) => choice.clone(),
+                kind => {
+                    let at = if choices.is_empty() {
+                        of.span()
+                    } else {
+                        token.span()
+                    };
+                    let found = if let Some(word) = reserved_word(kind) {
+                        format!("{word} is one of Quill's own words, so it can't name a choice.")
+                    } else {
+                        format!(
+                            "Quill expected the name of a choice, but found {}.",
+                            describe(kind)
+                        )
+                    };
+                    return Err(Diagnostic::new(
+                        at,
+                        format!(
+                            "{found}\n\
+                             The choices of {name} are names, separated by commas: \
+                             pending, paid, refunded."
+                        ),
+                    )
+                    .suggest(example));
+                }
+            };
+            if is_type_name(&choice) {
+                let lower = choice.to_lowercase();
+                return Err(Diagnostic::new(
+                    token.span(),
+                    format!(
+                        "A choice is written in small letters, like {lower}, \
+                         so it stands apart from types.\n\
+                         Write it as {lower}, and use it as {name}.{lower}."
+                    ),
+                )
+                .suggest(lower));
+            }
+            if let Some((_, first)) = choices.iter().find(|(known, _)| *known == choice) {
+                return Err(Diagnostic::new(
+                    token.span(),
+                    format!(
+                        "{choice} is already a choice of {name}, on line {}.\n\
+                         Each choice is written once.",
+                        first.line
+                    ),
+                ));
+            }
+            self.advance();
+            choices.push((choice, token.span()));
+            if self.peek().kind == TokenKind::Comma {
+                self.advance();
+                continue;
+            }
+            break;
+        }
+        if !self.at_end_of_line() {
+            return Err(Diagnostic::new(
+                self.peek().span(),
+                format!(
+                    "The choices of {name} are separated by commas, and the line ends after \
+                     the last one, but found {}.",
+                    describe(&self.peek().kind)
+                ),
+            )
+            .suggest(example));
+        }
+        Ok(Statement::Type {
+            name,
+            name_span,
+            fields: Vec::new(),
+            choices,
+            span,
         })
     }
 
@@ -5340,7 +5566,8 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// `when find_price("bread")`, then `found` and `missing`.
+    /// `when find_price("bread")`, then `found` and `missing`; or `when order.status`, then
+    /// a case for each choice.
     fn match_maybe(&mut self, span: Span) -> Result<Statement, Diagnostic> {
         let subject = self.expression()?;
         if self.peek().kind == TokenKind::Arrow {
@@ -5354,8 +5581,8 @@ impl<'a> Parser<'a> {
         if !self.at_end_of_line() {
             return Err(Diagnostic::new(
                 self.peek().span(),
-                "The found and missing cases go on the lines below when.\n\
-                 Each case is found name -> ..., or missing -> ....",
+                "The cases go on the lines below when, one per line, indented.\n\
+                 For a maybe, each case is found name -> ..., or missing -> ....",
             ));
         }
         while self.peek().kind == TokenKind::Newline {
@@ -5401,10 +5628,11 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// `found price -> say price`, or `missing -> say "none"`.
+    /// `found price -> say price`, or `missing -> say "none"`, or a choice's case:
+    /// `paid, refunded -> say "done"`, or `else -> ...`.
     fn catch_arm(&mut self) -> Result<Catch, Diagnostic> {
         let token = self.peek().clone();
-        let found = match token.kind {
+        let case = match token.kind.clone() {
             TokenKind::Found => {
                 self.advance();
                 let name_token = self.peek().clone();
@@ -5417,24 +5645,69 @@ impl<'a> Parser<'a> {
                     .suggest("found price -> say price"));
                 };
                 self.advance();
-                Some((name, name_token.span()))
+                Case::Found(name, name_token.span())
             }
             TokenKind::Missing => {
                 self.advance();
-                None
+                Case::Missing
+            }
+            TokenKind::Else => {
+                self.advance();
+                Case::Else
+            }
+            TokenKind::Identifier(first)
+                if matches!(self.peek_at(1).kind, TokenKind::Arrow | TokenKind::Comma) =>
+            {
+                self.advance();
+                let mut names = vec![(first, token.span())];
+                while self.peek().kind == TokenKind::Comma {
+                    self.advance();
+                    let next = self.peek().clone();
+                    let TokenKind::Identifier(name) = next.kind.clone() else {
+                        return Err(Diagnostic::new(
+                            next.span(),
+                            "A comma here needs the name of another choice after it.\n\
+                             paid, refunded -> ... handles both choices the same way.",
+                        ));
+                    };
+                    self.advance();
+                    names.push((name, next.span()));
+                }
+                Case::Choices(names)
+            }
+            TokenKind::Identifier(first) if self.peek_at(1).kind == TokenKind::Dot => {
+                let choice = match &self.peek_at(2).kind {
+                    TokenKind::Identifier(choice) => choice.clone(),
+                    _ => "paid".to_string(),
+                };
+                return Err(Diagnostic::new(
+                    token.span(),
+                    format!(
+                        "Under when, a choice is written by its name alone.\n\
+                         when already knows the value is a {first}, so write {choice} -> ..."
+                    ),
+                )
+                .suggest(format!("{choice} -> say \"...\"")));
             }
             _ => {
                 return Err(Diagnostic::new(
                     token.span(),
-                    "A maybe opens with found or missing.\n\
+                    "A case under when VALUE is found or missing for a maybe, or the name of \
+                     a choice.\n\
                      found price -> say price handles the value. missing -> say \"none\" handles the gap.",
                 )
                 .suggest("missing -> say \"none\""));
             }
         };
-        let written = match &found {
-            Some((name, _)) => format!("found {name}"),
-            None => "missing".to_string(),
+        let written = match &case {
+            Case::Found(name, _) => format!("found {name}"),
+            Case::Missing => "missing".to_string(),
+            Case::Else => "else".to_string(),
+            Case::Choices(names) => names
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
         };
         let span = token.span();
         if self.peek().kind != TokenKind::Arrow {
@@ -5452,7 +5725,7 @@ impl<'a> Parser<'a> {
             if self.block_follows() {
                 let body = self.case_block(arrow.span())?;
                 return Ok(Catch {
-                    found,
+                    case,
                     body: Box::new(body),
                     span,
                 });
@@ -5468,7 +5741,7 @@ impl<'a> Parser<'a> {
         }
         let body = self.full_statement()?;
         Ok(Catch {
-            found,
+            case,
             body: Box::new(body),
             span,
         })
@@ -5513,6 +5786,7 @@ impl<'a> Parser<'a> {
         }
         self.end_of_line(&Statement::Fail {
             name: names[0].0.clone(),
+            reason: None,
             span: keyword.span(),
         })?;
         Ok(names)
@@ -5537,7 +5811,12 @@ impl<'a> Parser<'a> {
             .suggest("fail Declined"));
         }
         let (name, span) = self.failure_name()?;
-        Ok(Statement::Fail { name, span })
+        let reason = if !self.at_end_of_line() && starts_value(&self.peek().kind) {
+            Some(self.expression()?)
+        } else {
+            None
+        };
+        Ok(Statement::Fail { name, reason, span })
     }
 
     fn failure_name(&mut self) -> Result<(String, Span), Diagnostic> {
@@ -5608,6 +5887,26 @@ impl<'a> Parser<'a> {
     fn handler(&mut self) -> Result<Handler, Diagnostic> {
         let keyword = self.advance().clone();
         let (name, name_span) = self.failure_name()?;
+        let reason = match self.peek().kind.clone() {
+            TokenKind::Identifier(reason) if self.peek_at(1).kind == TokenKind::Arrow => {
+                let at = self.advance().span();
+                Some((reason, at))
+            }
+            ref kind
+                if self.peek_at(1).kind == TokenKind::Arrow && reserved_word(kind).is_some() =>
+            {
+                let word = reserved_word(kind).unwrap_or_default();
+                return Err(Diagnostic::new(
+                    self.peek().span(),
+                    format!(
+                        "{word} is one of Quill's own words, so it can't name the reason.\n\
+                         on {name} why -> say why gives the reason the name why."
+                    ),
+                )
+                .suggest(format!("on {name} why -> say why")));
+            }
+            _ => None,
+        };
         if self.peek().kind != TokenKind::Arrow {
             return Err(Diagnostic::new(
                 self.peek().span(),
@@ -5648,6 +5947,7 @@ impl<'a> Parser<'a> {
         Ok(Handler {
             name,
             name_span,
+            reason,
             body,
             span: keyword.span(),
         })
@@ -5862,6 +6162,7 @@ fn contains_record(statement: &Statement) -> bool {
         | Statement::Allow { .. }
         | Statement::Fail { .. } => false,
         Statement::Seed { value, .. } => contains_record_expr(value),
+        Statement::Add { item, .. } => contains_record_expr(item),
         Statement::Return { value, .. } => value.as_ref().is_some_and(contains_record_expr),
         // Brackets close a call, so a record inside them can't end with an indented block.
         Statement::Call { .. } => false,
@@ -6963,5 +7264,63 @@ mod tests {
         .unwrap();
         let lines: Vec<usize> = program.statements.iter().map(Statement::line).collect();
         assert_eq!(lines, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn a_choice_type_lists_its_choices() {
+        let program = parse_source("type Status is one of pending, paid\n").unwrap();
+        let Statement::Type {
+            choices, fields, ..
+        } = &program.statements[0]
+        else {
+            panic!()
+        };
+        assert!(fields.is_empty());
+        let names: Vec<&str> = choices.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, vec!["pending", "paid"]);
+        let wrong = parse_source("type Status is pending, paid\n").unwrap_err();
+        assert_eq!(
+            wrong.suggestion.as_deref(),
+            Some("type Status is one of pending, paid")
+        );
+        let wrong = parse_source("type Status is one of Pending\n").unwrap_err();
+        assert!(wrong
+            .message
+            .starts_with("A choice is written in small letters"));
+        let wrong = parse_source("type Status is one of paid, paid\n").unwrap_err();
+        assert!(wrong
+            .message
+            .starts_with("paid is already a choice of Status"));
+        let wrong = parse_source("when s\n  Status.paid -> say 1\n").unwrap_err();
+        assert!(wrong
+            .message
+            .starts_with("Under when, a choice is written by its name alone."));
+    }
+
+    #[test]
+    fn a_failure_can_carry_a_reason() {
+        let program = parse_source(
+            "fn charge(a: USD) -> text\n  fails Declined\n  fail Declined \"expired\"\nx = charge(1 USD)\n  on Declined why -> why\n",
+        )
+        .unwrap();
+        let Statement::Function { body, .. } = &program.statements[0] else {
+            panic!()
+        };
+        assert!(matches!(
+            &body[0],
+            Statement::Fail {
+                reason: Some(_),
+                ..
+            }
+        ));
+        let Statement::Let { handlers, .. } = &program.statements[1] else {
+            panic!()
+        };
+        assert_eq!(
+            handlers[0].reason.as_ref().map(|(name, _)| name.as_str()),
+            Some("why")
+        );
+        let wrong = parse_source("x = charge(1 USD)\n  on Declined true -> 1\n").unwrap_err();
+        assert!(wrong.message.contains("can't name the reason"));
     }
 }

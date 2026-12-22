@@ -227,6 +227,14 @@ impl Describer<'_> {
                 rows.extend(self.value(value));
                 rows
             }
+            Statement::Add { item, .. } => {
+                let mut rows = vec![(
+                    statement.to_string(),
+                    "put one item at the end of the list".to_string(),
+                )];
+                rows.extend(self.value(item));
+                rows
+            }
             Statement::Check {
                 left,
                 op,
@@ -298,14 +306,34 @@ impl Describer<'_> {
                 rows
             }
             Statement::Match { subject, arms, .. } => {
-                let mut rows = vec![(
-                    "when".to_string(),
-                    "open a maybe, then handle found and missing".to_string(),
-                )];
+                let choosing = arms.iter().any(|arm| {
+                    !matches!(
+                        arm.case,
+                        crate::parser::Case::Found(..) | crate::parser::Case::Missing
+                    )
+                });
+                let meaning = if choosing {
+                    "run the case for the choice the value holds"
+                } else {
+                    "open a maybe, then handle found and missing"
+                };
+                let mut rows = vec![("when".to_string(), meaning.to_string())];
                 rows.extend(self.value(subject));
                 for arm in arms {
                     rows.extend(self.statement(&arm.body));
                 }
+                rows
+            }
+            Statement::Fail {
+                name,
+                reason: Some(reason),
+                ..
+            } => {
+                let mut rows = vec![(
+                    format!("fail {name}"),
+                    "leave the function with this failure, and the reason after it".to_string(),
+                )];
+                rows.extend(self.value(reason));
                 rows
             }
             Statement::Fail { name, .. } => {
@@ -363,6 +391,17 @@ impl Describer<'_> {
                 vec![(
                     format!("bring {target}"),
                     format!("use the functions and types written in {file}"),
+                )]
+            }
+            Statement::Type { name, choices, .. } if !choices.is_empty() => {
+                let names: Vec<&str> = choices.iter().map(|(choice, _)| choice.as_str()).collect();
+                vec![(
+                    format!("type {name} is one of"),
+                    format!(
+                        "a choice: every {name} is one of {}, written {name}.{}",
+                        names.join(", "),
+                        names[0]
+                    ),
                 )]
             }
             Statement::Type { name, fields, .. } => {

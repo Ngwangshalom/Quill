@@ -21,6 +21,9 @@ contexts:
       scope: keyword.control.conditional.quill
     - match: '\b(var|set)\b'
       scope: keyword.other.bind.quill
+    - match: '^[ \t]*\b(add)\b(?=[ \t]+[A-Za-z_"0-9(])'
+      captures:
+        1: keyword.other.bind.quill
     - match: '\b(check)\b'
       scope: keyword.other.check.quill
     - match: '\b(and|or|not)\b'
@@ -64,6 +67,10 @@ contexts:
       push: ensure
     - match: '\b(require)\b'
       scope: keyword.other.contract.quill
+    - match: '\b(type)[ \t]+[A-Z][A-Za-z0-9_]*[ \t]+(is[ \t]+one)\b'
+      captures:
+        1: keyword.other.rule.quill
+        2: keyword.other.rule.quill
     - match: '\b(where|type|as)\b'
       scope: keyword.other.rule.quill
     - match: '\b(round|split|convert)\b'

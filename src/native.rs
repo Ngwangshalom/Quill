@@ -454,22 +454,34 @@ pub fn call(
             ));
         }
     }
-    let failure = |name: &str| Ok(Outcome::Value(Value::Failure(name.to_string())));
+    let failure = |name: &str, reason: String| Ok(Outcome::Value(Value::failure(name, reason)));
     match native.name {
-        "read_file" => match fs::read_to_string(place(permits, &text(0)?)) {
-            Ok(contents) => Ok(Outcome::Value(Value::Text(contents))),
-            Err(_) => failure("FileMissing"),
-        },
+        "read_file" => {
+            let written = text(0)?;
+            match fs::read_to_string(place(permits, &written)) {
+                Ok(contents) => Ok(Outcome::Value(Value::Text(contents))),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    failure("FileMissing", format!("there's no file at {written}"))
+                }
+                Err(err) => failure("FileMissing", format!("{written} can't be read: {err}")),
+            }
+        }
         "write_file" => {
-            let path = place(permits, &text(0)?);
+            let written = text(0)?;
+            let path = place(permits, &written);
             if let Some(folder) = path.parent() {
-                if !folder.as_os_str().is_empty() && fs::create_dir_all(folder).is_err() {
-                    return failure("CantWrite");
+                if !folder.as_os_str().is_empty() {
+                    if let Err(err) = fs::create_dir_all(folder) {
+                        return failure(
+                            "CantWrite",
+                            format!("the folder for {written} can't be made: {err}"),
+                        );
+                    }
                 }
             }
             match fs::write(&path, text(1)?) {
                 Ok(()) => Ok(Outcome::Nothing),
-                Err(_) => failure("CantWrite"),
+                Err(err) => failure("CantWrite", format!("{written} can't be written: {err}")),
             }
         }
         "respond" => {
@@ -655,7 +667,9 @@ pub fn call(
             };
             match done {
                 Ok(value) => Ok(Outcome::Value(value)),
-                Err(crate::database::Trouble::Failed) => failure(crate::database::FAILED),
+                Err(crate::database::Trouble::Failed(reason)) => {
+                    failure(crate::database::FAILED, reason)
+                }
                 Err(crate::database::Trouble::Mistake(message)) => Err(message),
             }
         }
@@ -730,8 +744,11 @@ fn request(
     };
     let answer = match sent {
         Ok(answer) | Err(ureq::Error::Status(_, answer)) => answer,
-        Err(ureq::Error::Transport(_)) => {
-            return Ok(Outcome::Value(Value::Failure("NetworkDown".to_string())))
+        Err(ureq::Error::Transport(err)) => {
+            return Ok(Outcome::Value(Value::failure(
+                "NetworkDown",
+                format!("{} couldn't be reached: {err}", host_of(url)),
+            )))
         }
     };
     let status = answer.status();

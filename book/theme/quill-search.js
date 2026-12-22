@@ -33,6 +33,7 @@
         "replace": "text.html#changing-part-of-the-text-replace",
         "join": "groups.html#text-and-lists-split-join-contains",
         "list": "groups.html#a-list",
+        "add": "groups.html#growing-a-list",
         "record": "groups.html#a-record",
         "fn": "functions.html#functions",
         "return": "functions.html#why-you-use-return",

@@ -107,6 +107,8 @@ route POST "/bookings"
 
 A request with 9000 guests gets `400 That isn't a booking.`, and the route never holds a `Booking` that breaks its rules. `on Invalid -> respond ...` answers and ends the route there, the same way `on` ends a function.
 
+To tell the caller which field to fix, name the [reason](failures.md#why-it-failed-reasons): `on Invalid why -> respond 400, why` answers `400 guests is 9000, but it has to be from 1 through 500`.
+
 ## Headers on the answer
 
 `respond` can send headers after the value, as a list of text. Each one looks like `"Name: value"`, the same way [`send`](http.md) writes them:

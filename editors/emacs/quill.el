@@ -20,7 +20,7 @@
 (defface quill-bind
   '((((background light)) :foreground "#6E4A96")
     (t :foreground "#C9A6F2"))
-  "var and set." :group 'quill)
+  "var, set, and add." :group 'quill)
 (defface quill-check
   '((((background light)) :foreground "#9A3D6A")
     (t :foreground "#F0A0B4"))
@@ -76,7 +76,7 @@
 (defface quill-rule
   '((((background light)) :foreground "#1A5270")
     (t :foreground "#6AA8C8"))
-  "where and type: a range, the records to keep, a kind of record." :group 'quill)
+  "where, type, and is one of: a range, the records to keep, a kind of record, a choice." :group 'quill)
 (defface quill-money
   '((((background light)) :foreground "#2E7A5C")
     (t :foreground "#8FD3B5"))
@@ -120,6 +120,7 @@
     ("\\b\\(say\\)\\b" . 'quill-say)
     ("\\b\\(when\\|else\\)\\b" . 'quill-when)
     ("\\b\\(var\\|set\\)\\b" . 'quill-bind)
+    ("^[ \t]*\\(add\\)[ \t]+[A-Za-z_\"0-9(]" 1 'quill-bind)
     ("\\b\\(check\\)\\b" . 'quill-check)
     ("\\b\\(and\\|or\\|not\\)\\b" . 'quill-logic)
     ("\\b\\(for\\|in\\)\\b" . 'quill-loop)
@@ -141,6 +142,7 @@
     ("\\b\\(fails\\|fail\\|on\\|try\\|transaction\\)\\b" . 'quill-fail)
     ("\\b\\(require\\|ensure\\)\\b" . 'quill-contract)
     ("\\b\\(where\\|type\\|as\\)\\b" . 'quill-rule)
+    ("\\btype[ \t]+[A-Z][A-Za-z0-9_]*[ \t]+\\(is[ \t]+one\\)\\b" 1 'quill-rule)
     ("\\b\\(round\\|split\\|convert\\)\\b" . 'quill-money)
     ("\\b\\(random\\|hash\\|seed\\)[ \t]+[A-Za-z_\"0-9\\-]" 1 'quill-chance)
     ("\\b\\(pick\\)[ \t]+from\\b" 1 'quill-chance)

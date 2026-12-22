@@ -39,6 +39,7 @@ A program is one statement per line:
   price = 12.50                  a value that can't change
   var total = price * 3          a value that can change
   set total = total + 1          change it
+  add \"Amina\" to names           put an item at the end of a var list
   say \"Total: {total}\"           show a value; {} puts a value inside text
   check total == 38.50           a test; quill test runs these
   --- example: price > 10        a doc example, also run by quill test
@@ -193,6 +194,14 @@ type names the fields every record of that kind has, with rules on them:
     guests: number where 1..500
   hall = Booking venue = \"Town Hall\", guests = 120
 
+A choice type names every value it can be. A when on one handles every choice,
+or ends with else:
+
+  type Status is one of pending, paid, refunded
+  when order.status
+    pending -> say \"waiting\"
+    paid, refunded -> say \"done\"
+
 A function names a piece of work. -> names the kind it gives back, and return
 gives that value back. With no ->, call the function on its own line:
 
@@ -261,6 +270,13 @@ A function can fail, and the caller has to handle it:
       else -> return \"paid\"
   var receipt = charge(250 USD)
     on Declined -> say \"Card declined\"
+
+A failure can carry a reason, and on can name it. Quill's own failures, like
+Invalid and DatabaseFailed, say why too:
+
+  fail Declined \"the card has expired\"
+  receipt = charge(0 USD)
+    on Declined why -> say \"Card declined: {why}\"
 
 A statement after on, like say, runs and then stops the program. A value takes
 the place of the call's answer, and the program carries on:

@@ -160,9 +160,81 @@ fn save(note: text)
 
 `on CantWrite -> fail CantWrite` does what `try` would do: `save` leaves with the same failure, and its caller handles it.
 
+## Why it failed: reasons
+
+A failure's name says what kind of thing went wrong. A **reason** says what happened this time. Write it as text after the name:
+
+```quill
+fn charge(amount: USD) -> text
+  fails Declined
+  when
+    amount <= 0 USD -> fail Declined "the amount has to be above zero, but it is {amount}"
+    else -> return "paid"
+
+receipt = charge(0 USD)
+  on Declined why -> "Card declined: {why}"
+
+say receipt
+```
+
+```output
+Card declined: the amount has to be above zero, but it is 0 USD
+```
+
+- `on Declined why ->` gives the reason a name, here `why`. It is text, and it exists only on that `on` line. Any name works: `on Declined reason -> say reason`.
+- The name is optional. `on Declined -> ...` still works, and ignores the reason.
+- A `fail` with no reason, like `fail Declined`, has its name as its reason: `Declined`.
+- `try` passes the reason upward with the failure. So does `on Declined -> fail Declined`, with no reason of its own: the caller reads the reason the first `fail` gave.
+
+Quill's own failures carry reasons too, so a program can say exactly what went wrong:
+
+| Failure | Its reason, for example |
+|---|---|
+| `Invalid` | `guests is 900, but it has to be from 1 through 500` |
+| `FileMissing` | `there's no file at config/rates.txt` |
+| `CantWrite` | `out/note.txt can't be written: Permission denied` |
+| `NetworkDown` | `api.example.com couldn't be reached: ...` |
+| `DatabaseFailed` | `UNIQUE constraint failed: users.email` |
+| `ModelFailed` | `the model's service answered 529: ...` |
+
+`Invalid` with its reason makes a helpful web answer: `on Invalid why -> respond 400, why` tells the caller which field to fix.
+
+```quill
+type Booking
+  venue: text
+  guests: number where 1..500
+
+booking = """\{"venue": "Town Hall", "guests": 900\}""" as Booking
+  on Invalid why -> say "That isn't a booking: {why}"
+```
+
+```output
+That isn't a booking: guests is 900, but it has to be from 1 through 500
+```
+
+A reason is text, so a number goes inside text, as everywhere else:
+
+```quill,error
+fn charge(amount: USD) -> text
+  fails Declined
+  fail Declined 5
+```
+
+```output
+Problem on line 3 of example.quill:
+
+      fail Declined 5
+                    ^
+A failure's reason is text, but 5 is a Number.
+Put it inside text, so the caller can read it.
+
+Did you mean:  fail Declined "{5}"
+```
+
 ## Try it
 
 1. Charge `0 USD` and handle `Declined`.
 2. Add `fails NetworkDown` and a second `on`. Forget one of them and read what Quill says.
 3. Move the charge into a second function with `try`, and handle `Declined` at the call.
 4. Change `on Declined -> say "Card declined"` to `on Declined -> "declined"`, and add a `say` line after the call. Which version reaches that line?
+5. Give `fail Declined` a reason, like `"the card has expired"`, and show it with `on Declined why -> say why`.

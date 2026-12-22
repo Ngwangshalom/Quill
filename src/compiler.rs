@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use crate::decimal::{Decimal, Rounding};
 use crate::diagnostic::{Diagnostic, Span};
 use crate::parser::{
-    Arithmetic, Comparison, Contract, Expr, ExprKind, Logic, Param, Part, Permission, Program,
-    Recovery, RoundTo, SigKind, Statement, TextTool,
+    Access, Arithmetic, Case, Comparison, Contract, Expr, ExprKind, Logic, Param, Part, Permission,
+    Program, Recovery, RoundTo, SigKind, Statement, TextTool,
 };
 use crate::value::Value;
 
@@ -143,9 +143,10 @@ pub enum Op {
     MakeMissing,
     /// Pop a maybe. If it is missing, jump. If it is found, push the inner value.
     MatchFound(usize),
-    /// Pop a failure name and leave the function with that failure.
+    /// Pop a failure name, then its reason, and leave the function with that failure.
     Fail,
-    /// If the top value is the failure named by this constant, pop it and jump.
+    /// If the top value is the failure named by this constant, put its reason in its
+    /// place and jump.
     OnFail(usize, usize),
     /// Pop the database's name, and open a transaction on it. A failure to open is
     /// pushed as a failure, like any other failed database call.
@@ -244,6 +245,7 @@ pub fn compile(program: &Program) -> Result<Chunk, Diagnostic> {
         result_slot: None,
         halts: Vec::new(),
         transaction_jumps: None,
+        caught: Vec::new(),
     };
     for statement in &program.statements {
         compiler.statement(statement)?;
@@ -288,6 +290,9 @@ struct Compiler {
     /// `Some` while compiling the lines of a `transaction`: the failure checks that
     /// jump to its rollback.
     transaction_jumps: Option<Vec<usize>>,
+    /// While compiling an `on` line: the failure it handles and the slot holding its
+    /// reason, so `fail Declined` there passes the same reason on.
+    caught: Vec<(String, usize)>,
 }
 
 impl Compiler {
@@ -347,6 +352,62 @@ impl Compiler {
                     }
                     self.emit(Op::Store(slot), *name_span);
                 }
+            }
+            Statement::Add {
+                item,
+                name,
+                name_span,
+                steps,
+                span,
+            } => {
+                // `add item to orders` runs as `set orders = orders + list item`.
+                let mut list = Expr {
+                    kind: ExprKind::Name(name.clone()),
+                    span: *name_span,
+                };
+                for step in steps {
+                    list = match step {
+                        Access::Field { name, span } => Expr {
+                            kind: ExprKind::Field {
+                                record: Box::new(list),
+                                name: name.clone(),
+                                name_span: *span,
+                            },
+                            span: *span,
+                        },
+                        Access::At { index, span } => Expr {
+                            kind: ExprKind::At {
+                                list: Box::new(list),
+                                index: Box::new(index.clone()),
+                                at_span: *span,
+                            },
+                            span: *span,
+                        },
+                    };
+                }
+                let value = Expr {
+                    kind: ExprKind::Arithmetic {
+                        op: Arithmetic::Add,
+                        left: Box::new(list),
+                        right: Box::new(Expr {
+                            kind: ExprKind::List {
+                                items: vec![item.clone()],
+                                empty: None,
+                            },
+                            span: item.span,
+                        }),
+                        op_span: *span,
+                    },
+                    span: *span,
+                };
+                self.statement(&Statement::Set {
+                    name: name.clone(),
+                    name_span: *name_span,
+                    steps: steps.clone(),
+                    value,
+                    span: *span,
+                    handlers: Vec::new(),
+                })?;
             }
             Statement::Check {
                 left,
@@ -458,7 +519,17 @@ impl Compiler {
                 arms,
                 span,
             } => self.open_maybe(subject, arms, *span)?,
-            Statement::Fail { name, span } => {
+            Statement::Fail { name, reason, span } => {
+                match reason {
+                    Some(reason) => self.expression(reason)?,
+                    None => match self.caught.iter().rev().find(|(caught, _)| caught == name) {
+                        Some((_, slot)) => {
+                            let slot = *slot;
+                            self.emit(Op::Load(slot), *span);
+                        }
+                        None => self.constant(Value::Text(name.clone()), *span),
+                    },
+                }
                 self.constant(Value::Text(name.clone()), *span);
                 self.emit(Op::Fail, *span);
             }
@@ -644,6 +715,13 @@ impl Compiler {
                 self.emit(Op::GetAt, span);
             }
             ExprKind::Field { record, name, .. } => {
+                // `Status.paid` is the choice, kept as its text.
+                if let ExprKind::Name(type_name) = &record.kind {
+                    if !self.slots.contains_key(type_name) && self.is_choice_type(type_name) {
+                        self.constant(Value::Text(name.clone()), span);
+                        return Ok(());
+                    }
+                }
                 self.expression(record)?;
                 let index = self.field_name(name);
                 self.emit(Op::GetField(index), span);
@@ -928,6 +1006,12 @@ impl Compiler {
             None => self.slots.remove("result"),
         };
         compiled
+    }
+
+    fn is_choice_type(&self, name: &str) -> bool {
+        self.types
+            .iter()
+            .any(|known| known.name == name && !known.choices.is_empty())
     }
 
     fn type_fields(&self, name: &str) -> Vec<Param> {
@@ -1319,13 +1403,20 @@ impl Compiler {
             self.patch(jump);
         }
         self.emit(Op::Rollback, span);
+        let reason_slot = self.slot_count;
+        self.slot_count += 1;
+        self.emit(Op::Store(reason_slot), span);
         match handler {
             Some(crate::parser::Handler {
                 body: Recovery::Stop(body),
                 span: handler_span,
+                reason,
+                name,
                 ..
             }) => {
-                self.statement(body)?;
+                self.with_reason(name, reason.as_ref(), reason_slot, |compiler| {
+                    compiler.statement(body)
+                })?;
                 match self.fn_returns {
                     None => {
                         let halt = self.emit(Op::Jump(0), *handler_span);
@@ -1340,6 +1431,7 @@ impl Compiler {
             _ => {
                 // The checker asks for an `on DatabaseFailed` line, so this is only a
                 // failure that carries on to whatever is outside the transaction.
+                self.emit(Op::Load(reason_slot), span);
                 self.constant(Value::Text(crate::database::FAILED.to_string()), span);
                 self.emit(Op::Fail, span);
             }
@@ -1383,15 +1475,23 @@ impl Compiler {
         let mut carry_on = vec![self.emit(Op::Jump(0), span)];
         for (handler, jump) in handlers.iter().zip(jumps) {
             self.patch(jump);
+            // The failure's reason is on the stack, for `on Declined why -> ...`.
+            let reason_slot = self.slot_count;
+            self.slot_count += 1;
+            self.emit(Op::Store(reason_slot), handler.span);
             let body = match &handler.body {
                 Recovery::Stop(body) => body,
                 Recovery::Value(value) => {
-                    self.expression(value)?;
+                    self.with_reason(&handler.name, handler.reason.as_ref(), reason_slot, |c| {
+                        c.expression(value)
+                    })?;
                     carry_on.push(self.emit(Op::Jump(0), handler.span));
                     continue;
                 }
             };
-            self.statement(body)?;
+            self.with_reason(&handler.name, handler.reason.as_ref(), reason_slot, |c| {
+                c.statement(body)
+            })?;
             match self.fn_returns {
                 None => {
                     let halt = self.emit(Op::Jump(0), handler.span);
@@ -1409,17 +1509,52 @@ impl Compiler {
         Ok(())
     }
 
+    /// Compiles an `on` line's work with its failure's reason in `slot`, named `reason`
+    /// when the line names it: `on Declined why -> say why`.
+    fn with_reason(
+        &mut self,
+        failure: &str,
+        reason: Option<&(String, Span)>,
+        slot: usize,
+        work: impl FnOnce(&mut Compiler) -> Result<(), Diagnostic>,
+    ) -> Result<(), Diagnostic> {
+        let previous =
+            reason.map(|(name, _)| (name.clone(), self.slots.insert(name.clone(), slot)));
+        self.caught.push((failure.to_string(), slot));
+        let done = work(self);
+        self.caught.pop();
+        if let Some((name, previous)) = previous {
+            match previous {
+                Some(old) => {
+                    self.slots.insert(name, old);
+                }
+                None => {
+                    self.slots.remove(&name);
+                }
+            }
+        }
+        done
+    }
+
     fn open_maybe(
         &mut self,
         subject: &Expr,
         arms: &[crate::parser::Catch],
         span: Span,
     ) -> Result<(), Diagnostic> {
+        if arms
+            .iter()
+            .any(|arm| matches!(arm.case, Case::Choices(_) | Case::Else))
+        {
+            return self.open_choice(subject, arms, span);
+        }
         self.expression(subject)?;
         let missing_at = self.emit(Op::MatchFound(0), span);
         let mut end_jumps = Vec::new();
-        if let Some(found) = arms.iter().find(|arm| arm.found.is_some()) {
-            let (name, name_span) = found.found.clone().unwrap();
+        if let Some((found, name, name_span)) = arms.iter().find_map(|arm| match &arm.case {
+            Case::Found(name, name_span) => Some((arm, name.clone(), *name_span)),
+            _ => None,
+        }) {
             let slot = self.slot_count;
             self.slot_count += 1;
             let previous = self.slots.insert(name.clone(), slot);
@@ -1436,8 +1571,52 @@ impl Compiler {
             end_jumps.push(self.emit(Op::Jump(0), span));
         }
         self.patch(missing_at);
-        if let Some(missing) = arms.iter().find(|arm| arm.found.is_none()) {
+        if let Some(missing) = arms.iter().find(|arm| arm.case == Case::Missing) {
             self.statement(&missing.body)?;
+        }
+        for jump in end_jumps {
+            self.patch(jump);
+        }
+        Ok(())
+    }
+
+    /// `when order.status`, then `paid -> ...`, `pending, refunded -> ...`, `else -> ...`.
+    /// The choice is text, compared with each name in turn.
+    fn open_choice(
+        &mut self,
+        subject: &Expr,
+        arms: &[crate::parser::Catch],
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        self.expression(subject)?;
+        let slot = self.slot_count;
+        self.slot_count += 1;
+        self.emit(Op::Store(slot), span);
+        let mut end_jumps = Vec::new();
+        for arm in arms {
+            let names = match &arm.case {
+                Case::Choices(names) => names,
+                _ => continue,
+            };
+            let mut to_body = Vec::new();
+            for (name, name_span) in names {
+                self.emit(Op::Load(slot), *name_span);
+                self.constant(Value::Text(name.clone()), *name_span);
+                self.emit(Op::Compare(Comparison::Equal), *name_span);
+                let next = self.emit(Op::JumpIfFalse(0), *name_span);
+                to_body.push(self.emit(Op::Jump(0), *name_span));
+                self.patch(next);
+            }
+            let skip = self.emit(Op::Jump(0), arm.span);
+            for jump in to_body {
+                self.patch(jump);
+            }
+            self.statement(&arm.body)?;
+            end_jumps.push(self.emit(Op::Jump(0), arm.span));
+            self.patch(skip);
+        }
+        if let Some(otherwise) = arms.iter().find(|arm| arm.case == Case::Else) {
+            self.statement(&otherwise.body)?;
         }
         for jump in end_jumps {
             self.patch(jump);

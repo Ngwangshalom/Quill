@@ -102,8 +102,16 @@
       "name": "keyword.control.conditional.quill"
     },
     "bind": {
-      "match": "\\b(var|set)\\b",
-      "name": "keyword.other.bind.quill"
+      "patterns": [
+        {
+          "match": "\\b(var|set)\\b",
+          "name": "keyword.other.bind.quill"
+        },
+        {
+          "match": "^[ \\t]*\\b(add)\\b(?=[ \\t]+[A-Za-z_\"0-9(])",
+          "captures": { "1": { "name": "keyword.other.bind.quill" } }
+        }
+      ]
     },
     "check": {
       "match": "\\b(check)\\b",
@@ -255,8 +263,19 @@
       ]
     },
     "rule": {
-      "match": "\\b(where|type|as)\\b",
-      "name": "keyword.other.rule.quill"
+      "patterns": [
+        {
+          "match": "\\b(type)[ \\t]+[A-Z][A-Za-z0-9_]*[ \\t]+(is[ \\t]+one)\\b",
+          "captures": {
+            "1": { "name": "keyword.other.rule.quill" },
+            "2": { "name": "keyword.other.rule.quill" }
+          }
+        },
+        {
+          "match": "\\b(where|type|as)\\b",
+          "name": "keyword.other.rule.quill"
+        }
+      ]
     },
     "constant": {
       "match": "\\b(true|false)\\b",

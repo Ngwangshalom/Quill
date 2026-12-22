@@ -25,6 +25,8 @@ pub enum Shape {
     Maybe(Box<Shape>),
     List(Box<Shape>),
     Record(Vec<FieldShape>),
+    /// A choice: text that is one of these names.
+    Choice(Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +60,9 @@ fn shape_inside(kind: &SigKind, types: &[KnownType], inside: &mut Vec<String>) -
             let Some(known) = types.iter().find(|known| &known.name == name) else {
                 return Shape::Record(Vec::new());
             };
+            if !known.choices.is_empty() {
+                return Shape::Choice(known.choices.clone());
+            }
             inside.push(name.clone());
             let fields = known
                 .fields
@@ -157,6 +162,16 @@ fn convert(json: &Json, shape: &Shape, place: &str) -> Result<Value, String> {
             }
             Ok(Value::Record(values))
         }
+        (Shape::Choice(choices), Json::String(text)) => {
+            if choices.iter().any(|choice| choice == text) {
+                Ok(Value::Text(text.clone()))
+            } else {
+                Err(format!(
+                    "{place} is \"{text}\", which isn't one of {}",
+                    choices.join(", ")
+                ))
+            }
+        }
         (shape, json) => Err(format!(
             "{place} should be {}, but it is {}",
             describe(shape),
@@ -194,6 +209,7 @@ fn describe(shape: &Shape) -> String {
         Shape::Maybe(inner) => format!("{} or null", describe(inner)),
         Shape::List(_) => "a list".to_string(),
         Shape::Record(_) => "an object with fields".to_string(),
+        Shape::Choice(choices) => format!("one of {}", choices.join(", ")),
     }
 }
 
@@ -229,7 +245,7 @@ fn to_json(value: &Value) -> Json {
         }
         Value::Found(inner) => to_json(inner),
         Value::Missing => Json::Null,
-        Value::Failure(name) => Json::String(name.clone()),
+        Value::Failure { name, .. } => Json::String(name.clone()),
         Value::Date(date) => Json::String(date.to_string()),
         Value::Time(moment) => Json::String(crate::clock::exchanged_time(moment)),
         Value::Duration { .. } => Json::String(value.to_string()),
@@ -337,5 +353,21 @@ mod tests {
             ),
         ]);
         assert_eq!(write(&value), r#"{"fee":500.10,"note":null,"tags":["a"]}"#);
+    }
+
+    #[test]
+    fn a_choice_is_read_only_from_one_of_its_names() {
+        let shape = Shape::Choice(vec!["pending".to_string(), "paid".to_string()]);
+        assert_eq!(
+            read("\"paid\"", &shape),
+            Ok(Value::Text("paid".to_string()))
+        );
+        assert_eq!(
+            read("\"lost\"", &shape),
+            Err("the value is \"lost\", which isn't one of pending, paid".to_string())
+        );
+        assert!(read("1", &shape)
+            .unwrap_err()
+            .contains("one of pending, paid"));
     }
 }

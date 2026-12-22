@@ -331,6 +331,10 @@ FizzBuzz
 
 The order of the cases matters: `15` also divides by 3, but the `FizzBuzz` case comes first. A `for` loop, in [Repeating with for](loops.md), runs this for every number from 1 to 100.
 
+## A when on a choice
+
+When a value is one of a few named choices, like an order that is `pending`, `paid` or `refunded`, write `when` and the value, then one case for each choice: `paid -> say "thank you"`. Quill checks that no choice is forgotten. [Choices](types.md#choices-one-of-a-few-values) shows how.
+
 ## Conditions must be true or false
 
 A case needs a yes-or-no question. A number on its own isn't one:

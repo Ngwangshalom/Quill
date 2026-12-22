@@ -35,6 +35,8 @@ What works now:
 - **Ask for the data.** `sum fee of roster` adds each fee. `get fee of roster` takes that field. `get place of desk.bookings` reads a field of a list on a record. `students where score >= 50` keeps only the records that match, and `sum fee of roster where paid == false` adds what is still owed. `count of students where paid == false` says how many still owe, `average score of students` gives the class average, and `students sorted by highest score` ranks them. A missing amount is left out. `for` remains when each record needs its own step.
 - **Text tools read like English.** `trim name`, `uppercase code`, `length of name`, `email contains "@"`, `code starts with "INV"`, `replace "-" with " " in code`, `split line by ","`, and `join names with ", "`.
 - **Chance tools for draws and tokens.** `random 1..1000` draws a whole number, `pick from names` chooses one item, `hash secret` is SHA-256 as hex, and `seed 42` makes the draws the same every run so checks can use them.
+- **Every case is handled.** `type Status is one of pending, paid, refunded` lists every value a status can be. `Status.payd` is a mistake before the program runs, and a `when status` that forgets `refunded` says so, so adding a choice later points to every place that needs it. JSON and databases keep a choice as its name, and reading one checks it.
+- **Lists that grow.** `add item to orders` puts an item at the end of a `var` list, and `morning + evening` joins two lists.
 - **Nothing is missing by surprise.** There is no `null`. A `maybe` says the value might be missing, and both cases have to be handled.
 - **Data that lasts.** `bring db` keeps rows in a SQLite file, or in PostgreSQL when the first argument is a `postgres://` URL. `change(target, "insert ... values (:name, :fee)", booking)` saves a record, values never pasted into the SQL, and `query(...) as list of Booking` reads rows back and checks each one against the type. A busy store or a duplicate key is `DatabaseFailed`, which has to be handled. A `transaction "data/shop.db"` block keeps several changes together: they are all kept when the block ends, or all undone when one of them fails.
 - **Dates and times that know where they are.** `today`, `now in "Asia/Dubai"`, `time "2026-12-05 20:00" in "Asia/Dubai"`, `show - 2 hours`, `today + 1 month`, and `days between today and show.date`. Every time zone is built in, and `QUILL_NOW` fixes the clock for tests.
@@ -45,7 +47,7 @@ What works now:
 - **Call other services.** `bring http`, then `fetch(url)` or `post(url, json(order))`. The host needs a `permit net`, and `NetworkDown` has to be handled.
 - **JSON you can trust.** `body as Booking` reads JSON and checks every field and rule before the program uses it, or fails with `Invalid`. `json(booking)` writes it back.
 - **Programs grow across files.** `bring billing` uses the functions and types written in billing.quill. A service can keep each part in its own folder, `bookings/types.quill`, `rules.quill` and `routes.quill`, brought into one server. A mistake in a brought file names that file.
-- **Failures are part of the function.** `fails Declined` names the failure, `fail Declined` leaves with it, and the caller handles it with `on` (stop, or carry on with a value in its place) or passes it on with `try`.
+- **Failures are part of the function.** `fails Declined` names the failure, `fail Declined` leaves with it, and the caller handles it with `on` (stop, or carry on with a value in its place) or passes it on with `try`. `fail Declined "the card has expired"` gives a reason that `on Declined why -> ...` reads, and Quill's own failures carry one too: `on Invalid why -> respond 400, why` tells the caller which field to fix.
 - **Functions state their rules.** `require` says what a function needs and `ensure` says what it promises. `where 1..500` gives a parameter its range. A broken one stops the program and names the value that broke it.
 - **Errors teach.** Every error explains what went wrong, why, and how to fix it, in color in a terminal. `quill explain` shows how Quill read the code.
 - **Tests live with the code.** `check` lines are tests, and examples in doc comments run as tests too.
@@ -115,6 +117,9 @@ var visits = 0
 set visits = visits + 1
 set name = "Omar"        -- error: name isn't marked var
 set vistis = 2           -- error: no value called vistis (did you mean visits?)
+
+var guests = list "Amina"
+add "Kofi" to guests     -- a var list grows at the end
 ```
 
 Text that contains a quote is wrapped in three quotes, so the quote inside needs no backslash:
@@ -447,6 +452,8 @@ Quill is for backend engineering, financial software, automation, reliable busin
 - [x] Money (`100 USD + 50 USD`; mixed currencies are a mistake; `round half up` to match JavaScript)
 - [x] Ranges on parameters (`guests: number where 1..500`)
 - [x] Types with rules on their fields (`type Booking`, `guests: number where 1..500`)
+- [x] Choices (`type Status is one of pending, paid, refunded`), with a `when` that must handle every choice
+- [x] Lists that grow (`add item to orders`, `morning + evening`)
 - [x] `require` / `ensure` contracts (runtime)
 
 **Ecosystem**

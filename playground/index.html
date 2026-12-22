@@ -929,7 +929,13 @@
         }
         const word = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest);
         if (word) {
-          const kind = wordKind(word[0], text.slice(i + word[0].length), prev);
+          const after = text.slice(i + word[0].length);
+          const line = text.slice(text.lastIndexOf("\n", i - 1) + 1, i);
+          const choosing = (word[0] === "is" && /^\s*type[ \t]+[A-Z][A-Za-z0-9_]*[ \t]+$/.test(line) && /^[ \t]+one\b/.test(after))
+            || (word[0] === "one" && /^\s*type[ \t]+[A-Z][A-Za-z0-9_]*[ \t]+is[ \t]+$/.test(line));
+          const kind = choosing ? "rule" : word[0] === "add" && /^[ \t]*$/.test(line) && /^[ \t]+[A-Za-z_"0-9(]/.test(after)
+            ? "bind"
+            : wordKind(word[0], after, prev);
           push(frag, kind, word[0]);
           i += word[0].length;
           prev = kind;

@@ -6,6 +6,7 @@ endif
 syn keyword quillSay say
 syn keyword quillWhen when else
 syn keyword quillBind var set
+syn match quillBind "^\s*\zsadd\ze[ \t]\+[A-Za-z_\"0-9(]"
 syn keyword quillCheck check
 syn keyword quillLogic and or not
 syn keyword quillLoop for in
@@ -27,6 +28,7 @@ syn keyword quillMaybe maybe found missing
 syn keyword quillFail fails fail on try transaction
 syn keyword quillContract require ensure
 syn keyword quillRule where type as
+syn match quillRule "\<type\s\+\u\w*\s\+\zsis\s\+one\>"
 syn keyword quillMoney round split convert
 syn match quillChance "\<\(random\|hash\|seed\)\ze[ \t]\+[A-Za-z_\"0-9\-]"
 syn match quillChance "\<pick\ze[ \t]\+from\>"

@@ -393,11 +393,11 @@ fn execute(
                 match pop(&mut stack, span)? {
                     Value::Text(text) => match crate::json::read(&text, shape) {
                         Ok(value) => stack.push(value),
-                        Err(_) => stack.push(Value::Failure("Invalid".to_string())),
+                        Err(reason) => stack.push(Value::failure("Invalid", reason)),
                     },
                     // `query(...) as list of Booking` when the query failed: the failure
                     // goes on to the `on` or `try` of the whole line.
-                    failure @ Value::Failure(_) => stack.push(failure),
+                    failure @ Value::Failure { .. } => stack.push(failure),
                     _ => return Err(internal(span, "as read something that isn't text")),
                 }
             }
@@ -668,8 +668,8 @@ fn execute(
                 }
                 match crate::native::begin_transaction(&target, &permits) {
                     Ok(open) => transaction = Some(open),
-                    Err(crate::database::Trouble::Failed) => {
-                        stack.push(Value::Failure(crate::database::FAILED.to_string()));
+                    Err(crate::database::Trouble::Failed(reason)) => {
+                        stack.push(Value::failure(crate::database::FAILED, reason));
                     }
                     Err(crate::database::Trouble::Mistake(message)) => {
                         return Err(Diagnostic::new(span, message));
@@ -682,8 +682,8 @@ fn execute(
                 };
                 match crate::database::commit(open) {
                     Ok(()) => {}
-                    Err(crate::database::Trouble::Failed) => {
-                        stack.push(Value::Failure(crate::database::FAILED.to_string()));
+                    Err(crate::database::Trouble::Failed(reason)) => {
+                        stack.push(Value::failure(crate::database::FAILED, reason));
                     }
                     Err(crate::database::Trouble::Mistake(message)) => {
                         return Err(Diagnostic::new(span, message));
@@ -699,17 +699,25 @@ fn execute(
                 let Value::Text(name) = pop(&mut stack, span)? else {
                     return Err(internal(span, "a failure without a name"));
                 };
+                let Value::Text(reason) = pop(&mut stack, span)? else {
+                    return Err(internal(span, "a failure without a reason"));
+                };
                 frames.pop();
                 if frames.is_empty() {
+                    let why = if reason == name {
+                        String::new()
+                    } else {
+                        format!(" ({reason})")
+                    };
                     return Err(Diagnostic::new(
                         span,
                         format!(
-                            "{name} wasn't handled.\n\
+                            "{name} wasn't handled{why}.\n\
                              Add on {name} under the call, or fails {name} on the function that tries it."
                         ),
                     ));
                 }
-                stack.push(Value::Failure(name));
+                stack.push(Value::Failure { name, reason });
                 continue;
             }
             Op::OnFail(constant, target) => {
@@ -717,8 +725,11 @@ fn execute(
                     Some(Value::Text(name)) => name.clone(),
                     _ => return Err(internal(span, "a failure handler is missing its name")),
                 };
-                if matches!(stack.last(), Some(Value::Failure(failure)) if failure == &name) {
-                    stack.pop();
+                if matches!(stack.last(), Some(Value::Failure { name: failure, .. }) if failure == &name)
+                {
+                    if let Some(Value::Failure { reason, .. }) = stack.pop() {
+                        stack.push(Value::Text(reason));
+                    }
                     next = target;
                 }
             }
@@ -936,6 +947,11 @@ fn calculate(op: Op, left: Value, right: Value, span: Span) -> Result<Value, Dia
                 amount: numbers(left, amount).map_err(|err| math_error(err, op, span))?,
                 currency,
             })
+        }
+        // `orders + list item`: the items of both lists, in order.
+        (Value::List(mut left), Value::List(right)) if op == Op::Add => {
+            left.extend(right);
+            Ok(Value::List(left))
         }
         // `booking.starts + 2 hours`, `today - 1 week`, `3 days + today`.
         (moment @ (Value::Date(_) | Value::Time(_)), Value::Duration { count, unit })
@@ -2567,5 +2583,59 @@ say with_vat(20 USD)
         let problem = run_source(&wrong).unwrap_err();
         assert_eq!(problem.line, 2);
         assert!(problem.message.contains("An example passes only when"));
+    }
+
+    #[test]
+    fn add_puts_an_item_at_the_end_of_a_list() {
+        let source =
+            "var names = list of text\nfor i in 1..3\n  add \"n{i}\" to names\nsay names\n\
+var shop = record items = list \"a\"\nadd \"b\" to shop.items\nsay shop.items\n\
+var groups = list (list 1), (list 2)\nadd 9 to groups at 2\nsay count of groups\nsay groups at 2\n";
+        assert_eq!(run_source(source).unwrap(), "n1, n2, n3\na, b\n2\n2, 9\n");
+    }
+
+    #[test]
+    fn plus_joins_two_lists_in_order() {
+        let source =
+            "first = list 1, 2\nsecond = list 3\nboth = first + second\nsay both\nsay first\n\
+var none = list of number\nset none = none + first\nsay none\n";
+        assert_eq!(run_source(source).unwrap(), "1, 2, 3\n1, 2\n1, 2\n");
+    }
+
+    #[test]
+    fn a_function_named_add_is_still_called() {
+        let source = "fn add(a: number, b: number) -> number\n  return a + b\nsay add(1, 2)\n";
+        assert_eq!(run_source(source).unwrap(), "3\n");
+    }
+
+    #[test]
+    fn a_when_on_a_choice_runs_its_case() {
+        let source = "type Status is one of pending, paid, refunded\n\
+fn label(s: Status) -> text\n  when s\n    pending -> return \"waiting\"\n    paid, refunded -> return \"done\"\n\
+for s in list Status.pending, Status.paid, Status.refunded\n  say \"{s} {label(s)}\"\n\
+when Status.refunded\n  paid -> say \"thanks\"\n  else ->\n    note = \"not paid\"\n    say note\n\
+check Status.paid == Status.paid\ncheck Status.paid != Status.pending\n";
+        assert_eq!(
+            run_source(source).unwrap(),
+            "pending waiting\npaid done\nrefunded done\nnot paid\n"
+        );
+    }
+
+    #[test]
+    fn a_failure_carries_its_reason_to_the_on_line() {
+        let source = "fn charge(amount: USD) -> text\n  fails Declined\n  when\n    amount <= 0 USD -> fail Declined \"the amount is {amount}\"\n    amount > 100 USD -> fail Declined\n    else -> return \"paid\"\n\
+fn pay(amount: USD) -> text\n  fails Declined\n  return try charge(amount)\n\
+fn again(amount: USD) -> text\n  fails Declined\n  receipt = charge(amount)\n    on Declined -> fail Declined\n  return receipt\n\
+a = charge(0 USD)\n  on Declined why -> why\nsay a\n\
+b = pay(-1 USD)\n  on Declined why -> \"try: {why}\"\nsay b\n\
+c = again(0 USD)\n  on Declined why -> \"again: {why}\"\nsay c\n\
+d = charge(200 USD)\n  on Declined why -> why\nsay d\n\
+type Booking\n  guests: number where 1..500\n\
+e = \"\"\"\\{\"guests\": 900\\}\"\"\" as Booking\n  on Invalid why -> say why\n";
+        assert_eq!(
+            run_source(source).unwrap(),
+            "the amount is 0 USD\ntry: the amount is -1 USD\nagain: the amount is 0 USD\nDeclined\n\
+guests is 900, but it has to be from 1 through 500\n"
+        );
     }
 }
