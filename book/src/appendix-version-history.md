@@ -6,6 +6,8 @@ What changed in each version of Quill. The newest version is at the top.
 
 Changes that are finished but not yet in a release.
 
+## v0.8.0 (22 December 2026)
+
 - **Failures with reasons.** `fail Declined "the amount is {amount}"` gives a failure a reason, and `on Declined why -> say why` reads it as text; `on Declined -> ...` without a name still works. `try` and `on Declined -> fail Declined` pass the reason on. A `fail` with no reason has its name as its reason. Quill's own failures carry reasons: `Invalid` says which field broke which rule (`guests is 900, but it has to be from 1 through 500`), `FileMissing` and `CantWrite` name the file, `NetworkDown` the host, `DatabaseFailed` the database's own words (`UNIQUE constraint failed: users.email`), and `ModelFailed` what the model's service said. A route can answer `on Invalid why -> respond 400, why`. See [Why it failed: reasons](failures.md#why-it-failed-reasons).
 - **Choices.** `type Status is one of pending, paid, refunded` names every value a status can be, and `Status.paid` is one of them; `Status.payd` is a mistake found before running. A choice is its own kind, for fields, parameters and lists. `when status`, then `pending -> ...`, `paid, refunded -> ...`, must handle every choice or end with `else`, and Quill names the choice that was forgotten. JSON and databases keep a choice as its name, and `as` reads only names that are choices, so `"lost"` is `Invalid`; `ask ... as` tells the model the choices. See [Choices: one of a few values](types.md#choices-one-of-a-few-values). `is one of` is colored like `type`.
 - Messages about a type whose name starts with a vowel say "An Order", not "A Order".
