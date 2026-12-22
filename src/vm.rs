@@ -2749,6 +2749,18 @@ guests is 900, but it has to be from 1 through 500\n"
     }
 
     #[test]
+    fn a_when_on_a_value_gives_the_matching_case() {
+        let source = "type Status is one of draft, sent, paid\n\
+fn label(s: Status) -> text\n  return when s\n    draft -> \"new\"\n    paid, sent -> \"out\"\n\
+fn price(name: text) -> maybe number\n  return when\n    name == \"bread\" -> found 2\n    else -> missing\n\
+say label(Status.draft)\nsay label(Status.paid)\n\
+a = when price(\"bread\")\n  found p -> p * 3\n  missing -> 0\n\
+b = when price(\"cake\")\n  found p -> p\n  missing -> 0\nsay a + b\n\
+c = when Status.sent\n  draft -> 1\n  else -> 2\nsay c\n";
+        assert_eq!(run_source(source).unwrap(), "new\nout\n6\n2\n");
+    }
+
+    #[test]
     fn average_by_gives_each_group_its_average() {
         let source = "a = record city = \"Oslo\", fee = 30 USD\nb = record city = \"Lagos\", fee = 100 USD\n\
 c = record city = \"Lagos\", fee = 51 USD\nall = list a, b, c\n\

@@ -68,10 +68,10 @@ fn age_of(days: number) -> Age
 --- example: late_fee(1000 USD, 45) == 30 USD
 --- example: late_fee(333.33 USD, 20) == 5 USD
 fn late_fee(owed: USD, days: number) -> USD
-  when age_of(days)
-    on_time -> return 0 USD
-    late -> return round (1.5% of owed) to cents
-    very_late -> return round (3% of owed) to cents
+  return when age_of(days)
+    on_time -> 0 USD
+    late -> round (1.5% of owed) to cents
+    very_late -> round (3% of owed) to cents
 
 --- What is owed, shared into equal monthly parts that never lose a cent.
 --- example: installments(100 USD, 3) == list 33.34 USD, 33.33 USD, 33.33 USD

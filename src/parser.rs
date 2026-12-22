@@ -37,6 +37,9 @@ pub struct Program {
 pub enum Statement {
     /// `say value`. `span` covers the `say` keyword.
     Say { value: Expr, span: Span },
+    /// The value a case gives in a `when VALUE` that gives a value: `paid -> "done"`.
+    /// Only the parser makes it, as the body of such a case.
+    Give { value: Expr, span: Span },
     /// `name = value`, or `var name = value` when `mutable`.
     Let {
         name: String,
@@ -514,6 +517,7 @@ impl Statement {
         match self {
             Statement::Let { name_span, .. } => *name_span,
             Statement::Say { span, .. }
+            | Statement::Give { span, .. }
             | Statement::Set { span, .. }
             | Statement::Check { span, .. }
             | Statement::When { span, .. }
@@ -723,6 +727,12 @@ pub enum ExprKind {
     },
     /// `when` with indented cases that each give a value. The last case is `else`.
     When(Vec<ValueArm>),
+    /// `when status` or `when lookup(x)`, with indented cases `paid -> "done"`,
+    /// `found price -> price`, `missing -> 0`. Each body is a `Statement::Give`.
+    WhenOf {
+        subject: Box<Expr>,
+        arms: Vec<Catch>,
+    },
     /// `round total to cents`, `round up price to 2 places`, or `round x` to a whole number.
     Round {
         value: Box<Expr>,
@@ -1112,6 +1122,23 @@ impl Expr {
                     arm.value.collect_names(names);
                 }
             }
+            ExprKind::WhenOf { subject, arms } => {
+                subject.collect_names(names);
+                for arm in arms {
+                    if let Statement::Give { value, .. } = arm.body.as_ref() {
+                        // `found price -> price` names its own value, not one from outside.
+                        let mut inside = value.names();
+                        if let Case::Found(bound, _) = &arm.case {
+                            inside.retain(|name| name != bound);
+                        }
+                        for name in inside {
+                            if !names.contains(&name) {
+                                names.push(name);
+                            }
+                        }
+                    }
+                }
+            }
             ExprKind::Text(_)
             | ExprKind::Number(_)
             | ExprKind::Money { .. }
@@ -1287,6 +1314,7 @@ impl fmt::Display for Expr {
                 ..
             } => write!(f, "get {field} with {nested} in {source}"),
             ExprKind::When(_) => write!(f, "when"),
+            ExprKind::WhenOf { subject, .. } => write!(f, "when {subject}"),
             ExprKind::Where {
                 list, condition, ..
             } => write!(f, "{list} where {condition}"),
@@ -1380,6 +1408,7 @@ impl fmt::Display for Statement {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Statement::Say { value, .. } => write!(f, "say {value}"),
+            Statement::Give { value, .. } => write!(f, "{value}"),
             Statement::Let {
                 name,
                 value,
@@ -3680,12 +3709,7 @@ impl<'a> Parser<'a> {
         let when = self.advance().clone();
         let example = "label = when\n                 score >= 50 -> \"Pass\"\n                 else -> \"Fail\"";
         if !self.at_end_of_line() {
-            return Err(Diagnostic::new(
-                when.span(),
-                "A when that gives a value has its cases on the lines below it.\n\
-                 Each case is a condition, then ->, then the value. else comes last.",
-            )
-            .suggest(example));
+            return self.when_of_value(when);
         }
         while self.peek().kind == TokenKind::Newline {
             self.advance();
@@ -3735,6 +3759,109 @@ impl<'a> Parser<'a> {
         Ok(Expr {
             kind: ExprKind::When(arms),
             span,
+        })
+    }
+
+    /// `when status` in the place of a value, with cases `paid -> "done"`, or
+    /// `found price -> price` and `missing -> 0` for a maybe.
+    fn when_of_value(&mut self, when: Token) -> Result<Expr, Diagnostic> {
+        let subject = self.expression()?;
+        let example = format!("when {subject}\n  paid -> \"done\"\n  else -> \"waiting\"");
+        if !self.at_end_of_line() {
+            return Err(Diagnostic::new(
+                self.peek().span(),
+                format!(
+                    "when {subject} gives a value, and its cases go on the lines below it.\n\
+                     Each case is a choice, or found and missing for a maybe, then ->, then the value."
+                ),
+            )
+            .suggest(example));
+        }
+        while self.peek().kind == TokenKind::Newline {
+            self.advance();
+        }
+        if self.peek().kind != TokenKind::Indent {
+            return Err(Diagnostic::new(
+                when.span(),
+                "This when has no cases.\n\
+                 Its cases go on the lines below it, indented further than the line with when.",
+            )
+            .suggest(example));
+        }
+        self.advance();
+        let mut arms = Vec::new();
+        loop {
+            match self.peek().kind {
+                TokenKind::Newline => {
+                    self.advance();
+                    continue;
+                }
+                TokenKind::Dedent => {
+                    self.advance();
+                    break;
+                }
+                TokenKind::EndOfFile => break,
+                _ => {}
+            }
+            let (case, span, written) = self.catch_case()?;
+            if self.peek().kind != TokenKind::Arrow {
+                return Err(Diagnostic::new(
+                    self.peek().span(),
+                    format!(
+                        "{written} needs ->, then the value it gives.\n\
+                         {written} -> \"...\"."
+                    ),
+                )
+                .suggest(format!("{written} -> \"...\"")));
+            }
+            let arrow = self.advance().clone();
+            if self.at_end_of_line() {
+                return Err(Diagnostic::new(
+                    arrow.span(),
+                    "-> needs the value this case gives, on the same line.",
+                )
+                .suggest(format!("{written} -> \"...\"")));
+            }
+            if starts_statement(&self.peek().kind) {
+                let word = describe(&self.peek().kind);
+                return Err(Diagnostic::new(
+                    self.peek().span(),
+                    format!(
+                        "This when gives a value, so each case gives a value after ->, not {word}.\n\
+                         To run a statement in each case instead, put when on its own line."
+                    ),
+                )
+                .suggest(format!("{written} -> \"...\"")));
+            }
+            let value = self.expression()?;
+            if !self.at_end_of_line() {
+                return Err(Diagnostic::new(
+                    self.peek().span(),
+                    format!(
+                        "Quill expected the case to end after {value}, but found {}.\n\
+                         Each case gives one value.",
+                        describe(&self.peek().kind)
+                    ),
+                ));
+            }
+            arms.push(Catch {
+                case,
+                body: Box::new(Statement::Give {
+                    value,
+                    span: arrow.span(),
+                }),
+                span,
+            });
+        }
+        if arms.is_empty() {
+            return Err(Diagnostic::new(when.span(), "This when has no cases.").suggest(example));
+        }
+        Ok(Expr {
+            span: when.span(),
+            kind: ExprKind::WhenOf {
+                subject: Box::new(subject),
+                arms,
+            },
         })
     }
 
@@ -5831,9 +5958,9 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// `found price -> say price`, or `missing -> say "none"`, or a choice's case:
-    /// `paid, refunded -> say "done"`, or `else -> ...`.
-    fn catch_arm(&mut self) -> Result<Catch, Diagnostic> {
+    /// The case before `->` under `when VALUE`: `found price`, `missing`, `paid, refunded`
+    /// or `else`, with its span and how it is written.
+    fn catch_case(&mut self) -> Result<(Case, Span, String), Diagnostic> {
         let token = self.peek().clone();
         let case = match token.kind.clone() {
             TokenKind::Found => {
@@ -5912,7 +6039,13 @@ impl<'a> Parser<'a> {
                 .collect::<Vec<_>>()
                 .join(", "),
         };
-        let span = token.span();
+        Ok((case, token.span(), written))
+    }
+
+    /// `found price -> say price`, or `missing -> say "none"`, or a choice's case:
+    /// `paid, refunded -> say "done"`, or `else -> ...`.
+    fn catch_arm(&mut self) -> Result<Catch, Diagnostic> {
+        let (case, span, written) = self.catch_case()?;
         if self.peek().kind != TokenKind::Arrow {
             return Err(Diagnostic::new(
                 self.peek().span(),
@@ -6393,6 +6526,7 @@ fn write_steps_string(steps: &[Access]) -> String {
 fn contains_record(statement: &Statement) -> bool {
     match statement {
         Statement::Say { value, .. }
+        | Statement::Give { value, .. }
         | Statement::Let { value, .. }
         | Statement::Set { value, .. } => contains_record_expr(value),
         Statement::Check { left, right, .. } => {
@@ -6419,7 +6553,10 @@ fn contains_record(statement: &Statement) -> bool {
 
 fn contains_record_expr(expr: &Expr) -> bool {
     match &expr.kind {
-        ExprKind::Record { .. } | ExprKind::When(_) | ExprKind::Typed { .. } => true,
+        ExprKind::Record { .. }
+        | ExprKind::When(_)
+        | ExprKind::WhenOf { .. }
+        | ExprKind::Typed { .. } => true,
         ExprKind::List { items, .. } => items.iter().any(contains_record_expr),
         ExprKind::At { list, index, .. } => {
             contains_record_expr(list) || contains_record_expr(index)
@@ -7474,8 +7611,12 @@ mod tests {
         assert!(err
             .message
             .contains("each case gives a value after ->, not say"));
-        let same_line = error("x = when 5\n");
-        assert!(same_line.message.contains("cases on the lines below it"));
+        let no_cases = error("x = when 5\n");
+        assert!(no_cases.message.contains("This when has no cases."));
+        let value_case = error("x = when s\n  paid -> say 1\n");
+        assert!(value_case
+            .message
+            .contains("each case gives a value after ->, not say"));
     }
 
     #[test]

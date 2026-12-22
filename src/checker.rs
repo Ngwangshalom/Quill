@@ -247,6 +247,11 @@ struct Checker<'a> {
     stop_before: Option<usize>,
     /// Currency of each `sum` whose field is money, so an empty list still has a currency.
     sum_currencies: Vec<(Span, String)>,
+    /// The values the cases of a `when VALUE` give, while it is checked.
+    gives: Vec<(Kind, Expr)>,
+    /// More than 0 while checking a `when VALUE` that gives a value, so suggestions
+    /// give a value instead of a statement.
+    giving: usize,
     /// See `where_fields`.
     where_fields: Vec<(Span, Vec<String>)>,
     /// Every `type` in the program, so a type can be used above the line that writes it.
@@ -487,6 +492,8 @@ impl<'a> Checker<'a> {
             problems: Vec::new(),
             stop_before: None,
             sum_currencies: Vec::new(),
+            gives: Vec::new(),
+            giving: 0,
             where_fields: Vec::new(),
             types: program_types(program),
             permits: program_permits(program),
@@ -503,6 +510,10 @@ impl<'a> Checker<'a> {
             return true;
         }
         match statement {
+            Statement::Give { value, .. } => {
+                let kind = self.value(value, None, &|fixed| fixed.to_string());
+                self.gives.push((kind, value.clone()));
+            }
             Statement::Say { value, span, .. } => {
                 let kind = self.value(value, None, &|fixed| format!("say {fixed}"));
                 if let Kind::Maybe(inner) = &kind {
@@ -2094,8 +2105,7 @@ impl<'a> Checker<'a> {
     /// A `when` that gives a value: every condition is true/false, and every case
     /// gives the same kind of value.
     fn when_kind(&mut self, arms: &[ValueArm], context: &Context) -> Kind {
-        let mut first: Option<(Kind, &Expr)> = None;
-        let mut saw_missing = false;
+        let mut given = Vec::new();
         for arm in arms {
             if let Some(condition) = &arm.condition {
                 let kind = self.infer(condition, context);
@@ -2113,7 +2123,19 @@ impl<'a> Checker<'a> {
                 }
             }
             let kind = self.infer(&arm.value, context);
-            if matches!(arm.value.kind, ExprKind::Missing) {
+            given.push((kind, arm.value.clone()));
+        }
+        self.same_kind(given)
+    }
+
+    /// The kind every case of a `when` gives. Each case gives the same kind; `missing`
+    /// fits when the others are maybe values.
+    fn same_kind(&mut self, given: Vec<(Kind, Expr)>) -> Kind {
+        let mut first: Option<(Kind, &Expr)> = None;
+        let mut saw_missing = false;
+        for (kind, value) in &given {
+            let kind = kind.clone();
+            if matches!(value.kind, ExprKind::Missing) {
                 saw_missing = true;
                 continue;
             }
@@ -2121,16 +2143,16 @@ impl<'a> Checker<'a> {
                 continue;
             }
             match &first {
-                None => first = Some((kind, &arm.value)),
+                None => first = Some((kind, value)),
                 Some((expected, earlier)) if &kind != expected => {
                     self.problems.push(Diagnostic::new(
-                        arm.value.span,
+                        value.span,
                         format!(
                             "Every case of this when has to give the same kind of value.\n\
                              {earlier} on line {} is {}, but {} is {}.",
                             earlier.span.line,
                             expected.with_article(),
-                            arm.value,
+                            value,
                             kind.with_article()
                         ),
                     ));
@@ -2141,10 +2163,10 @@ impl<'a> Checker<'a> {
         match first {
             Some((Kind::Maybe(inner), _)) => Kind::Maybe(inner),
             Some((_, value)) if saw_missing => {
-                let span = arms
+                let span = given
                     .iter()
-                    .find(|arm| matches!(arm.value.kind, ExprKind::Missing))
-                    .map_or(value.span, |arm| arm.value.span);
+                    .find(|(_, given)| matches!(given.kind, ExprKind::Missing))
+                    .map_or(value.span, |(_, given)| given.span);
                 self.problems.push(Diagnostic::new(
                     span,
                     format!(
@@ -2477,7 +2499,11 @@ impl<'a> Checker<'a> {
                             with_a(type_name)
                         ),
                     )
-                    .suggest(format!("{} -> say \"...\"", left.join(", "))),
+                    .suggest(format!(
+                        "{} -> {}",
+                        left.join(", "),
+                        self.case_body()
+                    )),
                 );
             }
             Some(at) if left.is_empty() && !choices.is_empty() => {
@@ -2591,7 +2617,11 @@ impl<'a> Checker<'a> {
                     "This when doesn't handle found.\n\
                      found name -> ... uses the value when it is there.",
                 )
-                .suggest("found value -> say value"),
+                .suggest(if self.giving > 0 {
+                    "found value -> value"
+                } else {
+                    "found value -> say value"
+                }),
             );
         }
         if !saw_missing {
@@ -2601,8 +2631,21 @@ impl<'a> Checker<'a> {
                     "This when doesn't handle missing.\n\
                      A maybe can be missing, and that case has to be handled too.",
                 )
-                .suggest("missing -> say \"none\""),
+                .suggest(if self.giving > 0 {
+                    "missing -> \"...\""
+                } else {
+                    "missing -> say \"none\""
+                }),
             );
+        }
+    }
+
+    /// What a suggested case does: a value in a `when` that gives one, else a `say`.
+    fn case_body(&self) -> &'static str {
+        if self.giving > 0 {
+            "\"...\""
+        } else {
+            "say \"...\""
         }
     }
 
@@ -3635,6 +3678,16 @@ impl<'a> Checker<'a> {
             } => self.sum_kind(expr.span, field, *field_span, list, context),
             ExprKind::Get { fields, list, .. } => self.get_kind(fields, list, context),
             ExprKind::When(arms) => self.when_kind(arms, context),
+            ExprKind::WhenOf { subject, arms } => {
+                // The cases are checked as a when statement is: every choice, or found
+                // and missing. Each case's Give leaves its value's kind in `gives`.
+                let before = self.gives.len();
+                self.giving += 1;
+                self.open_maybe(subject, arms, expr.span);
+                self.giving -= 1;
+                let given = self.gives.split_off(before);
+                self.same_kind(given)
+            }
             ExprKind::Where {
                 list,
                 condition,
@@ -5424,6 +5477,7 @@ fn always_returns(statement: &Statement) -> bool {
 fn span_of(statement: &Statement) -> Span {
     match statement {
         Statement::Say { span, .. }
+        | Statement::Give { span, .. }
         | Statement::Set { span, .. }
         | Statement::Check { span, .. }
         | Statement::When { span, .. }
@@ -7190,6 +7244,32 @@ say count
             .message
             .starts_with("with changes fields of a record, but n is a Number."));
         assert!(problems(&format!("{start}b = a with x = 2, y = \"c\"\nsay b.x")).is_empty());
+    }
+
+    #[test]
+    fn a_when_on_a_value_checks_its_cases_and_their_kinds() {
+        let start =
+            "type Status is one of draft, sent\nfn price() -> maybe number\n  return missing\n";
+        let found = problem(&format!("{start}x = when Status.sent\n  draft -> 1\n"));
+        assert!(found
+            .message
+            .starts_with("This when doesn't handle the choice sent of Status."));
+        assert_eq!(found.suggestion.as_deref(), Some("sent -> \"...\""));
+        let found = problem(&format!(
+            "{start}x = when Status.sent\n  draft -> 1\n  sent -> \"a\""
+        ));
+        assert!(found
+            .message
+            .starts_with("Every case of this when has to give the same kind of value."));
+        let found = problem(&format!("{start}x = when price()\n  found p -> p\n"));
+        assert!(found
+            .message
+            .starts_with("This when doesn't handle missing."));
+        assert_eq!(found.suggestion.as_deref(), Some("missing -> \"...\""));
+        assert!(problems(&format!(
+            "{start}x = when price()\n  found p -> p + 1\n  missing -> 0\nsay x + 1"
+        ))
+        .is_empty());
     }
 
     #[test]

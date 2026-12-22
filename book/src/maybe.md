@@ -67,6 +67,30 @@ One costs 2.50, two cost 5.00
 
 The kind after `maybe` can be `text`, `number`, `true/false`, a currency such as `USD`, or a list of one of those.
 
+## A maybe that gives a value
+
+When you only need a value either way, put the `when` where the value goes. Each case gives a value after `->`, and `found` names the value inside:
+
+```quill
+fn find_price(name: text) -> maybe number
+  when
+    name == "bread" -> return found 2.50
+    else -> return missing
+
+bread = when find_price("bread")
+  found price -> price * 2
+  missing -> 0
+cake = when find_price("cake")
+  found price -> price * 2
+  missing -> 0
+
+say "Two breads: {bread}. Two cakes: {cake}."
+```
+
+```output
+Two breads: 5.00. Two cakes: 0.
+```
+
 ## Is it there? `== missing`
 
 Sometimes you only want to know whether there is a value, not what it is. `== missing` asks that, and `!= missing` asks the opposite. Both give `true` or `false`, so they work in a `when` or after `where`:

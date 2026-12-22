@@ -88,8 +88,7 @@ pub fn read(text: &str, shape: &Shape) -> Result<Value, String> {
     if matches!(
         shape,
         Shape::Date | Shape::Time | Shape::Choice(_) | Shape::Maybe(_)
-    )
-        && serde_json::from_str::<Json>(text).is_err()
+    ) && serde_json::from_str::<Json>(text).is_err()
     {
         let inner = match shape {
             Shape::Maybe(inner) => inner.as_ref(),

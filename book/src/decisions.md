@@ -292,6 +292,8 @@ Every case of this when has to give the same kind of value.
 
 When each case should *do* something, like `say`, keep `when` on its own line as before. When each case should *be* something, put `when` after `=`.
 
+The same works with a value after `when`: `return when status`, then `paid -> "done"` for a [choice](types.md#a-case-for-every-choice), or `when find_price("bread")`, then `found price -> price` and `missing -> 0` for a [maybe](maybe.md#a-maybe-that-gives-a-value).
+
 ## A when inside a when
 
 A case can hold another `when`, indented further:

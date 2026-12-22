@@ -311,6 +311,8 @@ struct Compiler {
 impl Compiler {
     fn statement(&mut self, statement: &Statement) -> Result<(), Diagnostic> {
         match statement {
+            // The value a case of `when VALUE` gives stays on the stack, as the when's value.
+            Statement::Give { value, .. } => self.expression(value)?,
             Statement::Say { value, span } => {
                 self.expression(value)?;
                 self.emit(Op::Say, *span);
@@ -591,6 +593,8 @@ impl Compiler {
     fn expression(&mut self, expr: &Expr) -> Result<(), Diagnostic> {
         let span = expr.span;
         match &expr.kind {
+            // Compiled as a when statement whose cases each leave one value.
+            ExprKind::WhenOf { subject, arms } => self.open_maybe(subject, arms, span)?,
             ExprKind::When(arms) => {
                 // Like a `when` statement, but each case leaves its value on the stack.
                 // The checker makes sure the last case is `else`.

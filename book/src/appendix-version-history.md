@@ -6,6 +6,7 @@ What changed in each version of Quill. The newest version is at the top.
 
 Changes that are finished but not yet in a release.
 
+- **A `when` on a choice or a maybe gives a value.** `return when status`, then `pending -> "waiting"` and `paid, refunded -> "done"`, or `price = when find_price("bread")`, then `found p -> p * 2` and `missing -> 0`. The cases are checked as in a `when` statement: every choice, or both `found` and `missing`. See [A when that gives a value](decisions.md#a-when-that-gives-a-value).
 - `"paid" as Status` reads a choice from its plain name, without JSON's quotes, the way a query parameter (`?status=paid`) or a form field sends it. See [Choices in JSON and databases](types.md#choices-in-json-and-databases).
 - A type whose name has three letters, like `type Age is one of young, old`, now works as a kind: `fn next(a: Age) -> Age`, `age: Age`. Before, `Age` was taken for a misspelled currency. `Usd` with no type of that name still suggests `USD`.
 - **A bigger example: [Ledger](https://github.com/Ngwangshalom/Quill/tree/main/examples/invoices).** Invoices and payments for a small studio: an invoice's status and a payment's method are choices, a payment on a draft or for more than is owed fails with the reason, VAT, discounts, late fees and installments are exact to the cent, a transaction keeps two payments that arrive at once from both being saved, and the report is built with `sum ... by`, `count ... by` and `first of`. `quill run examples/invoices/demo.quill` runs it without a server.

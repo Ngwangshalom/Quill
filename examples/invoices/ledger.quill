@@ -17,10 +17,9 @@ fn next_seq(bill: Invoice) -> number
 --- One sent invoice as an open item on `day`: what is owed, how late, and the fee.
 fn open_item(bill: Invoice, payments: list of Payment, day: date) -> Open
   owed = owed_on(bill, payments)
-  var late = 0
-  when bill.due
-    found due -> set late = days_late(due, day)
-    missing -> set late = 0
+  late = when bill.due
+    found due -> days_late(due, day)
+    missing -> 0
   return Open invoice = bill.id, client = bill.client, owed = owed, days_late = late, age = age_of(late), late_fee = late_fee(owed, late)
 
 --- Every sent invoice that still has money owing on `day`.
@@ -32,9 +31,9 @@ fn open_items(invoices: list of Invoice, payments: list of Payment, day: date) -
 
 --- The client's name, or a plain label when the client is gone.
 fn name_of(clients: list of Client, wanted: number) -> text
-  when first of clients where id == wanted
-    found client -> return client.name
-    missing -> return "client {wanted}"
+  return when first of clients where id == wanted
+    found client -> client.name
+    missing -> "client {wanted}"
 
 --- What one client owes, from the open items.
 fn client_row(clients: list of Client, open: list of Open, wanted: number) -> ClientOwed

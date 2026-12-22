@@ -189,6 +189,7 @@ struct Describer<'a> {
 impl Describer<'_> {
     fn statement(&self, statement: &Statement) -> Vec<(String, String)> {
         match statement {
+            Statement::Give { value, .. } => self.value(value),
             Statement::Say { value, .. } => {
                 let mut rows = vec![("say".to_string(), "show a value".to_string())];
                 rows.extend(self.value(value));
@@ -650,6 +651,9 @@ impl Describer<'_> {
             ExprKind::Found(_) => format!("a maybe that holds a value, {kind}"),
             ExprKind::Missing => "a maybe that holds nothing".to_string(),
             ExprKind::Try(inner) => format!("{}, passing failures upward", self.meaning(inner)),
+            ExprKind::WhenOf { subject, .. } => {
+                format!("the value of the case below that matches {subject}, {kind}")
+            }
             ExprKind::When(arms) => format!(
                 "the value of the first of the {} cases below whose condition is true, {kind}",
                 arms.len()

@@ -234,6 +234,25 @@ A when on a Status handles every choice, so none is forgotten. Add a case for it
 Did you mean:  refunded -> say "..."
 ```
 
+When each case only chooses a value, put the `when` where the value goes, and give a value after each `->`. The same rule holds: every choice is handled, or the last case is `else`.
+
+```quill
+type Status is one of pending, paid, refunded
+
+fn label(status: Status) -> text
+  return when status
+    pending -> "waiting for payment"
+    paid, refunded -> "done"
+
+say label(Status.pending)
+say label(Status.refunded)
+```
+
+```output
+waiting for payment
+done
+```
+
 ### Choices in JSON and databases
 
 In JSON and in a database, a choice is its name as text: `json(order)` writes `"status":"paid"`. Reading it back with `as` checks the name, so text that isn't one of the choices is `Invalid`:

@@ -643,7 +643,7 @@ delivery = when
 - The last case must be `else`, so there is always a value. A case after `else` is a mistake.
 - Every condition must be true/false. Every case must give the same kind of value. `missing` fits only when the other cases give `found` values; the `when` is then a maybe.
 - The cases are tested in order, and the value of the first true case is the value of the `when`. Only that case's value is worked out.
-- `when VALUE` on one line still opens a maybe (§8.8); it does not give a value.
+- `when VALUE` in the place of a value, with cases below it, gives a value too. `VALUE` is a choice (§8.11.1), with cases `CHOICE { "," CHOICE } -> VALUE` and an optional `else -> VALUE`, or a maybe (§8.8), with `found NAME -> VALUE` and `missing -> VALUE`. The cases follow the rules of `when VALUE` as a statement: every choice is handled or the last case is `else`, and a maybe has both `found` and `missing`. Every case gives the same kind of value, on the same line as its `->`; `missing` fits when the others are maybe values. `NAME` exists only in its case's value.
 
 ### 8.5 `for`
 
@@ -1230,6 +1230,8 @@ case        = ( value | "else" ) "->" ( case_body NEWLINE | block ) ;
 block       = NEWLINE INDENT block_line { block_line } DEDENT ;   (values created here stay inside)
 block_line  = fn_body NEWLINE ;
 when_value  = "when" NEWLINE INDENT value_case { value_case } DEDENT ;   (the last case is else)
+            | "when" value NEWLINE INDENT value_catch { value_catch } DEDENT ;
+value_catch = ( "found" NAME | "missing" | NAME { "," NAME } | "else" ) "->" value NEWLINE ;
 value_case  = ( value | "else" ) "->" value NEWLINE ;
 handler     = "on" NAME [ NAME ] "->" ( statement | value ) NEWLINE ;
 case_body   = say | change | check | when | for ;
