@@ -5372,7 +5372,9 @@ impl<'a> Parser<'a> {
             .suggest("list \"coding\", \"reading\""));
         }
         let mut items = vec![self.sum()?];
-        while self.peek().kind == TokenKind::Comma {
+        // `record tags = list 1, 2, note = "x"`: a comma before `NAME =` starts the next
+        // field, so the list ends there.
+        while self.peek().kind == TokenKind::Comma && !self.field_after_comma() {
             let comma = self.advance().clone();
             if !starts_value(&self.peek().kind) {
                 return Err(Diagnostic::new(
@@ -5380,28 +5382,6 @@ impl<'a> Parser<'a> {
                     "This comma has no item after it.\n\
                      Write the next item, or remove the comma.",
                 ));
-            }
-            // `ages = list 1, 2, note = "x"` inside a record: `note =` starts the next
-            // field, but a list would take it as one more item.
-            if let TokenKind::Identifier(name) = &self.peek().kind {
-                if self.peek_at(1).kind == TokenKind::Equals {
-                    let so_far = Expr {
-                        span: keyword.span(),
-                        kind: ExprKind::List {
-                            items: items.clone(),
-                            empty: None,
-                        },
-                    };
-                    return Err(Diagnostic::new(
-                        self.peek().span(),
-                        format!(
-                            "{so_far}, {name} = ... reads {name} as one more item of the list, \
-                             so the list doesn't end where the field {name} begins.\n\
-                             Put the list in brackets, so the comma after it starts the next field."
-                        ),
-                    )
-                    .suggest(format!("({so_far}), {name} =")));
-                }
             }
             items.push(self.sum()?);
         }
@@ -5413,6 +5393,12 @@ impl<'a> Parser<'a> {
             span,
             kind: ExprKind::List { items, empty: None },
         })
+    }
+
+    /// Whether the comma ahead is followed by `NAME =`, the start of another field.
+    fn field_after_comma(&self) -> bool {
+        matches!(self.peek_at(1).kind, TokenKind::Identifier(_))
+            && self.peek_at(2).kind == TokenKind::Equals
     }
 
     /// An indented record, or `record city = "Anytown", street = "123 Main St"`.
@@ -7605,18 +7591,13 @@ mod tests {
     }
 
     #[test]
-    fn a_list_before_another_field_needs_brackets() {
-        let wrong = parse_source("p = record tags = list 1, 2, note = \"x\"\n").unwrap_err();
-        assert!(wrong
-            .message
-            .starts_with("list 1, 2, note = ... reads note as one more item of the list"));
-        assert_eq!(wrong.suggestion.as_deref(), Some("(list 1, 2), note ="));
-        let wrong = parse_source("q = p with tags = list 1, note = \"y\"\n").unwrap_err();
-        assert!(wrong.message.starts_with("list 1, note = ..."));
-        assert!(parse_source(
-            "p = record tags = (list 1, 2), note = \"x\"\nq = record note = \"x\", tags = list 1, 2\n"
+    fn a_list_ends_where_the_next_field_begins() {
+        let program = parse_source(
+            "p = record tags = list 1, 2, note = \"x\"\nq = p with tags = list 3, note = \"y\"\n",
         )
-        .is_ok());
+        .unwrap();
+        assert_eq!(program.statements.len(), 2);
+        assert!(parse_source("p = record tags = (list 1, 2), note = \"x\"\n").is_ok());
     }
 
     #[test]

@@ -239,10 +239,10 @@ A short record can sit on one line: `address = record city = "Anytown", state = 
 
 Fields can be different kinds. `city` can be text while another field is a number. Two records are the same kind when they have the same field names and each field has the same kind. The order you write the fields does not matter for that.
 
-A field can hold a list. A list takes every item after its commas, so when more fields follow it on the same line, put the list in brackets:
+A field can hold a list, and more fields can follow it on the same line. The list ends where the next field begins, at a comma followed by a name and `=`:
 
 ```quill
-amina = record name = "Amina", hobbies = (list "coding", "reading"), age = 24
+amina = record name = "Amina", hobbies = list "coding", "reading", age = 24
 say amina.hobbies
 say amina.age
 ```
@@ -252,24 +252,7 @@ coding, reading
 24
 ```
 
-Without the brackets, `age` would be read as one more hobby. Quill stops and says so:
-
-```quill,error
-amina = record name = "Amina", hobbies = list "coding", "reading", age = 24
-```
-
-```output
-Problem on line 1 of example.quill:
-
-    amina = record name = "Amina", hobbies = list "coding", "reading", age = 24
-                                                                       ^^^
-list "coding", "reading", age = ... reads age as one more item of the list, so the list doesn't end where the field age begins.
-Put the list in brackets, so the comma after it starts the next field.
-
-Did you mean:  (list "coding", "reading"), age =
-```
-
-A list as the last field needs no brackets, and neither does a record written with one field on each line.
+`"coding"` and `"reading"` are the hobbies. `age = 24` is the next field, not a third hobby. Brackets around the list mean the same, if you find them easier to read: `hobbies = (list "coding", "reading"), age = 24`.
 
 ## When a value wraps another
 
