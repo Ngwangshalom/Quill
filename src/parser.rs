@@ -5191,6 +5191,9 @@ impl<'a> Parser<'a> {
             }
             items.push(self.sum()?);
         }
+        if let Some(problem) = joined_inside(&keyword, &items) {
+            return Err(problem);
+        }
         let span = cover(keyword.span(), items.last().unwrap().span);
         Ok(Expr {
             span,
@@ -5978,6 +5981,50 @@ impl<'a> Parser<'a> {
             ),
         ))
     }
+}
+
+/// `list 1, 2 + list 3` reads as a list whose last item is `2 + list 3`, which is never
+/// what was meant. Says to put each list in brackets.
+fn joined_inside(keyword: &Token, items: &[Expr]) -> Option<Diagnostic> {
+    let last = items.last()?;
+    let ExprKind::Arithmetic {
+        op: Arithmetic::Add,
+        left,
+        right,
+        op_span,
+    } = &last.kind
+    else {
+        return None;
+    };
+    if !matches!(right.kind, ExprKind::List { .. }) {
+        return None;
+    }
+    let mut first_items = items[..items.len() - 1].to_vec();
+    first_items.push((**left).clone());
+    let first = Expr {
+        span: keyword.span(),
+        kind: ExprKind::List {
+            items: first_items,
+            empty: None,
+        },
+    };
+    let written = Expr {
+        span: keyword.span(),
+        kind: ExprKind::List {
+            items: items.to_vec(),
+            empty: None,
+        },
+    };
+    Some(
+        Diagnostic::new(
+            *op_span,
+            format!(
+                "{written} reads as one list, whose last item is {last}.\n\
+                 To join two lists, put each one in brackets, or give each a name first."
+            ),
+        )
+        .suggest(format!("({first}) + ({right})")),
+    )
 }
 
 /// The parts of a text with values inside.
@@ -7322,5 +7369,15 @@ mod tests {
         );
         let wrong = parse_source("x = charge(1 USD)\n  on Declined true -> 1\n").unwrap_err();
         assert!(wrong.message.contains("can't name the reason"));
+    }
+
+    #[test]
+    fn joining_written_lists_needs_brackets() {
+        let wrong = parse_source("xs = list 1, 2 + list 3\n").unwrap_err();
+        assert!(wrong
+            .message
+            .starts_with("list 1, 2 + list 3 reads as one list, whose last item is 2 + list 3."));
+        assert_eq!(wrong.suggestion.as_deref(), Some("(list 1, 2) + (list 3)"));
+        assert!(parse_source("xs = (list 1, 2) + (list 3)\nys = list 1 + 2, 3\n").is_ok());
     }
 }

@@ -406,7 +406,24 @@ Make it a list of one, or put it in with add "Kofi" to guests.
 Did you mean:  set guests = guests + list "Kofi"
 ```
 
-A list written out takes everything after `list` as its items, so `list 1, 2 + list 3` is a list whose last item is `2 + list 3`. Give the lists names first, as above, or put each one in brackets: `(list 1, 2) + (list 3)`.
+A list written out takes everything after `list` as its items, so joining two written lists needs brackets around each one. Without them, Quill says so:
+
+```quill,error
+everyone = list "Amina", "Kofi" + list "Sola"
+```
+
+```output
+Problem on line 1 of example.quill:
+
+    everyone = list "Amina", "Kofi" + list "Sola"
+                                    ^
+list "Amina", "Kofi" + list "Sola" reads as one list, whose last item is "Kofi" + list "Sola".
+To join two lists, put each one in brackets, or give each a name first.
+
+Did you mean:  (list "Amina", "Kofi") + (list "Sola")
+```
+
+Giving each list a name first, as above, is usually easiest to read.
 
 ## Asking for one field
 

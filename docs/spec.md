@@ -300,7 +300,7 @@ everyone = guests + list "Sola", "Omar"
 - `add ITEM to NAME` puts `ITEM` at the end of the list `NAME`. `NAME` may be followed by fields and positions, like `add "b" to shop.items`, and it must be a list created with `var` (§7.3). `ITEM` must be the kind of the list's items. `add` on a value that isn't a list, or that isn't marked `var`, is a mistake.
 - `add` is a statement only at the start of a line, followed by a value with a space between. `add(1, 2)`, right against the bracket, calls a function called `add`, and `add` stays free as a name.
 - `LIST + LIST` is a new list: the items of the first, then those of the second. Neither list changes. Both must hold the same kind of item; an empty list (`list of number`) joins any list of its kind. A list and one item, like `guests + "Kofi"`, is a mistake that suggests `list "Kofi"` or `add`. `-`, `*`, `/` and `%` don't work on lists.
-- A written list takes everything after `list` as its items, so `list 1, 2 + list 3` is a list of two items, the second being `2 + list 3`. Write `(list 1, 2) + (list 3)`.
+- A written list takes everything after `list` as its items. So that `list 1, 2 + list 3` isn't read as a list whose last item is `2 + list 3`, a written list whose last item adds a written list is a mistake that suggests `(list 1, 2) + (list 3)`.
 
 ### 5.6 Asking for a field
 
