@@ -95,13 +95,11 @@ route POST "/invoices"
     add (Line invoice = id, item = asked.item, quantity = asked.quantity, price = asked.price, amount = line_amount(asked.quantity, asked.price)) to lines
   money = totals(lines, form.discount)
   bill = Invoice id = id, client = form.client, status = Status.draft, issued = missing, due = missing, paid_on = missing, subtotal = money.subtotal, discount = money.discount, vat = money.vat, total = money.total, version = 0
-  -- Inside a transaction a call can't create a value in a loop, so each insert
-  -- sets this one.
-  var inserted = 0
+  var saved = 0
   transaction "data/ledger.db"
     made = change("data/ledger.db", "insert into invoices (id, client, status, issued, due, paid_on, subtotal, discount, vat, total, version) values (:id, :client, :status, :issued, :due, :paid_on, :subtotal, :discount, :vat, :total, :version)", bill)
     for item in lines
-      set inserted = change("data/ledger.db", "insert into lines (invoice, item, quantity, price, amount) values (:invoice, :item, :quantity, :price, :amount)", item)
+      set saved = saved + change("data/ledger.db", "insert into lines (invoice, item, quantity, price, amount) values (:invoice, :item, :quantity, :price, :amount)", item)
   on DatabaseFailed -> respond 409, "Another invoice was made at the same moment. Nothing was saved; try again."
   respond 201, bill
 

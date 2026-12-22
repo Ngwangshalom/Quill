@@ -235,6 +235,8 @@ struct Checker<'a> {
     /// `true` while the lines of a `transaction` are being checked: database calls
     /// there are covered by the `on DatabaseFailed` line after the block.
     in_transaction: bool,
+    /// The database the transaction being checked names, when it is written as text.
+    transaction_target: Option<String>,
     /// Names from outside a function, while its body is being checked.
     outer: Vec<KnownValue>,
     functions: Vec<KnownFn>,
@@ -485,6 +487,7 @@ impl<'a> Checker<'a> {
             defined: Vec::new(),
             ended: Vec::new(),
             in_transaction: false,
+            transaction_target: None,
             outer: Vec::new(),
             functions: native_signatures(&program_modules(program)),
             in_function: None,
@@ -888,11 +891,12 @@ impl<'a> Checker<'a> {
             }
         }
         for statement in body {
-            self.transaction_line(statement, named.as_deref());
+            self.transaction_line(statement);
         }
 
         let known = self.defined.len();
         let saved_transaction = std::mem::replace(&mut self.in_transaction, true);
+        let saved_target = std::mem::replace(&mut self.transaction_target, named.clone());
         let mut stopped = false;
         for statement in body {
             if self.statement(statement) {
@@ -901,6 +905,7 @@ impl<'a> Checker<'a> {
             }
         }
         self.in_transaction = saved_transaction;
+        self.transaction_target = saved_target;
         let ended = self.defined.split_off(known);
         self.ended.extend(ended);
 
@@ -928,9 +933,9 @@ impl<'a> Checker<'a> {
         stopped
     }
 
-    /// The rules for each line of a transaction: nothing that leaves early, and only
-    /// the one database named on the transaction line.
-    fn transaction_line(&mut self, statement: &Statement, target: Option<&str>) {
+    /// The rules for each line of a transaction: nothing that leaves early, and no
+    /// `on` of its own. The database each call names is checked where the call is.
+    fn transaction_line(&mut self, statement: &Statement) {
         match statement {
             Statement::Return { span, .. } => self.problems.push(Diagnostic::new(
                 *span,
@@ -942,29 +947,22 @@ impl<'a> Checker<'a> {
                 "fail would leave the transaction before its changes are kept.\n\
                  Write the fail after the transaction, so the changes are undone first.",
             )),
-            Statement::Let {
-                value, handlers, ..
-            }
-            | Statement::Set {
-                value, handlers, ..
-            } => {
-                self.transaction_call(value, target);
-                self.transaction_handlers(handlers);
-            }
-            Statement::Call { handlers, .. } => self.transaction_handlers(handlers),
+            Statement::Let { handlers, .. }
+            | Statement::Set { handlers, .. }
+            | Statement::Call { handlers, .. } => self.transaction_handlers(handlers),
             Statement::When { arms, .. } => {
                 for arm in arms {
-                    self.transaction_line(&arm.body, target);
+                    self.transaction_line(&arm.body);
                 }
             }
             Statement::Match { arms, .. } => {
                 for arm in arms {
-                    self.transaction_line(&arm.body, target);
+                    self.transaction_line(&arm.body);
                 }
             }
             Statement::For { body, .. } | Statement::Block { body, .. } => {
                 for line in body {
-                    self.transaction_line(line, target);
+                    self.transaction_line(line);
                 }
             }
             _ => {}
@@ -3655,7 +3653,13 @@ impl<'a> Checker<'a> {
                 }
                 self.check_args(name, *name_span, args, &func);
                 self.handling = saved;
-                self.require_handled(&func, *name_span);
+                // Inside a transaction, a database call anywhere in a line is covered by
+                // the on DatabaseFailed line after the block.
+                if self.in_transaction && (name == "query" || name == "change") {
+                    self.transaction_call(expr, self.transaction_target.clone().as_deref());
+                } else {
+                    self.require_handled(&func, *name_span);
+                }
                 match func.result.clone() {
                     Some(kind) => kind,
                     None => {

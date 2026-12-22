@@ -6,6 +6,7 @@ What changed in each version of Quill. The newest version is at the top.
 
 Changes that are finished but not yet in a release.
 
+- Inside a `transaction`, `query` and `change` can be part of a calculation: `set saved = saved + change(...)`. A call that fails stops the line there and goes to the `on DatabaseFailed` line, as a call on its own does. See [Several changes that stand together](database.md#several-changes-that-stand-together).
 - **A `when` on a choice or a maybe gives a value.** `return when status`, then `pending -> "waiting"` and `paid, refunded -> "done"`, or `price = when find_price("bread")`, then `found p -> p * 2` and `missing -> 0`. The cases are checked as in a `when` statement: every choice, or both `found` and `missing`. See [A when that gives a value](decisions.md#a-when-that-gives-a-value).
 - `"paid" as Status` reads a choice from its plain name, without JSON's quotes, the way a query parameter (`?status=paid`) or a form field sends it. See [Choices in JSON and databases](types.md#choices-in-json-and-databases).
 - A type whose name has three letters, like `type Age is one of young, old`, now works as a kind: `fn next(a: Age) -> Age`, `age: Age`. Before, `Age` was taken for a misspelled currency. `Usd` with no type of that name still suggests `USD`.

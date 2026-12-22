@@ -939,7 +939,14 @@ impl Compiler {
                 name,
                 name_span,
                 args,
-            } => self.call(name, *name_span, args, span)?,
+            } => {
+                self.call(name, *name_span, args, span)?;
+                // Inside a transaction, a database call that fails goes straight to the
+                // rollback, even from the middle of a calculation.
+                if name == "query" || name == "change" {
+                    self.database_failure_check(span);
+                }
+            }
         }
         Ok(())
     }

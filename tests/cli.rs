@@ -1290,6 +1290,24 @@ fn a_database_saves_rows_and_reads_them_back_as_a_type() {
 }
 
 #[test]
+fn a_database_call_inside_a_calculation_in_a_transaction_rolls_back() {
+    let dir = std::env::temp_dir().join(format!("quill-cli-tx-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("tx.quill"), "bring db\npermit read \"data\"\npermit write \"data\"\n\nmade = change(\"data/t.db\", \"create table if not exists t (id integer primary key, n integer unique)\")\n  on DatabaseFailed -> say \"no db\"\n\nfn save(list_of: list of number) -> number\n  var count = 0\n  transaction \"data/t.db\"\n    for n in list_of\n      set count = count + change(\"data/t.db\", \"insert into t (n) values (:n)\", record n = n)\n  on DatabaseFailed why -> return 100 + count\n  return count\n\nsay 1000 + save(list 1, 2, 3)\nsay 1000 + save(list 4, 2, 5)\nrows = query(\"data/t.db\", \"select count(*) as n from t\")\n  on DatabaseFailed -> say \"x\"\nsay rows\n").unwrap();
+    let output = quill_in(&dir, &["run", "tx.quill"]);
+    // The second save fails at its third insert: every insert of it is undone, the
+    // count it had set stays, and 1000 + ... still adds the right numbers.
+    assert_eq!(
+        stdout(&output),
+        "1003\n1101\n[{\"n\":3}]\n",
+        "{}",
+        stderr(&output)
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_failure_of_the_call_read_with_as_reaches_its_on_and_try() {
     // Before, a missing file under `as` stopped with an internal mistake.
     let source = "permit read \".\"\n\ntype P\n  x: number\n\n\

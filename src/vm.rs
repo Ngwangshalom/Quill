@@ -146,6 +146,9 @@ fn execute(
     };
     // The open connection of a `transaction` block, from Begin until Commit or Rollback.
     let mut transaction: Option<crate::database::Transaction> = None;
+    // The stack's height when the transaction began. A rollback trims back to it, so
+    // a database call that failed half-way through a line leaves nothing behind.
+    let mut transaction_depth = 0;
 
     loop {
         if frames.is_empty() {
@@ -701,6 +704,7 @@ fn execute(
                 if transaction.is_some() {
                     return Err(internal(span, "a transaction begun inside another"));
                 }
+                transaction_depth = stack.len();
                 match crate::native::begin_transaction(&target, &permits) {
                     Ok(open) => transaction = Some(open),
                     Err(crate::database::Trouble::Failed(reason)) => {
@@ -729,6 +733,11 @@ fn execute(
                 if let Some(open) = transaction.take() {
                     crate::database::rollback(open);
                 }
+                // The failure's reason is on top; values a line had begun to work out
+                // are below it.
+                let reason = pop(&mut stack, span)?;
+                stack.truncate(transaction_depth);
+                stack.push(reason);
             }
             Op::Fail => {
                 let Value::Text(name) = pop(&mut stack, span)? else {

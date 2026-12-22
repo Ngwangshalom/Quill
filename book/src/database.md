@@ -264,6 +264,18 @@ Here's how it reads:
 - The second transfer takes 500 from Amina's 50. The `check` on `balance` refuses that row, which is a failure. The database undoes the first change too, so Omar's balance is not touched by a half-finished transfer.
 - The `on DatabaseFailed` line goes at the same column as `transaction`, after the block. It runs when the transfer was undone. As with any failed call at the top of a program, the program stops after that line.
 
+A change inside a transaction can be part of a calculation. `change` gives back how many rows it changed, so a loop can count them as it goes:
+
+```quill,ignore
+var saved = 0
+transaction "data/shop.db"
+  for line in lines
+    set saved = saved + change("data/shop.db", "insert into lines (item, price) values (:item, :price)", line)
+on DatabaseFailed -> say "Nothing was saved."
+```
+
+If one insert fails, it fails at once: the calculation stops there, every change in the block is undone, and the `on DatabaseFailed` line runs.
+
 A transaction works on one database, and it can't stop early. A `return`, `respond` or `fail` inside it is a mistake, because the changes wouldn't be kept or undone yet. Write it after the block, once you know the answer:
 
 ```quill,error
