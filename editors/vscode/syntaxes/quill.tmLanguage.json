@@ -148,7 +148,7 @@
           "name": "keyword.other.ask.quill"
         },
         {
-          "match": "\\bcount\\b(?=\\s+of\\b)",
+          "match": "\\b(?:count|first)\\b(?=\\s+of\\b)",
           "name": "keyword.other.ask.quill"
         },
         {

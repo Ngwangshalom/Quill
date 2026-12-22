@@ -779,6 +779,12 @@ pub enum ExprKind {
         of_span: Span,
         list: Box<Expr>,
     },
+    /// `first of orders where id == 7`: a maybe, the first item, or missing when the list
+    /// is empty. `first` is a word only before `of`.
+    First {
+        of_span: Span,
+        list: Box<Expr>,
+    },
     /// `bearer of request`: the token after `Authorization: Bearer …`, or `missing`.
     /// `bearer` is a word only before `of`, so it stays free as a name. Needs `bring sessions`.
     Bearer {
@@ -1046,6 +1052,7 @@ impl Expr {
             ExprKind::Sum { list, .. }
             | ExprKind::Get { list, .. }
             | ExprKind::Count { list, .. }
+            | ExprKind::First { list, .. }
             | ExprKind::Average { list, .. }
             | ExprKind::Sorted { list, .. } => list.collect_names(names),
             ExprKind::Bearer { request, .. } => request.collect_names(names),
@@ -1271,6 +1278,7 @@ impl fmt::Display for Expr {
                 list, condition, ..
             } => write!(f, "{list} where {condition}"),
             ExprKind::Count { list, .. } => write!(f, "count of {list}"),
+            ExprKind::First { list, .. } => write!(f, "first of {list}"),
             ExprKind::Bearer { request, .. } => write!(f, "bearer of {request}"),
             ExprKind::Average { field, list, .. } => write!(f, "average {field} of {list}"),
             ExprKind::Sorted {
@@ -4100,6 +4108,32 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// `first of orders where id == 7`: the first item, or missing.
+    fn first_expr(&mut self) -> Result<Expr, Diagnostic> {
+        let keyword = self.advance().clone();
+        let of_token = self.advance().clone();
+        if !starts_value(&self.peek().kind) {
+            return Err(Diagnostic::new(
+                of_token.span(),
+                format!(
+                    "first of needs the list after it, but found {}.\n\
+                     first of orders where id == 7 is the first order whose id is 7.",
+                    describe(&self.peek().kind)
+                ),
+            )
+            .suggest("first of orders where id == 7"));
+        }
+        let list = self.unary()?;
+        let list = self.filters(list)?;
+        Ok(Expr {
+            span: cover(keyword.span(), list.span),
+            kind: ExprKind::First {
+                of_span: of_token.span(),
+                list: Box::new(list),
+            },
+        })
+    }
+
     /// `bearer of request`: the token after Authorization: Bearer, or missing.
     fn bearer_expr(&mut self) -> Result<Expr, Diagnostic> {
         let keyword = self.advance().clone();
@@ -4680,6 +4714,11 @@ impl<'a> Parser<'a> {
                 if name == "count" && self.peek_at(1).kind == TokenKind::Of =>
             {
                 return self.count_expr();
+            }
+            TokenKind::Identifier(name)
+                if name == "first" && self.peek_at(1).kind == TokenKind::Of =>
+            {
+                return self.first_expr();
             }
             TokenKind::Identifier(name)
                 if name == "bearer" && self.peek_at(1).kind == TokenKind::Of =>
@@ -6285,6 +6324,7 @@ fn contains_record_expr(expr: &Expr) -> bool {
         ExprKind::Sum { list, .. }
         | ExprKind::Get { list, .. }
         | ExprKind::Count { list, .. }
+        | ExprKind::First { list, .. }
         | ExprKind::Average { list, .. }
         | ExprKind::Sorted { list, .. } => contains_record_expr(list),
         ExprKind::Bearer { request, .. } => contains_record_expr(request),

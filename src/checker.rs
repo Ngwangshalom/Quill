@@ -3633,6 +3633,7 @@ impl<'a> Checker<'a> {
                 source,
             } => self.gather_kind(field, *field_span, nested, *nested_span, source, context),
             ExprKind::Count { list, .. } => self.count_kind(list, context),
+            ExprKind::First { list, .. } => self.first_kind(list, context),
             ExprKind::Bearer {
                 request, word_span, ..
             } => self.bearer_kind(request, *word_span, context),
@@ -4293,6 +4294,26 @@ impl<'a> Checker<'a> {
                         "{list} is {}, and count of counts the items in a list.\n\
                          count of roster is how many records roster has.",
                         other.name()
+                    ),
+                ));
+                Kind::Unknown
+            }
+        }
+    }
+
+    /// `first of orders`: a maybe of the list's item.
+    fn first_kind(&mut self, list: &Expr, context: &Context) -> Kind {
+        let kind = self.infer(list, context);
+        match kind {
+            Kind::List(item) => Kind::Maybe(item),
+            Kind::Unknown => Kind::Unknown,
+            other => {
+                self.problems.push(Diagnostic::new(
+                    list.span,
+                    format!(
+                        "{list} is {}, and first of takes the first item of a list.\n\
+                         first of orders where id == 7 is the first order whose id is 7.",
+                        other.with_article()
                     ),
                 ));
                 Kind::Unknown
@@ -5613,6 +5634,10 @@ fn replace(expr: &Expr, span: Span, with: &Expr) -> Expr {
             word_span: *word_span,
         },
         ExprKind::Count { of_span, list } => ExprKind::Count {
+            of_span: *of_span,
+            list: swap(list),
+        },
+        ExprKind::First { of_span, list } => ExprKind::First {
             of_span: *of_span,
             list: swap(list),
         },
@@ -6982,5 +7007,21 @@ say count
             .message
             .starts_with("with changes fields of a record, but n is a Number."));
         assert!(problems(&format!("{start}b = a with x = 2, y = \"c\"\nsay b.x")).is_empty());
+    }
+
+    #[test]
+    fn first_of_is_a_maybe_of_a_list() {
+        let found = problem("n = 3\nsay first of n");
+        assert!(found
+            .message
+            .starts_with("n is a Number, and first of takes the first item of a list."));
+        let found = problem("xs = list 1\nsay first of xs");
+        assert!(found
+            .message
+            .starts_with("say would hide that this might be missing."));
+        assert!(
+            problems("xs = list 1\nwhen first of xs\n  found x -> say x\n  missing -> say 0")
+                .is_empty()
+        );
     }
 }

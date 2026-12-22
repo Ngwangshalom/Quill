@@ -48,7 +48,7 @@ contexts:
       scope: keyword.other.text.quill
     - match: '\b(get|sum|with)\b'
       scope: keyword.other.ask.quill
-    - match: '\bcount\b(?=\s+of\b)'
+    - match: '\b(?:count|first)\b(?=\s+of\b)'
       scope: keyword.other.ask.quill
     - match: '\bbearer\b(?=\s+of\b)'
       scope: keyword.other.ask.quill

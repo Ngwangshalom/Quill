@@ -242,7 +242,7 @@ On a dark editor:
 | `check` | `#F0A0B4` rose | a test |
 | `and`, `or`, `not` | `#5EC4C0` teal | words that join a question |
 | `for` and `in` | `#C6D86A` yellow-green | a loop |
-| `get`, `sum`, `with`, `count`, `average`, `sorted`, and `bearer` before `of` | `#6EC1D6` sea | asking for data, the Bearer token on a request, and a copy `with` changes |
+| `get`, `sum`, `with`, `count`, `first`, `average`, `sorted`, and `bearer` before `of` | `#6EC1D6` sea | asking for data, the Bearer token on a request, and a copy `with` changes |
 | `trim`, `uppercase`, `lowercase`, `length`, `contains`, `starts with`, `ends with`, `join`, `replace` | `#949CF5` ink | working with text |
 | `list` | `#D4896A` clay | values in order |
 | `record` | `#A8C5A0` sage | named fields |

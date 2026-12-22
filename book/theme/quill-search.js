@@ -21,6 +21,7 @@
         "sum": "asking.html#the-total",
         "with": "asking.html#records-inside-other-records",
         "count": "asking.html#how-many-count",
+        "first": "asking.html#finding-one-first-of",
         "average": "asking.html#the-average",
         "sorted": "asking.html#in-order-sorted-by",
         "trim": "text.html#tidying-text",

@@ -52,7 +52,7 @@
 (defface quill-ask
   '((((background light)) :foreground "#15556A")
     (t :foreground "#6EC1D6"))
-  "get, sum, with, count, average, and sorted: asking for data." :group 'quill)
+  "get, sum, with, count, first, average, and sorted: asking for data." :group 'quill)
 (defface quill-text
   '((((background light)) :foreground "#3A44A0")
     (t :foreground "#949CF5"))
@@ -133,7 +133,7 @@
     ("[A-Za-z0-9_\")][ \t]+\\(contains\\)[ \t]+[^ \t\n=]" 1 'quill-text)
     ("\\b\\(\\(?:starts\\|ends\\)[ \t]+with\\)\\b" 1 'quill-text)
     ("\\b\\(get\\|sum\\|with\\)\\b" . 'quill-ask)
-    ("\\b\\(count\\)[ \t]+of\\b" 1 'quill-ask)
+    ("\\b\\(count\\|first\\)[ \t]+of\\b" 1 'quill-ask)
     ("\\b\\(bearer\\)[ \t]+of\\b" 1 'quill-ask)
     ("\\b\\(average\\)[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]+of\\b" 1 'quill-ask)
     ("\\b\\(sorted\\)[ \t]+by\\b" 1 'quill-ask)

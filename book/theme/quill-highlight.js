@@ -63,7 +63,7 @@
             word("text", /\bcontains\b(?=[ \t]+[^\s=])/),
             word("text", /\b(?:starts|ends)[ \t]+with\b/),
             word("ask", /\b(?:get|sum|with)\b/),
-            word("ask", /\bcount\b(?=\s+of\b)/),
+            word("ask", /\b(?:count|first)\b(?=\s+of\b)/),
             word("ask", /\bbearer\b(?=\s+of\b)/),
             word("ask", /\baverage\b(?=\s+[A-Za-z_][A-Za-z0-9_]*\s+of\b)/),
             word("ask", /\bsorted\b(?=\s+by\b)/),

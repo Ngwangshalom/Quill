@@ -349,6 +349,15 @@ fn execute(
                 };
                 stack.push(Value::Number(Decimal::from_int(items.len() as i128)));
             }
+            Op::First => {
+                let Value::List(items) = pop(&mut stack, span)? else {
+                    return Err(internal(span, "the first of something that isn't a list"));
+                };
+                stack.push(match items.into_iter().next() {
+                    Some(item) => Value::Found(Box::new(item)),
+                    None => Value::Missing,
+                });
+            }
             Op::Round { rule, to } => {
                 let places = match to {
                     RoundStop::Places => Some(pop_number(&mut stack, span)?),
@@ -2645,5 +2654,14 @@ guests is 900, but it has to be from 1 through 500\n"
 done = hall with guests = hall.guests + 30, note = found \"paid\"\n\
 say done.guests\nsay hall.guests\nsay done.venue\n";
         assert_eq!(run_source(source).unwrap(), "150\n120\nHall\n");
+    }
+
+    #[test]
+    fn first_of_finds_one_or_is_missing() {
+        let source = "a = record id = 1, name = \"Amina\"\nb = record id = 7, name = \"Omar\"\nall = list a, b\n\
+when first of all where id == 7\n  found s -> say s.name\n  missing -> say \"none\"\n\
+when first of all where id == 9\n  found s -> say s.name\n  missing -> say \"none\"\n\
+var first = 2\nsay first\n";
+        assert_eq!(run_source(source).unwrap(), "Omar\nnone\n2\n");
     }
 }

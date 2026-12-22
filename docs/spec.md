@@ -428,6 +428,7 @@ Amina, Omar, John
 - `get NAME with NESTED in SOURCE` gives the list `NAME`. Each record in that list has the field `NESTED`. `SOURCE` is one record, or a list of records that each hold `NAME`. A list of records is gathered into one list.
 - `LIST where CONDITION` gives the records of `LIST` whose `CONDITION` is true, in their order. Inside `CONDITION`, each field of the records is a name, and it hides a value of the same name; other values are read as usual. `CONDITION` must be true/false. When nothing matches, the result is an empty list. `where` may follow again: `students where score >= 50 where paid` keeps records for which both are true.
 - `where` binds after a whole value, so its condition takes in `and` and `or`: `students where score >= 50 and paid`. After `of`, a `where` applies to the list before `get` or `sum` reads it: `sum fee of roster where paid == false` adds the unpaid fees.
+- `first of LIST` is a maybe of the list's item kind (§8.8): `found` the item at position 1, or `missing` when the list is empty. `first of orders where id == 7` is the first record that matches; `first of roster sorted by highest fee` the highest. `LIST` that isn't a list is a mistake. `first` is a word only before `of`.
 - `count of LIST` is how many items `LIST` has, as a number. `LIST` is any list; one record, text, or a number is a mistake. `count of roster where paid == false` counts the records that match.
 - `average NAME of LIST` is the sum of `NAME` divided by how many records have it. `NAME` is a number or money in one currency, and a `missing` amount is left out of both. Money is rounded to its currency's smallest unit, half to even (§8.7); a number keeps up to 20 digits after the point, as division does (§4.1). One record gives that one amount. When no record has an amount, the program stops (§10.2).
 - `LIST sorted by NAME` gives the records of `LIST` in order of `NAME`, lowest first. `sorted by highest NAME` puts the highest first, and `sorted by lowest NAME` is the same as `sorted by NAME`. `NAME` is a number, money, or text. Numbers and money go from smallest to largest; text goes in alphabetical order, with capital and small letters compared together. Records with the same value keep their order. `NAME` that might be `missing`, a true/false field, or a list that is not records is a mistake. `sorted by` binds like `where`, and either may follow the other: `students where paid == false sorted by highest fee`.
@@ -1253,7 +1254,7 @@ comparison  = sum [ COMPARE sum | ( "contains" | "starts" "with" | "ends" "with"
 sum         = product { ( "+" | "-" ) product } ;
 product     = negative { ( "*" | "/" | "%" ) negative | "%" "of" negative } ;
 negative    = "-" negative | atom { "." NAME | "at" sum | UNIT | "in" atom } ;
-atom        = TEXT | NUMBER | "true" | "false" | NAME | call | "(" value ")" | list | record | typed | ask | total | count | average | text_tool | chance_tool | clock | when_value | money ;
+atom        = TEXT | NUMBER | "true" | "false" | NAME | call | "(" value ")" | list | record | typed | ask | total | count | first | average | text_tool | chance_tool | clock | when_value | money ;
 money       = "round" [ "up" | "down" | "half" "up" ] sum [ "to" ( "cents" | negative "places" ) ]
             | "split" sum ( "into" | "by" ) sum
             | "convert" sum "to" CURRENCY "at" negative ;
@@ -1268,6 +1269,7 @@ typed       = TYPE ( field { "," field } | NEWLINE INDENT field { field } DEDENT
 ask         = "get" NAME { "," NAME } "of" negative { shaping } | "get" NAME "with" NAME "in" negative ;
 total       = "sum" NAME "of" negative { shaping } ;
 count       = "count" "of" negative { shaping } ;
+first       = "first" "of" negative { shaping } ;
 average     = "average" NAME "of" negative { shaping } ;
 text_tool   = ( "trim" | "uppercase" | "lowercase" ) negative
             | "length" "of" negative

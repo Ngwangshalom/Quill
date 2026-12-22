@@ -590,6 +590,9 @@ impl Describer<'_> {
             ExprKind::GetWith { .. } => format!("records and the data embedded in them, {kind}"),
             ExprKind::Where { .. } => format!("the records whose condition is true, {kind}"),
             ExprKind::Count { .. } => format!("how many items the list has, {kind}"),
+            ExprKind::First { .. } => {
+                format!("the first item of the list, or missing when it has none, {kind}")
+            }
             ExprKind::Bearer { .. } => {
                 format!("the Bearer token on the request, or missing, {kind}")
             }

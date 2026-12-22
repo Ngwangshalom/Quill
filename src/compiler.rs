@@ -50,6 +50,8 @@ pub enum Op {
     Record(usize),
     /// Pop a list and push how many items it has.
     Length,
+    /// Pop a list and push its first item as found, or missing when it is empty.
+    First,
     /// Pop an item and a list, and push the list with the item added at the end.
     Append,
     /// Pop a number or money and push it rounded. `Places` pops the count of places first.
@@ -763,6 +765,10 @@ impl Compiler {
             ExprKind::Count { list, .. } => {
                 self.expression(list)?;
                 self.emit(Op::Length, span);
+            }
+            ExprKind::First { list, .. } => {
+                self.expression(list)?;
+                self.emit(Op::First, span);
             }
             ExprKind::Bearer { request, .. } => {
                 self.expression(request)?;

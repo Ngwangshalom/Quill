@@ -517,6 +517,49 @@ say "Top of the class: {top.name}"
 Top of the class: Amina
 ```
 
+## Finding one: first of
+
+`first of` takes the first item of a list. Put `where` after the list, and it finds the first record that matches:
+
+```quill
+amina = record id = 1, name = "Amina", paid = true
+omar = record id = 7, name = "Omar", paid = false
+students = list amina, omar
+
+when first of students where id == 7
+  found student -> say "Found {student.name}"
+  missing -> say "No student 7"
+
+when first of students where id == 9
+  found student -> say "Found {student.name}"
+  missing -> say "No student 9"
+```
+
+```output
+Found Omar
+No student 9
+```
+
+The list might have nothing that matches, so `first of` gives a [maybe](maybe.md): `when` opens it, with a case for `found` and one for `missing`. Quill won't let you forget the `missing` case, so a lookup that finds nothing can't surprise you later.
+
+`first of` works with `sorted by` too: `first of students sorted by highest score` is the top student.
+
+Using it without `when` is a mistake, because the answer might be missing:
+
+```quill,error
+students = list (record id = 1, name = "Amina")
+say first of students where id == 1
+```
+
+```output
+Problem on line 2 of example.quill:
+
+    say first of students where id == 1
+    ^^^
+say would hide that this might be missing.
+Open it with when, and handle found and missing. The value inside is a record with id, name.
+```
+
 ## When each row needs its own step
 
 `for` still walks every item. Use it when the work is different for each one: say the name, or decide that this booking is declined.
@@ -652,3 +695,4 @@ count of roster is how many records roster has.
 5. Give each record a `paid` field. `say sum fee of roster where paid == false` to see what is still owed.
 6. `say count of roster where paid == false` to see how many still owe, and `say average fee of roster` for the typical fee.
 7. `say get name of roster sorted by highest fee`. Then sort by `name` and read the order.
+8. Give each record an `id`, and find one with `when first of roster where id == 2`. Then look for an id that isn't there.
