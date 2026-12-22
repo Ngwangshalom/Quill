@@ -10,6 +10,7 @@ Small Quill projects, each in its own folder. Run them from the top of the repos
 | [draw](draw) | Chance tools: a seeded ticket draw with checks, and a live web draw with `random`, `pick from`, and `hash` | `quill run examples/draw/draw.quill` · `quill run examples/draw/server.quill` |
 | [places](places) | `bring math`: the kilometres between two map pins, with the haversine formula and checks | `quill run examples/places/distance.quill` |
 | [school](school) | A class report with no counters: `count of`, `average`, `sorted by` and `where`, with checks | `quill run examples/school/report.quill` |
+| [invoices](invoices) | Ledger, invoices and payments for a studio: choices for status and method, failures with reasons, exact VAT, discounts and late fees, transactions that guard against two payments at once, and a report built with `sum ... by`, `count ... by` and `first of` | `quill run examples/invoices/demo.quill` · `quill run examples/invoices/server.quill` |
 | [reviews](reviews) | A web service that reads JSON, asks a model to rate it with `ask ... as Rating`, and answers with JSON | `ANTHROPIC_API_KEY=... quill run examples/reviews/server.quill` |
 
 Test them all with `quill test examples`.

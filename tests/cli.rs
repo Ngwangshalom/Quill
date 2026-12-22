@@ -1244,12 +1244,17 @@ fn the_sample_programs_in_the_repository_still_work() {
         "examples/reviews/server.quill",
         "examples/school/report.quill",
         "examples/market/server.quill",
+        "examples/invoices/server.quill",
     ] {
         let output = quill(&["check", path]);
         assert!(output.status.success(), "{path}: {}", stderr(&output));
     }
     let output = quill(&["test", "examples/market/pricing.quill"]);
     assert!(output.status.success(), "{}", stderr(&output));
+    for path in ["examples/invoices/money.quill", "examples/invoices/demo.quill"] {
+        let output = quill(&["test", path]);
+        assert!(output.status.success(), "{path}: {}", stderr(&output));
+    }
 }
 
 const SHOP: &str = "bring db\npermit read \"data\"\npermit write \"data\"\n\n\

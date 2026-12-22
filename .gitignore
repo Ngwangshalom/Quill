@@ -8,3 +8,4 @@ CLAUDE.md
 
 # Files the examples write when they run
 /examples/*/reports/
+/examples/*/data/

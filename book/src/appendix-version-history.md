@@ -6,6 +6,8 @@ What changed in each version of Quill. The newest version is at the top.
 
 Changes that are finished but not yet in a release.
 
+- **A bigger example: [Ledger](https://github.com/Ngwangshalom/Quill/tree/main/examples/invoices).** Invoices and payments for a small studio: an invoice's status and a payment's method are choices, a payment on a draft or for more than is owed fails with the reason, VAT, discounts, late fees and installments are exact to the cent, a transaction keeps two payments that arrive at once from both being saved, and the report is built with `sum ... by`, `count ... by` and `first of`. `quill run examples/invoices/demo.quill` runs it without a server.
+
 ## v0.8.0 (22 December 2026)
 
 - **Failures with reasons.** `fail Declined "the amount is {amount}"` gives a failure a reason, and `on Declined why -> say why` reads it as text; `on Declined -> ...` without a name still works. `try` and `on Declined -> fail Declined` pass the reason on. A `fail` with no reason has its name as its reason. Quill's own failures carry reasons: `Invalid` says which field broke which rule (`guests is 900, but it has to be from 1 through 500`), `FileMissing` and `CantWrite` name the file, `NetworkDown` the host, `DatabaseFailed` the database's own words (`UNIQUE constraint failed: users.email`), and `ModelFailed` what the model's service said. A route can answer `on Invalid why -> respond 400, why`. See [Why it failed: reasons](failures.md#why-it-failed-reasons).

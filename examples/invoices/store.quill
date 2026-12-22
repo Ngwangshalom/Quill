@@ -1,0 +1,52 @@
+-- Reading Ledger's tables. The program that brings this file gives the
+-- permits for data/. Each function reads one thing and checks every row
+-- against its type, so a route never works with a row it doesn't understand.
+bring db
+bring types
+
+fn setup()
+  fails DatabaseFailed
+  transaction "data/ledger.db"
+    clients = change("data/ledger.db", "create table if not exists clients (id integer primary key, name text not null, email text not null unique, terms integer not null)")
+    invoices = change("data/ledger.db", "create table if not exists invoices (id integer primary key, client integer not null references clients (id), status text not null, issued text, due text, paid_on text, subtotal text not null, discount text not null, vat text not null, total text not null, version integer not null)")
+    lines = change("data/ledger.db", "create table if not exists lines (invoice integer not null references invoices (id), item text not null, quantity integer not null, price text not null, amount text not null)")
+    payments = change("data/ledger.db", "create table if not exists payments (invoice integer not null references invoices (id), seq integer not null, amount text not null, method text not null, received text not null, unique (invoice, seq))")
+  on DatabaseFailed -> fail DatabaseFailed
+
+--- The id the next row of a table gets.
+fn next_id(table: text) -> number
+  fails DatabaseFailed, Invalid
+  rows = when
+    table == "clients" -> try query("data/ledger.db", "select coalesce(max(id), 0) + 1 as id from clients") as list of Next
+    else -> try query("data/ledger.db", "select coalesce(max(id), 0) + 1 as id from invoices") as list of Next
+  return (rows at 1).id
+
+fn all_clients() -> list of Client
+  fails DatabaseFailed, Invalid
+  return try query("data/ledger.db", "select id, name, email, terms from clients order by id") as list of Client
+
+fn find_client(wanted: number) -> maybe Client
+  fails DatabaseFailed, Invalid
+  rows = try query("data/ledger.db", "select id, name, email, terms from clients where id = :id", record id = wanted) as list of Client
+  return first of rows
+
+fn all_invoices() -> list of Invoice
+  fails DatabaseFailed, Invalid
+  return try query("data/ledger.db", "select id, client, status, issued, due, paid_on, subtotal, discount, vat, total, version from invoices order by id") as list of Invoice
+
+fn find_invoice(wanted: number) -> maybe Invoice
+  fails DatabaseFailed, Invalid
+  rows = try query("data/ledger.db", "select id, client, status, issued, due, paid_on, subtotal, discount, vat, total, version from invoices where id = :id", record id = wanted) as list of Invoice
+  return first of rows
+
+fn lines_of(wanted: number) -> list of Line
+  fails DatabaseFailed, Invalid
+  return try query("data/ledger.db", "select invoice, item, quantity, price, amount from lines where invoice = :id", record id = wanted) as list of Line
+
+fn all_payments() -> list of Payment
+  fails DatabaseFailed, Invalid
+  return try query("data/ledger.db", "select invoice, seq, amount, method, received from payments order by received, invoice, seq") as list of Payment
+
+fn payments_of(wanted: number) -> list of Payment
+  fails DatabaseFailed, Invalid
+  return try query("data/ledger.db", "select invoice, seq, amount, method, received from payments where invoice = :id order by seq", record id = wanted) as list of Payment

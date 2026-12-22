@@ -1,0 +1,79 @@
+-- The money rules: line amounts, discounts, VAT, payments and late fees.
+-- Nothing here touches the database, so every rule is tested by its examples.
+bring types
+
+--- example: line_amount(3, 120 USD) == 360 USD
+--- example: line_amount(1, 0.10 USD) == 0.10 USD
+fn line_amount(quantity: number, price: USD) -> USD
+  return price * quantity
+
+--- A discount in whole percent, rounded to cents.
+--- example: discount_on(1000 USD, 10) == 100 USD
+--- example: discount_on(99.99 USD, 15) == 15 USD
+--- example: discount_on(250 USD, 0) == 0 USD
+fn discount_on(subtotal: USD, percent: number where 0..50) -> USD
+  return round (percent% of subtotal) to cents
+
+--- UAE VAT is 5%, on the amount after the discount.
+--- example: vat_on(900 USD) == 45 USD
+--- example: vat_on(19.99 USD) == 1 USD
+fn vat_on(amount: USD) -> USD
+  require amount >= 0 USD
+  return round (5% of amount) to cents
+
+--- Everything an invoice adds up to, from its lines.
+fn totals(lines: list of Line, percent: number where 0..50) -> Totals
+  ensure result.total == result.subtotal - result.discount + result.vat
+  subtotal = sum amount of lines
+  discount = discount_on(subtotal, percent)
+  vat = vat_on(subtotal - discount)
+  return Totals subtotal = subtotal, discount = discount, vat = vat, total = subtotal - discount + vat
+
+--- What an invoice's status becomes when a payment comes in. Only a sent
+--- invoice takes money, and never more than is still owed.
+fn after_payment(status: Status, owed: USD, amount: USD) -> Status
+  fails NotPayable, Overpaid
+  require amount > 0 USD
+  when status
+    draft -> fail NotPayable "invoice is still a draft; send it first"
+    paid -> fail NotPayable "invoice is already paid"
+    void -> fail NotPayable "invoice was voided"
+    sent -> when
+      amount > owed -> fail Overpaid "{amount} is more than the {owed} still owed"
+      amount == owed -> return Status.paid
+      else -> return Status.sent
+
+--- Days after the due date, and never below zero.
+--- example: days_late(date "2026-12-01", date "2026-12-22") == 21
+--- example: days_late(date "2026-12-30", date "2026-12-22") == 0
+fn days_late(due: date, day: date) -> number
+  late = days between due and day
+  return when
+    late > 0 -> late
+    else -> 0
+
+--- example: age_of(0) == Aging.on_time
+--- example: age_of(14) == Aging.on_time
+--- example: age_of(15) == Aging.late
+--- example: age_of(31) == Aging.very_late
+fn age_of(days: number) -> Aging
+  return when
+    days > 30 -> Aging.very_late
+    days > 14 -> Aging.late
+    else -> Aging.on_time
+
+--- Two weeks' grace, then 1.5% of what is owed, and 3% after 30 days.
+--- example: late_fee(1000 USD, 14) == 0 USD
+--- example: late_fee(1000 USD, 20) == 15 USD
+--- example: late_fee(1000 USD, 45) == 30 USD
+--- example: late_fee(333.33 USD, 20) == 5 USD
+fn late_fee(owed: USD, days: number) -> USD
+  when age_of(days)
+    on_time -> return 0 USD
+    late -> return round (1.5% of owed) to cents
+    very_late -> return round (3% of owed) to cents
+
+--- What is owed, shared into equal monthly parts that never lose a cent.
+--- example: installments(100 USD, 3) == list 33.34 USD, 33.33 USD, 33.33 USD
+fn installments(owed: USD, months: number where 1..12) -> list of USD
+  return split owed into months

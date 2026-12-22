@@ -1,0 +1,109 @@
+-- Run this file: quill run examples/invoices/demo.quill
+-- A studio's month in invoices, with no server and no database: three clients,
+-- five invoices, three payments, and the report the server's GET /report gives.
+-- Every number is checked at the bottom, so `quill test examples` keeps it true.
+bring types
+bring money
+bring ledger
+
+-- Reports are worked out as of this day, so the demo always says the same thing.
+day = date "2026-12-22"
+
+amina = Client id = 1, name = "Amina Studio", email = "hello@amina.studio", terms = 14
+kopsala = Client id = 2, name = "Kopsala Market", email = "accounts@kopsala.app", terms = 30
+harbour = Client id = 3, name = "Harbour Cafe", email = "owner@harbour.cafe", terms = 7
+clients = list amina, kopsala, harbour
+
+fn line(invoice: number, item: text, quantity: number, price: USD) -> Line
+  return Line invoice = invoice, item = item, quantity = quantity, price = price, amount = line_amount(quantity, price)
+
+--- A draft: the totals are known, but it has no dates yet.
+fn draft(id: number, client: Client, lines: list of Line, percent: number) -> Invoice
+  money = totals(lines, percent)
+  return Invoice id = id, client = client.id, status = Status.draft, issued = missing, due = missing, paid_on = missing, subtotal = money.subtotal, discount = money.discount, vat = money.vat, total = money.total, version = 0
+
+--- Sending gives the invoice its dates: due after the client's terms.
+fn send(bill: Invoice, client: Client, issued: date) -> Invoice
+  require bill.status == Status.draft
+  return bill with status = Status.sent, issued = found issued, due = found (issued + client.terms days)
+
+--- What a payment would do, in words. A refused payment says why.
+fn try_payment(bill: Invoice, payments: list of Payment, amount: USD) -> text
+  owed = owed_on(bill, payments)
+  status = after_payment(bill.status, owed, amount)
+    on NotPayable why -> return "Refused for invoice {bill.id}: {why}."
+    on Overpaid why -> return "Refused for invoice {bill.id}: {why}."
+  return "Invoice {bill.id} takes {amount} and becomes {status}."
+
+identity = list line(1, "Brand identity", 1, 2400 USD), line(1, "Logo revisions", 3, 150 USD)
+sprint = list line(2, "Market app sprint", 2, 3200 USD)
+menu = list line(3, "Menu design", 1, 480 USD), line(3, "Food photos", 12, 35 USD)
+care = list line(4, "Website care, December", 1, 300 USD)
+logo = list line(5, "Logo", 1, 500 USD)
+
+one = send(draft(1, amina, identity, 10), amina, date "2026-11-20")
+two = send(draft(2, kopsala, sprint, 0), kopsala, date "2026-12-01")
+three = send(draft(3, harbour, menu, 5), harbour, date "2026-11-02")
+four = draft(4, amina, care, 0)
+five = send(draft(5, kopsala, logo, 0), kopsala, date "2026-11-01") with status = Status.paid, paid_on = found date "2026-11-15", version = 1
+invoices = list one, two, three, four, five
+
+var payments = list (Payment invoice = 5, seq = 1, amount = 525 USD, method = Method.card, received = date "2026-11-15")
+add (Payment invoice = 1, seq = 1, amount = 1000 USD, method = Method.transfer, received = date "2026-12-10") to payments
+add (Payment invoice = 3, seq = 1, amount = 200 USD, method = Method.cash, received = date "2026-12-01") to payments
+
+say "Invoices"
+for bill in invoices
+  say "  #{bill.id} {name_of(clients, bill.client)}: {bill.total} ({bill.status})"
+
+say ""
+say "Payments"
+say try_payment(one, payments, 5000 USD)
+say try_payment(four, payments, 300 USD)
+say try_payment(five, payments, 10 USD)
+say try_payment(one, payments, 1693.25 USD)
+say try_payment(two, payments, 2000 USD)
+
+report = summary(clients, invoices, payments, day)
+
+say ""
+say "Report on {day}"
+say "  Invoiced:    {report.invoiced}"
+say "  Collected:   {report.collected}"
+say "  Outstanding: {report.outstanding}"
+say "  Late fees:   {report.late_fees}"
+say ""
+say "By status"
+for row in report.by_status
+  say "  {row.status}: {row.total}"
+say ""
+say "Owed by age"
+for row in report.by_age
+  say "  {row.age}: {row.owed}"
+say ""
+say "Owed by client"
+for row in report.by_client
+  say "  {row.name}: {row.owed} on {row.invoices} invoice(s)"
+say ""
+when report.largest
+  found item -> say "Largest open invoice: #{item.invoice}, {item.owed}, {item.days_late} days late, late fee {item.late_fee}"
+  missing -> say "Nothing is owed."
+say "Kopsala can pay #2 in three months: {installments(owed_on(two, payments), 3)}"
+say "Sent and not yet paid: {count of invoices where status == Status.sent and paid_on == missing}"
+say "Payments by method:"
+for row in sum amount of payments by method
+  say "  {row.method}: {row.amount}"
+
+-- The numbers above, checked.
+check one.total == 2693.25 USD
+check two.total == 6720 USD
+check three.total == 897.75 USD
+check four.total == 315 USD
+check report.invoiced == 10836 USD
+check report.collected == 1725 USD
+check report.outstanding == 9111 USD
+check report.late_fees == 46.33 USD
+check owed_on(one, payments) == 1693.25 USD
+check owed_on(three, payments) == 697.75 USD
+check sum owed of open_items(invoices, payments, day) == report.outstanding
+check count of report.by_client == 3

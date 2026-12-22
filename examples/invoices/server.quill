@@ -1,0 +1,219 @@
+-- Ledger: invoices and payments for a small studio, as a web service.
+--
+-- What it shows: choices for an invoice's status and a payment's method, money
+-- that is exact to the cent (discounts, 5% VAT, late fees, installments), failures
+-- that say why (a payment on a draft, more than is owed), transactions so an
+-- invoice and its lines, or a payment and the invoice it pays, are saved together
+-- or not at all, and a report built with sum ... by, count ... by and first of.
+--
+-- Run:   quill run examples/invoices/server.quill
+-- Try:
+--   curl -X POST localhost:8080/clients -d '{"name":"Amina Studio","email":"hello@amina.studio","terms":14}'
+--   curl -X POST localhost:8080/invoices -d '{"client":1,"discount":10,"lines":[{"item":"Brand identity","quantity":1,"price":"2400"},{"item":"Logo revisions","quantity":3,"price":"150"}]}'
+--   curl -X POST localhost:8080/invoices/1/send
+--   curl -X POST localhost:8080/invoices/1/payments -d '{"amount":"1000","method":"transfer"}'
+--   curl -X POST localhost:8080/invoices/1/payments -d '{"amount":"5000","method":"card"}'
+--   curl localhost:8080/invoices/1
+--   curl 'localhost:8080/invoices?status=sent'
+--   curl localhost:8080/report
+bring web
+bring db
+bring types
+bring money
+bring ledger
+bring store
+permit read "data"
+permit write "data"
+
+-- What GET /invoices/{id} answers: the invoice, its lines and payments, and
+-- what is still owed today with any late fee.
+type View
+  invoice: Invoice
+  client: text
+  lines: list of Line
+  payments: list of Payment
+  owed: USD
+  days_late: number
+  late_fee: USD
+
+type Paid
+  invoice: number
+  status: Status
+  owed: USD
+
+setup()
+  on DatabaseFailed why -> say "Ledger couldn't set up data/ledger.db: {why}"
+
+say "Ledger is open."
+
+route GET "/health"
+  respond 200, "ok"
+
+route GET "/clients"
+  clients = all_clients()
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid why -> respond 500, "A client row isn't what Ledger expects: {why}"
+  respond 200, clients
+
+route POST "/clients"
+  form = request.body as NewClient
+    on Invalid why -> respond 400, "Send a name, an email and terms from 0 to 90 days: {why}"
+  id = next_id("clients")
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid why -> respond 500, why
+  client = Client id = id, name = form.name, email = form.email, terms = form.terms
+  made = change("data/ledger.db", "insert into clients (id, name, email, terms) values (:id, :name, :email, :terms)", client)
+    on DatabaseFailed -> respond 409, "{form.email} already has an account, or another client was added at the same moment. Try again."
+  respond 201, client
+
+route GET "/invoices"
+  everything = all_invoices()
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid why -> respond 500, "An invoice row isn't what Ledger expects: {why}"
+  when query_param(request, "status")
+    found written ->
+      wanted = "\"{written}\"" as Status
+        on Invalid -> respond 400, "status is draft, sent, paid or void, like ?status=sent."
+      respond 200, everything where status == wanted
+    missing -> respond 200, everything
+
+route POST "/invoices"
+  form = request.body as NewInvoice
+    on Invalid why -> respond 400, "Send a client, a discount from 0 to 50, and lines with an item, a quantity and a price: {why}"
+  when
+    count of form.lines == 0 -> respond 400, "An invoice needs at least one line."
+  found_client = find_client(form.client)
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid why -> respond 500, why
+  when
+    found_client == missing -> respond 404, "There is no client {form.client}."
+  id = next_id("invoices")
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid why -> respond 500, why
+  var lines = list of Line
+  for asked in form.lines
+    add (Line invoice = id, item = asked.item, quantity = asked.quantity, price = asked.price, amount = line_amount(asked.quantity, asked.price)) to lines
+  money = totals(lines, form.discount)
+  bill = Invoice id = id, client = form.client, status = Status.draft, issued = missing, due = missing, paid_on = missing, subtotal = money.subtotal, discount = money.discount, vat = money.vat, total = money.total, version = 0
+  -- Inside a transaction a call can't create a value in a loop, so each insert
+  -- sets this one.
+  var inserted = 0
+  transaction "data/ledger.db"
+    made = change("data/ledger.db", "insert into invoices (id, client, status, issued, due, paid_on, subtotal, discount, vat, total, version) values (:id, :client, :status, :issued, :due, :paid_on, :subtotal, :discount, :vat, :total, :version)", bill)
+    for item in lines
+      set inserted = change("data/ledger.db", "insert into lines (invoice, item, quantity, price, amount) values (:invoice, :item, :quantity, :price, :amount)", item)
+  on DatabaseFailed -> respond 409, "Another invoice was made at the same moment. Nothing was saved; try again."
+  respond 201, bill
+
+route GET "/invoices/{id}"
+  number = id as number
+    on Invalid -> respond 400, "{id} isn't an invoice number."
+  found_bill = find_invoice(number)
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid why -> respond 500, why
+  when found_bill
+    found bill ->
+      lines = lines_of(number)
+        on DatabaseFailed -> respond 503, "Try again in a moment."
+        on Invalid why -> respond 500, why
+      payments = payments_of(number)
+        on DatabaseFailed -> respond 503, "Try again in a moment."
+        on Invalid why -> respond 500, why
+      clients = all_clients()
+        on DatabaseFailed -> respond 503, "Try again in a moment."
+        on Invalid why -> respond 500, why
+      item = open_item(bill, payments, today)
+      respond 200, View invoice = bill, client = name_of(clients, bill.client), lines = lines, payments = payments, owed = item.owed, days_late = item.days_late, late_fee = item.late_fee
+    missing -> respond 404, "There is no invoice {id}."
+
+route POST "/invoices/{id}/send"
+  number = id as number
+    on Invalid -> respond 400, "{id} isn't an invoice number."
+  found_bill = find_invoice(number)
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid why -> respond 500, why
+  when found_bill
+    found bill ->
+      when
+        bill.status != Status.draft -> respond 409, "Invoice {id} is {bill.status}; only a draft can be sent."
+      found_client = find_client(bill.client)
+        on DatabaseFailed -> respond 503, "Try again in a moment."
+        on Invalid why -> respond 500, why
+      when found_client
+        found client ->
+          sent = bill with status = Status.sent, issued = found today, due = found (today + client.terms days)
+          changed = change("data/ledger.db", "update invoices set status = :status, issued = :issued, due = :due where id = :id and status = 'draft'", sent)
+            on DatabaseFailed -> respond 503, "Try again in a moment."
+          when
+            changed == 0 -> respond 409, "Invoice {id} was changed just now. Look at it again."
+          respond 200, sent
+        missing -> respond 500, "Invoice {id} names client {bill.client}, who isn't there."
+    missing -> respond 404, "There is no invoice {id}."
+
+route POST "/invoices/{id}/payments"
+  number = id as number
+    on Invalid -> respond 400, "{id} isn't an invoice number."
+  form = request.body as NewPayment
+    on Invalid why -> respond 400, "Send an amount and a method (card, transfer or cash): {why}"
+  found_bill = find_invoice(number)
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid why -> respond 500, why
+  when found_bill
+    found bill ->
+      payments = payments_of(number)
+        on DatabaseFailed -> respond 503, "Try again in a moment."
+        on Invalid why -> respond 500, why
+      owed = owed_on(bill, payments)
+      status = after_payment(bill.status, owed, form.amount)
+        on NotPayable why -> respond 409, "Invoice {id} can't take a payment: {why}."
+        on Overpaid why -> respond 422, "Invoice {id} can't take that payment: {why}."
+      payment = Payment invoice = number, seq = next_seq(bill), amount = form.amount, method = form.method, received = today
+      var paid_on = bill.paid_on
+      when
+        status == Status.paid -> set paid_on = found today
+      after = bill with status = status, paid_on = paid_on, version = payment.seq
+      -- The payment's seq is unique for its invoice, so if two payments read
+      -- the same version, the second insert fails and its whole block is undone.
+      transaction "data/ledger.db"
+        noted = change("data/ledger.db", "insert into payments (invoice, seq, amount, method, received) values (:invoice, :seq, :amount, :method, :received)", payment)
+        kept = change("data/ledger.db", "update invoices set status = :status, paid_on = :paid_on, version = :version where id = :id", after)
+      on DatabaseFailed -> respond 409, "Invoice {id} took another payment just now. Nothing was taken; look at it again."
+      respond 201, Paid invoice = number, status = status, owed = owed - form.amount
+    missing -> respond 404, "There is no invoice {id}."
+
+route POST "/invoices/{id}/void"
+  number = id as number
+    on Invalid -> respond 400, "{id} isn't an invoice number."
+  found_bill = find_invoice(number)
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid why -> respond 500, why
+  when found_bill
+    found bill ->
+      payments = payments_of(number)
+        on DatabaseFailed -> respond 503, "Try again in a moment."
+        on Invalid why -> respond 500, why
+      when bill.status
+        paid, void -> respond 409, "Invoice {id} is {bill.status} and can't be voided."
+        draft, sent ->
+          when
+            count of payments > 0 -> respond 409, "Invoice {id} has payments; refund them before voiding it."
+          -- A payment raises the version, so one that came in just now stops the void.
+          voided = bill with status = Status.void
+          changed = change("data/ledger.db", "update invoices set status = :status where id = :id and version = :version", voided)
+            on DatabaseFailed -> respond 503, "Try again in a moment."
+          when
+            changed == 0 -> respond 409, "Invoice {id} was changed just now. Look at it again."
+          respond 200, voided
+    missing -> respond 404, "There is no invoice {id}."
+
+route GET "/report"
+  clients = all_clients()
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid why -> respond 500, why
+  invoices = all_invoices()
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid why -> respond 500, why
+  payments = all_payments()
+    on DatabaseFailed -> respond 503, "Try again in a moment."
+    on Invalid why -> respond 500, why
+  respond 200, summary(clients, invoices, payments, today)

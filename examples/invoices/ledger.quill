@@ -1,0 +1,54 @@
+-- Reports worked out from lists of invoices and payments. The server reads the
+-- lists from the database; demo.quill writes them by hand. Neither needs a loop
+-- with counters: sum, count, by, where and first of ask for the numbers.
+bring types
+bring money
+
+--- What is still owed on one invoice, after its payments.
+fn owed_on(bill: Invoice, payments: list of Payment) -> USD
+  ensure result >= 0 USD
+  paid = sum amount of payments where invoice == bill.id
+  return bill.total - paid
+
+--- The next payment's number on an invoice: one more than its version.
+fn next_seq(bill: Invoice) -> number
+  return bill.version + 1
+
+--- One sent invoice as an open item on `day`: what is owed, how late, and the fee.
+fn open_item(bill: Invoice, payments: list of Payment, day: date) -> Open
+  owed = owed_on(bill, payments)
+  var late = 0
+  when bill.due
+    found due -> set late = days_late(due, day)
+    missing -> set late = 0
+  return Open invoice = bill.id, client = bill.client, owed = owed, days_late = late, age = age_of(late), late_fee = late_fee(owed, late)
+
+--- Every sent invoice that still has money owing on `day`.
+fn open_items(invoices: list of Invoice, payments: list of Payment, day: date) -> list of Open
+  var items = list of Open
+  for bill in invoices where status == Status.sent
+    add open_item(bill, payments, day) to items
+  return items where owed > 0 USD
+
+--- The client's name, or a plain label when the client is gone.
+fn name_of(clients: list of Client, wanted: number) -> text
+  when first of clients where id == wanted
+    found client -> return client.name
+    missing -> return "client {wanted}"
+
+--- What one client owes, from the open items.
+fn client_row(clients: list of Client, open: list of Open, wanted: number) -> ClientOwed
+  mine = open where client == wanted
+  return ClientOwed name = name_of(clients, wanted), owed = sum owed of mine, invoices = count of mine
+
+--- What each client still owes, the largest first.
+fn owed_by_client(clients: list of Client, open: list of Open) -> list of ClientOwed
+  var rows = list of ClientOwed
+  for row in count of open by client
+    add client_row(clients, open, row.client) to rows
+  return rows sorted by highest owed
+
+fn summary(clients: list of Client, invoices: list of Invoice, payments: list of Payment, day: date) -> Summary
+  open = open_items(invoices, payments, day)
+  billed = invoices where status != Status.void and status != Status.draft
+  return Summary invoiced = sum total of billed, collected = sum amount of payments, outstanding = sum owed of open, late_fees = sum late_fee of open, by_status = sum total of invoices by status, count_by_status = count of invoices by status, by_age = sum owed of open by age, by_client = owed_by_client(clients, open), largest = first of open sorted by highest owed
