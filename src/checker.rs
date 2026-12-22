@@ -3636,10 +3636,18 @@ impl<'a> Checker<'a> {
             ExprKind::First { list, .. } => self.first_kind(list, context),
             ExprKind::Grouped {
                 amount,
+                average,
                 by,
                 by_span,
                 list,
-            } => self.group_kind(expr.span, amount.as_ref(), by, *by_span, list, context),
+            } => self.group_kind(
+                expr.span,
+                amount.as_ref(),
+                *average,
+                (by, *by_span),
+                list,
+                context,
+            ),
             ExprKind::Bearer {
                 request, word_span, ..
             } => self.bearer_kind(request, *word_span, context),
@@ -4313,13 +4321,14 @@ impl<'a> Checker<'a> {
         &mut self,
         span: Span,
         amount: Option<&(String, Span)>,
-        by: &str,
-        by_span: Span,
+        average: bool,
+        (by, by_span): (&str, Span),
         list: &Expr,
         context: &Context,
     ) -> Kind {
+        let word = if average { "average" } else { "sum" };
         let example = match amount {
-            Some((amount, _)) => format!("sum {amount} of orders by status"),
+            Some((amount, _)) => format!("{word} {amount} of orders by status"),
             None => "count of orders by status".to_string(),
         };
         let fields = match self.infer(list, context) {
@@ -4381,16 +4390,23 @@ impl<'a> Checker<'a> {
                 let kind = match kind {
                     Kind::Number => Kind::Number,
                     Kind::Money(code) => {
-                        self.sum_currencies.push((span, code.clone()));
+                        if !average {
+                            self.sum_currencies.push((span, code.clone()));
+                        }
                         Kind::Money(code)
                     }
                     Kind::Unknown => return Kind::Unknown,
                     other => {
+                        let does = if average {
+                            "average works out a typical amount"
+                        } else {
+                            "sum adds amounts"
+                        };
                         self.problems.push(Diagnostic::new(
                             *amount_span,
                             format!(
-                                "sum adds amounts, but {amount} is {}.\n\
-                                 Name a number or an amount of money: sum fee of orders by status.",
+                                "{does}, but {amount} is {}.\n\
+                                 Name a number or an amount of money: {word} fee of orders by status.",
                                 other.name()
                             ),
                         ));
@@ -5782,11 +5798,13 @@ fn replace(expr: &Expr, span: Span, with: &Expr) -> Expr {
         },
         ExprKind::Grouped {
             amount,
+            average,
             by,
             by_span,
             list,
         } => ExprKind::Grouped {
             amount: amount.clone(),
+            average: *average,
             by: by.clone(),
             by_span: *by_span,
             list: swap(list),
@@ -7195,6 +7213,14 @@ say count
         assert!(found
             .message
             .starts_with("This groups by fee and also gives the fee"));
+        let found = problem(&format!("{start}say average city of orders by fee"));
+        assert!(found
+            .message
+            .starts_with("average works out a typical amount, but city is Text."));
+        assert!(problems(&format!(
+            "{start}for row in average fee of orders by city\n  say row.fee"
+        ))
+        .is_empty());
         let found = problem("n = 3\nsay n == missing");
         assert!(found
             .message

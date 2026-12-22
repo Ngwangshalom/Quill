@@ -590,6 +590,9 @@ impl Describer<'_> {
             ExprKind::GetWith { .. } => format!("records and the data embedded in them, {kind}"),
             ExprKind::Where { .. } => format!("the records whose condition is true, {kind}"),
             ExprKind::Count { .. } => format!("how many items the list has, {kind}"),
+            ExprKind::Grouped { average: true, .. } => {
+                format!("one row for each group, with its average, {kind}")
+            }
             ExprKind::Grouped {
                 amount: Some(_), ..
             } => {

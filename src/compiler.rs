@@ -98,6 +98,9 @@ pub enum Op {
         by: usize,
         amount: Option<usize>,
         currency: Option<usize>,
+        /// For an average instead of a sum: the list as written, for the message when a
+        /// group has no amount.
+        average: Option<usize>,
     },
     /// Pop a record or a list of records and push the list named by `outer`, after checking
     /// that each record has `inner`. Both constants are field names as text.
@@ -779,8 +782,13 @@ impl Compiler {
                 self.emit(Op::First, span);
             }
             ExprKind::Grouped {
-                amount, by, list, ..
+                amount,
+                average,
+                by,
+                list,
+                ..
             } => {
+                let written = average.then(|| self.field_name(&list.to_string()));
                 self.expression(list)?;
                 let by = self.field_name(by);
                 let amount = amount.as_ref().map(|(name, _)| self.field_name(name));
@@ -795,6 +803,7 @@ impl Compiler {
                         by,
                         amount,
                         currency,
+                        average: written,
                     },
                     span,
                 );

@@ -478,7 +478,7 @@ Like `count`, `average` is a Quill word only when a field and `of` come after it
 
 ## For each group: by
 
-Put `by` and a field after `sum` or `count`, and you get one answer for each value of that field: the total fee for each status, or how many orders came from each city.
+Put `by` and a field after `sum`, `count` or `average`, and you get one answer for each value of that field: the total fee for each status, how many orders came from each city, or the typical fee in each city.
 
 ```quill
 type Status is one of pending, paid
@@ -502,7 +502,7 @@ Oslo: 1
 Lagos: 2
 ```
 
-Read it as: "the sum of the fee of the orders, by status." The answer is a list with one row for each status. Each row is a record with two fields: the status, and the total. The total keeps the name of the amount, so `sum fee` gives rows with `fee`. `count` gives rows with `count`. The rows come in the order their value first appears in the list. A record whose value is `missing` is left out, the way `sum` leaves out a missing amount.
+Read it as: "the sum of the fee of the orders, by status." The answer is a list with one row for each status. Each row is a record with two fields: the status, and the total. The total keeps the name of the amount, so `sum fee` gives rows with `fee`. `count` gives rows with `count`, and `average fee` rows with `fee`, the average of that group. The rows come in the order their value first appears in the list. A record whose value is `missing` is left out, the way `sum` leaves out a missing amount.
 
 You don't keep a running total for each group, and you don't need a record of totals to fill in by hand. `for` walks the rows, the same way it walks any list.
 
@@ -541,7 +541,7 @@ order is a record with city, fee, and by groups the records of a list by one of 
 count of orders by status gives one row for each status.
 ```
 
-`by` is a Quill word only after `sum … of` or `count of`, so it stays free as a name. Inside `split`, `by` still names the shares: `split sum fee of orders by list 70, 30` shares out the total.
+`by` is a Quill word only after `sum … of`, `count of`, `average … of` or `sorted`, so it stays free as a name. Inside `split`, `by` still names the shares: `split sum fee of orders by list 70, 30` shares out the total.
 
 ## In order: sorted by
 
@@ -778,4 +778,4 @@ count of roster is how many records roster has.
 6. `say count of roster where paid == false` to see how many still owe, and `say average fee of roster` for the typical fee.
 7. `say get name of roster sorted by highest fee`. Then sort by `name` and read the order.
 8. Give each record an `id`, and find one with `when first of roster where id == 2`. Then look for an id that isn't there.
-9. Give each record a `city`, and `say` each row of `count of roster by city`. Then try `sum fee of roster by city`.
+9. Give each record a `city`, and `say count of roster by city`. Then try `sum fee of roster by city` and `average fee of roster by city`.

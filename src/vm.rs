@@ -532,7 +532,12 @@ fn execute(
                 by,
                 amount,
                 currency,
+                average,
             } => {
+                let average = match average {
+                    Some(index) => Some(field_name(chunk, index, span)?),
+                    None => None,
+                };
                 let by = field_name(chunk, by, span)?;
                 let amount = match amount {
                     Some(index) => Some(field_name(chunk, index, span)?),
@@ -543,7 +548,15 @@ fn execute(
                     None => None,
                 };
                 let list = pop(&mut stack, span)?;
-                stack.push(group(list, &by, amount.as_deref(), code.as_deref(), span)?);
+                let measure = match (amount.as_deref(), average.as_deref()) {
+                    (Some(field), Some(written)) => Measure::Average { field, written },
+                    (Some(field), None) => Measure::Sum {
+                        field,
+                        currency: code.as_deref(),
+                    },
+                    (None, _) => Measure::Count,
+                };
+                stack.push(group(list, &by, measure, span)?);
             }
             Op::Gather { outer, inner } => {
                 let nested = field_name(chunk, inner, span)?;
@@ -1367,15 +1380,24 @@ fn sum_field(
     Ok(Value::Number(Decimal::ZERO))
 }
 
-/// One record for each value of `by`, in the order they first appear, with the group's sum
-/// of `amount`, or its `count` when there is no amount.
-fn group(
-    list: Value,
-    by: &str,
-    amount: Option<&str>,
-    currency: Option<&str>,
-    span: Span,
-) -> Result<Value, Diagnostic> {
+/// What each group of `by` gives.
+enum Measure<'a> {
+    Sum {
+        field: &'a str,
+        currency: Option<&'a str>,
+    },
+    Count,
+    /// `written` is the list as the program wrote it, for the message when a group has no
+    /// amount.
+    Average {
+        field: &'a str,
+        written: &'a str,
+    },
+}
+
+/// One record for each value of `by`, in the order they first appear, with the group's
+/// sum, `count`, or average. A record whose value is missing is left out.
+fn group(list: Value, by: &str, measure: Measure, span: Span) -> Result<Value, Diagnostic> {
     let Value::List(items) = list else {
         return Err(internal(span, "a group of something that isn't a list"));
     };
@@ -1391,11 +1413,38 @@ fn group(
     }
     let mut rows = Vec::with_capacity(groups.len());
     for (key, members) in groups {
-        let value = match amount {
-            Some(field) => sum_field(Value::List(members), field, currency, span)?,
-            None => Value::Number(Decimal::from_int(members.len() as i128)),
+        let (name, value) = match measure {
+            Measure::Sum { field, currency } => (
+                field,
+                sum_field(Value::List(members), field, currency, span)?,
+            ),
+            Measure::Count => (
+                "count",
+                Value::Number(Decimal::from_int(members.len() as i128)),
+            ),
+            Measure::Average { field, written } => {
+                let mut any = false;
+                for member in &members {
+                    any |= present(record_field(member, field, span)?).is_some();
+                }
+                if !any {
+                    return Err(Diagnostic::new(
+                        span,
+                        format!(
+                            "There is nothing to average for {by} {}: every {field} there is missing.\n\
+                             An average needs at least one. Keep only the records that have one: \
+                             average {field} of {written} where {field} != missing by {by}.",
+                            key.written()
+                        ),
+                    ));
+                }
+                (
+                    field,
+                    average_field(Value::List(members), field, written, span)?,
+                )
+            }
         };
-        let name = amount.unwrap_or("count").to_string();
+        let name = name.to_string();
         rows.push(Value::Record(vec![(by.to_string(), key), (name, value)]));
     }
     Ok(Value::List(rows))
@@ -2697,6 +2746,23 @@ e = \"\"\"\\{\"guests\": 900\\}\"\"\" as Booking\n  on Invalid why -> say why\n"
             "the amount is 0 USD\ntry: the amount is -1 USD\nagain: the amount is 0 USD\nDeclined\n\
 guests is 900, but it has to be from 1 through 500\n"
         );
+    }
+
+    #[test]
+    fn average_by_gives_each_group_its_average() {
+        let source = "a = record city = \"Oslo\", fee = 30 USD\nb = record city = \"Lagos\", fee = 100 USD\n\
+c = record city = \"Lagos\", fee = 51 USD\nall = list a, b, c\n\
+for row in average fee of all by city\n  say \"{row.city} {row.fee}\"\n";
+        assert_eq!(
+            run_source(source).unwrap(),
+            "Oslo 30 USD\nLagos 75.50 USD\n"
+        );
+        let source = "fn fee(n: number) -> maybe number\n  when\n    n == 0 -> return missing\n    else -> return found n\n\
+a = record city = \"Oslo\", fee = fee(0)\nall = list a\nsay average fee of all by city\n";
+        let problem = run_source(source).unwrap_err();
+        assert!(problem.message.starts_with(
+            "There is nothing to average for city \"Oslo\": every fee there is missing."
+        ));
     }
 
     #[test]

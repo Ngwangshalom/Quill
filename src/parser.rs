@@ -783,8 +783,10 @@ pub enum ExprKind {
     /// value of `by`, in the order they first appear, with that value and the group's sum
     /// (named like the amount) or count (named `count`). `by` is a word only here.
     Grouped {
-        /// The amount added up, or `None` for a count.
+        /// The amount added up or averaged, or `None` for a count.
         amount: Option<(String, Span)>,
+        /// `true` for `average AMOUNT of LIST by NAME`.
+        average: bool,
         by: String,
         by_span: Span,
         list: Box<Expr>,
@@ -1292,10 +1294,14 @@ impl fmt::Display for Expr {
             ExprKind::First { list, .. } => write!(f, "first of {list}"),
             ExprKind::Grouped {
                 amount: Some((amount, _)),
+                average,
                 by,
                 list,
                 ..
-            } => write!(f, "sum {amount} of {list} by {by}"),
+            } => {
+                let word = if *average { "average" } else { "sum" };
+                write!(f, "{word} {amount} of {list} by {by}")
+            }
             ExprKind::Grouped { by, list, .. } => write!(f, "count of {list} by {by}"),
             ExprKind::Bearer { request, .. } => write!(f, "bearer of {request}"),
             ExprKind::Average { field, list, .. } => write!(f, "average {field} of {list}"),
@@ -4125,6 +4131,7 @@ impl<'a> Parser<'a> {
                 span: cover(keyword.span(), by_span),
                 kind: ExprKind::Grouped {
                     amount: None,
+                    average: false,
                     by,
                     by_span,
                     list: Box::new(list),
@@ -4450,6 +4457,19 @@ impl<'a> Parser<'a> {
         }
         let list = self.unary()?;
         let list = self.filters(list)?;
+        let example = format!("average {field} of orders by status");
+        if let Some((by, by_span)) = self.group_by(&example)? {
+            return Ok(Expr {
+                span: cover(keyword.span(), by_span),
+                kind: ExprKind::Grouped {
+                    amount: Some((field, field_token.span())),
+                    average: true,
+                    by,
+                    by_span,
+                    list: Box::new(list),
+                },
+            });
+        }
         Ok(Expr {
             span: cover(keyword.span(), list.span),
             kind: ExprKind::Average {
@@ -4971,6 +4991,7 @@ impl<'a> Parser<'a> {
                             span: cover(keyword.span(), by_span),
                             kind: ExprKind::Grouped {
                                 amount: Some((field, field_token.span())),
+                                average: false,
                                 by,
                                 by_span,
                                 list: Box::new(list),
