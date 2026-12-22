@@ -590,6 +590,12 @@ impl Describer<'_> {
             ExprKind::GetWith { .. } => format!("records and the data embedded in them, {kind}"),
             ExprKind::Where { .. } => format!("the records whose condition is true, {kind}"),
             ExprKind::Count { .. } => format!("how many items the list has, {kind}"),
+            ExprKind::Grouped {
+                amount: Some(_), ..
+            } => {
+                format!("one row for each group, with its sum, {kind}")
+            }
+            ExprKind::Grouped { .. } => format!("one row for each group, with its count, {kind}"),
             ExprKind::First { .. } => {
                 format!("the first item of the list, or missing when it has none, {kind}")
             }

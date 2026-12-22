@@ -87,9 +87,12 @@ where keeps the records that match. Inside it, a field is read by its name:
   say sum fee of roster where paid == false
 
 count of says how many, average gives the typical amount, and sorted by puts
-the records in order. sorted by highest fee puts the highest first:
+the records in order. sorted by highest fee puts the highest first. by gives
+one row for each group, with its total or count:
 
   say count of roster where paid == false
+  for row in sum fee of roster by city
+    say \"{row.city}: {row.fee}\"
   when first of roster where name == \"Amina\"
     found act -> say act.fee
     missing -> say \"no act called Amina\"

@@ -532,6 +532,23 @@ fn execute(
                 let list = pop(&mut stack, span)?;
                 stack.push(sum_field(list, &field, code.as_deref(), span)?);
             }
+            Op::Group {
+                by,
+                amount,
+                currency,
+            } => {
+                let by = field_name(chunk, by, span)?;
+                let amount = match amount {
+                    Some(index) => Some(field_name(chunk, index, span)?),
+                    None => None,
+                };
+                let code = match currency {
+                    Some(index) => Some(field_name(chunk, index, span)?),
+                    None => None,
+                };
+                let list = pop(&mut stack, span)?;
+                stack.push(group(list, &by, amount.as_deref(), code.as_deref(), span)?);
+            }
             Op::Gather { outer, inner } => {
                 let nested = field_name(chunk, inner, span)?;
                 let field = field_name(chunk, outer, span)?;
@@ -1348,6 +1365,38 @@ fn sum_field(
         });
     }
     Ok(Value::Number(Decimal::ZERO))
+}
+
+/// One record for each value of `by`, in the order they first appear, with the group's sum
+/// of `amount`, or its `count` when there is no amount.
+fn group(
+    list: Value,
+    by: &str,
+    amount: Option<&str>,
+    currency: Option<&str>,
+    span: Span,
+) -> Result<Value, Diagnostic> {
+    let Value::List(items) = list else {
+        return Err(internal(span, "a group of something that isn't a list"));
+    };
+    let mut groups: Vec<(Value, Vec<Value>)> = Vec::new();
+    for item in items {
+        let key = record_field(&item, by, span)?;
+        match groups.iter_mut().find(|(seen, _)| *seen == key) {
+            Some((_, members)) => members.push(item),
+            None => groups.push((key, vec![item])),
+        }
+    }
+    let mut rows = Vec::with_capacity(groups.len());
+    for (key, members) in groups {
+        let value = match amount {
+            Some(field) => sum_field(Value::List(members), field, currency, span)?,
+            None => Value::Number(Decimal::from_int(members.len() as i128)),
+        };
+        let name = amount.unwrap_or("count").to_string();
+        rows.push(Value::Record(vec![(by.to_string(), key), (name, value)]));
+    }
+    Ok(Value::List(rows))
 }
 
 /// The sum of the field, divided by how many records have it. A missing amount is left out.
@@ -2663,5 +2712,20 @@ when first of all where id == 7\n  found s -> say s.name\n  missing -> say \"non
 when first of all where id == 9\n  found s -> say s.name\n  missing -> say \"none\"\n\
 var first = 2\nsay first\n";
         assert_eq!(run_source(source).unwrap(), "Omar\nnone\n2\n");
+    }
+
+    #[test]
+    fn by_gives_one_row_for_each_group_in_order() {
+        let source = "a = record city = \"Oslo\", fee = 300 USD\n\
+b = record city = \"Lagos\", fee = 120 USD\nc = record city = \"Oslo\", fee = 80 USD\n\
+orders = list a, b, c\n\
+for row in sum fee of orders by city\n  say \"{row.city} {row.fee}\"\n\
+for row in count of orders where fee > 100 USD by city\n  say \"{row.city} {row.count}\"\n\
+none = orders where fee > 999 USD\nsay count of (sum fee of none by city)\n\
+say split sum fee of orders by list 1, 1\n";
+        assert_eq!(
+            run_source(source).unwrap(),
+            "Oslo 380 USD\nLagos 120 USD\nOslo 1\nLagos 1\n0\n250 USD, 250 USD\n"
+        );
     }
 }

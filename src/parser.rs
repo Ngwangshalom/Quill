@@ -779,6 +779,16 @@ pub enum ExprKind {
         of_span: Span,
         list: Box<Expr>,
     },
+    /// `sum fee of orders by status`, or `count of orders by status`: one record for each
+    /// value of `by`, in the order they first appear, with that value and the group's sum
+    /// (named like the amount) or count (named `count`). `by` is a word only here.
+    Grouped {
+        /// The amount added up, or `None` for a count.
+        amount: Option<(String, Span)>,
+        by: String,
+        by_span: Span,
+        list: Box<Expr>,
+    },
     /// `first of orders where id == 7`: a maybe, the first item, or missing when the list
     /// is empty. `first` is a word only before `of`.
     First {
@@ -1053,6 +1063,7 @@ impl Expr {
             | ExprKind::Get { list, .. }
             | ExprKind::Count { list, .. }
             | ExprKind::First { list, .. }
+            | ExprKind::Grouped { list, .. }
             | ExprKind::Average { list, .. }
             | ExprKind::Sorted { list, .. } => list.collect_names(names),
             ExprKind::Bearer { request, .. } => request.collect_names(names),
@@ -1279,6 +1290,13 @@ impl fmt::Display for Expr {
             } => write!(f, "{list} where {condition}"),
             ExprKind::Count { list, .. } => write!(f, "count of {list}"),
             ExprKind::First { list, .. } => write!(f, "first of {list}"),
+            ExprKind::Grouped {
+                amount: Some((amount, _)),
+                by,
+                list,
+                ..
+            } => write!(f, "sum {amount} of {list} by {by}"),
+            ExprKind::Grouped { by, list, .. } => write!(f, "count of {list} by {by}"),
             ExprKind::Bearer { request, .. } => write!(f, "bearer of {request}"),
             ExprKind::Average { field, list, .. } => write!(f, "average {field} of {list}"),
             ExprKind::Sorted {
@@ -1477,6 +1495,7 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         asking: false,
         in_route: false,
         no_zone: false,
+        splitting: false,
     };
     loop {
         match parser.peek().kind {
@@ -1527,6 +1546,8 @@ struct Parser<'a> {
     /// `true` while reading the new text of `replace ... with NEW in TEXT`, so its
     /// `in` belongs to the `replace`, not to a time zone.
     no_zone: bool,
+    /// `true` while reading the amount of `split`, so its `by` belongs to the `split`.
+    splitting: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -4099,6 +4120,17 @@ impl<'a> Parser<'a> {
         }
         let list = self.unary()?;
         let list = self.filters(list)?;
+        if let Some((by, by_span)) = self.group_by("count of orders by status")? {
+            return Ok(Expr {
+                span: cover(keyword.span(), by_span),
+                kind: ExprKind::Grouped {
+                    amount: None,
+                    by,
+                    by_span,
+                    list: Box::new(list),
+                },
+            });
+        }
         Ok(Expr {
             span: cover(keyword.span(), list.span),
             kind: ExprKind::Count {
@@ -4106,6 +4138,29 @@ impl<'a> Parser<'a> {
                 list: Box::new(list),
             },
         })
+    }
+
+    /// `by status` after `sum fee of orders` or `count of orders`: the field to group by.
+    /// Inside the amount of `split`, `by` belongs to the `split`.
+    fn group_by(&mut self, example: &str) -> Result<Option<(String, Span)>, Diagnostic> {
+        if self.splitting || !is_word(self.peek(), "by") {
+            return Ok(None);
+        }
+        let by = self.advance().clone();
+        let field_token = self.peek().clone();
+        let TokenKind::Identifier(field) = field_token.kind.clone() else {
+            return Err(Diagnostic::new(
+                by.span(),
+                format!(
+                    "by needs the field to group by, but found {}.\n\
+                     {example} gives one row for each status.",
+                    describe(&field_token.kind)
+                ),
+            )
+            .suggest(example));
+        };
+        self.advance();
+        Ok(Some((field, field_token.span())))
     }
 
     /// `first of orders where id == 7`: the first item, or missing.
@@ -4909,6 +4964,20 @@ impl<'a> Parser<'a> {
                 }
                 let list = self.unary()?;
                 let list = self.filters(list)?;
+                if summing {
+                    let example = format!("sum {field} of orders by status");
+                    if let Some((by, by_span)) = self.group_by(&example)? {
+                        return Ok(Expr {
+                            span: cover(keyword.span(), by_span),
+                            kind: ExprKind::Grouped {
+                                amount: Some((field, field_token.span())),
+                                by,
+                                by_span,
+                                list: Box::new(list),
+                            },
+                        });
+                    }
+                }
                 let kind = if summing {
                     ExprKind::Sum {
                         field,
@@ -5138,7 +5207,11 @@ impl<'a> Parser<'a> {
             )
             .suggest(example));
         }
-        let amount = self.sum()?;
+        let saved = self.splitting;
+        self.splitting = true;
+        let amount = self.sum();
+        self.splitting = saved;
+        let amount = amount?;
         let by_shares = if is_word(self.peek(), "into") {
             false
         } else if is_word(self.peek(), "by") {
@@ -6140,6 +6213,7 @@ fn template(pieces: &[Piece]) -> Result<Vec<Part>, Diagnostic> {
                     asking: false,
                     in_route: false,
                     no_zone: false,
+                    splitting: false,
                 };
                 let value = parser.expression()?;
                 let next = parser.peek();
@@ -6325,6 +6399,7 @@ fn contains_record_expr(expr: &Expr) -> bool {
         | ExprKind::Get { list, .. }
         | ExprKind::Count { list, .. }
         | ExprKind::First { list, .. }
+        | ExprKind::Grouped { list, .. }
         | ExprKind::Average { list, .. }
         | ExprKind::Sorted { list, .. } => contains_record_expr(list),
         ExprKind::Bearer { request, .. } => contains_record_expr(request),

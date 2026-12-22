@@ -1,6 +1,6 @@
 # Asking for data
 
-A large program, such as a bank, often wants one field from many records, the total of those amounts, how many records there are, their average, or the records in order. `get`, `sum`, `count`, `average`, and `sorted by` ask for that data in one line. `for` is still there when each record needs its own step. One record stays a record. A list wraps several records, and a record wraps a list when one thing owns many items. [When a value wraps another](groups.md#when-a-value-wraps-another) shows each case.
+A large program, such as a bank, often wants one field from many records, the total of those amounts, how many records there are, their average, the total for each group, or the records in order. `get`, `sum`, `count`, `average`, `by`, and `sorted by` ask for that data in one line. `for` is still there when each record needs its own step. One record stays a record. A list wraps several records, and a record wraps a list when one thing owns many items. [When a value wraps another](groups.md#when-a-value-wraps-another) shows each case.
 
 `get` and `sum` are the usual choice for reading and totaling. You name the field. Quill walks the list. A missing amount is left out. `for` is the choice when this row is confirmed and the next row is declined, because each row does different work.
 
@@ -461,6 +461,73 @@ No one scored above 90.
 
 Like `count`, `average` is a Quill word only when a field and `of` come after it. `fn average(total: number, many: number)` is still a function you can write.
 
+## For each group: by
+
+Put `by` and a field after `sum` or `count`, and you get one answer for each value of that field: the total fee for each status, or how many orders came from each city.
+
+```quill
+type Status is one of pending, paid
+
+a = record id = 1, status = Status.paid, fee = 300 USD, city = "Oslo"
+b = record id = 2, status = Status.pending, fee = 120 USD, city = "Lagos"
+c = record id = 3, status = Status.paid, fee = 80 USD, city = "Lagos"
+orders = list a, b, c
+
+for row in sum fee of orders by status
+  say "{row.status}: {row.fee}"
+
+for row in count of orders by city
+  say "{row.city}: {row.count}"
+```
+
+```output
+paid: 380 USD
+pending: 120 USD
+Oslo: 1
+Lagos: 2
+```
+
+Read it as: "the sum of the fee of the orders, by status." The answer is a list with one row for each status. Each row is a record with two fields: the status, and the total. The total keeps the name of the amount, so `sum fee` gives rows with `fee`. `count` gives rows with `count`. The rows come in the order their value first appears in the list.
+
+You don't keep a running total for each group, and you don't need a record of totals to fill in by hand. `for` walks the rows, the same way it walks any list.
+
+`where` and `sorted by` go right after the list, before `by`, so you can group only some records:
+
+```quill
+a = record city = "Oslo", fee = 300 USD
+b = record city = "Lagos", fee = 120 USD
+c = record city = "Lagos", fee = 80 USD
+orders = list a, b, c
+
+for row in sum fee of orders where fee > 100 USD by city
+  say "{row.city}: {row.fee}"
+```
+
+```output
+Oslo: 300 USD
+Lagos: 120 USD
+```
+
+The rows are a list, so you can give them a name and ask them for more: `totals = sum fee of orders by city`, then `say get city of totals sorted by highest fee` lists the cities from the biggest total down.
+
+`by` groups the records of a list. One record has nothing to group:
+
+```quill,error
+order = record city = "Oslo", fee = 300 USD
+say count of order by city
+```
+
+```output
+Problem on line 2 of example.quill:
+
+    say count of order by city
+                 ^^^^^
+order is a record with city, fee, and by groups the records of a list by one of their fields.
+count of orders by status gives one row for each status.
+```
+
+`by` is a Quill word only after `sum … of` or `count of`, so it stays free as a name. Inside `split`, `by` still names the shares: `split sum fee of orders by list 70, 30` shares out the total.
+
 ## In order: sorted by
 
 `sorted by` puts the records of a list in order of one field. The lowest comes first:
@@ -696,3 +763,4 @@ count of roster is how many records roster has.
 6. `say count of roster where paid == false` to see how many still owe, and `say average fee of roster` for the typical fee.
 7. `say get name of roster sorted by highest fee`. Then sort by `name` and read the order.
 8. Give each record an `id`, and find one with `when first of roster where id == 2`. Then look for an id that isn't there.
+9. Give each record a `city`, and `say` each row of `count of roster by city`. Then try `sum fee of roster by city`.

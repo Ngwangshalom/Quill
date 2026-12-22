@@ -24,6 +24,7 @@
         "first": "asking.html#finding-one-first-of",
         "average": "asking.html#the-average",
         "sorted": "asking.html#in-order-sorted-by",
+        "by": "asking.html#for-each-group-by",
         "trim": "text.html#tidying-text",
         "uppercase": "text.html#tidying-text",
         "lowercase": "text.html#tidying-text",

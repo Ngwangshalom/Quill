@@ -3634,6 +3634,12 @@ impl<'a> Checker<'a> {
             } => self.gather_kind(field, *field_span, nested, *nested_span, source, context),
             ExprKind::Count { list, .. } => self.count_kind(list, context),
             ExprKind::First { list, .. } => self.first_kind(list, context),
+            ExprKind::Grouped {
+                amount,
+                by,
+                by_span,
+                list,
+            } => self.group_kind(expr.span, amount.as_ref(), by, *by_span, list, context),
             ExprKind::Bearer {
                 request, word_span, ..
             } => self.bearer_kind(request, *word_span, context),
@@ -4299,6 +4305,125 @@ impl<'a> Checker<'a> {
                 Kind::Unknown
             }
         }
+    }
+
+    /// `sum fee of orders by status`: a list of records, each with the status and the total
+    /// fee. `count of orders by status`: each with the status and the count.
+    fn group_kind(
+        &mut self,
+        span: Span,
+        amount: Option<&(String, Span)>,
+        by: &str,
+        by_span: Span,
+        list: &Expr,
+        context: &Context,
+    ) -> Kind {
+        let example = match amount {
+            Some((amount, _)) => format!("sum {amount} of orders by status"),
+            None => "count of orders by status".to_string(),
+        };
+        let fields = match self.infer(list, context) {
+            Kind::List(item) => match *item {
+                Kind::Record(fields) => fields,
+                Kind::Unknown => return Kind::Unknown,
+                other => {
+                    self.problems.push(Diagnostic::new(
+                        list.span,
+                        format!(
+                            "{list} holds {}, and by groups the records of a list by one of their fields.\n\
+                             {example} gives one row for each status.",
+                            other.name()
+                        ),
+                    ));
+                    return Kind::Unknown;
+                }
+            },
+            Kind::Unknown => return Kind::Unknown,
+            other => {
+                self.problems.push(Diagnostic::new(
+                    list.span,
+                    format!(
+                        "{list} is {}, and by groups the records of a list by one of their fields.\n\
+                         {example} gives one row for each status.",
+                        other.with_article()
+                    ),
+                ));
+                return Kind::Unknown;
+            }
+        };
+        let key = self.field_kind(&fields, by, by_span);
+        match &key {
+            Kind::Unknown => return Kind::Unknown,
+            Kind::Maybe(_) => {
+                self.problems.push(Diagnostic::new(
+                    by_span,
+                    format!(
+                        "{by} can be missing, and by needs a value in every record to put it in a group.\n\
+                         Group by a field every record has, like a name, a number or a choice."
+                    ),
+                ));
+                return Kind::Unknown;
+            }
+            Kind::List(_) | Kind::Record(_) => {
+                self.problems.push(Diagnostic::new(
+                    by_span,
+                    format!(
+                        "{by} is {}, and by groups by one value, like a name, a number or a choice.\n\
+                         {example} gives one row for each status.",
+                        key.with_article()
+                    ),
+                ));
+                return Kind::Unknown;
+            }
+            _ => {}
+        }
+        let (name, value) = match amount {
+            None => ("count".to_string(), Kind::Number),
+            Some((amount, amount_span)) => {
+                let kind = match self.field_kind(&fields, amount, *amount_span) {
+                    Kind::Maybe(inner) => *inner,
+                    other => other,
+                };
+                let kind = match kind {
+                    Kind::Number => Kind::Number,
+                    Kind::Money(code) => {
+                        self.sum_currencies.push((span, code.clone()));
+                        Kind::Money(code)
+                    }
+                    Kind::Unknown => return Kind::Unknown,
+                    other => {
+                        self.problems.push(Diagnostic::new(
+                            *amount_span,
+                            format!(
+                                "sum adds amounts, but {amount} is {}.\n\
+                                 Name a number or an amount of money: sum fee of orders by status.",
+                                other.name()
+                            ),
+                        ));
+                        return Kind::Unknown;
+                    }
+                };
+                (amount.clone(), kind)
+            }
+        };
+        if name == by {
+            self.problems.push(Diagnostic::new(
+                by_span,
+                format!(
+                    "This groups by {by} and also gives the {name} of each group, and a row can't \
+                     have two fields called {by}.\n\
+                     Group by another field: {example}."
+                ),
+            ));
+            return Kind::Unknown;
+        }
+        Kind::List(Box::new(Kind::Record(vec![
+            FieldKind {
+                name: by.to_string(),
+                kind: key,
+            },
+            FieldKind { name, kind: value },
+        ])))
     }
 
     /// `first of orders`: a maybe of the list's item.
@@ -5639,6 +5764,17 @@ fn replace(expr: &Expr, span: Span, with: &Expr) -> Expr {
         },
         ExprKind::First { of_span, list } => ExprKind::First {
             of_span: *of_span,
+            list: swap(list),
+        },
+        ExprKind::Grouped {
+            amount,
+            by,
+            by_span,
+            list,
+        } => ExprKind::Grouped {
+            amount: amount.clone(),
+            by: by.clone(),
+            by_span: *by_span,
             list: swap(list),
         },
         ExprKind::Bearer {
@@ -7023,5 +7159,31 @@ say count
             problems("xs = list 1\nwhen first of xs\n  found x -> say x\n  missing -> say 0")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn by_groups_a_list_of_records_by_one_value() {
+        let start = "a = record city = \"Oslo\", fee = 3 USD, tags = list \"x\"\norders = list a\n";
+        assert!(problems(&format!(
+            "{start}for row in sum fee of orders by city\n  say \"{{row.city}} {{row.fee}}\"\n\
+             for row in count of orders by city\n  say row.count"
+        ))
+        .is_empty());
+        let found = problem(&format!("{start}say count of a by city"));
+        assert!(found.message.starts_with("a is a record"));
+        let found = problem(&format!("{start}say sum fee of orders by tags"));
+        assert!(found.message.starts_with("tags is a list"));
+        let found = problem(&format!("{start}say sum city of orders by fee"));
+        assert!(found
+            .message
+            .starts_with("sum adds amounts, but city is Text."));
+        let found = problem(&format!("{start}say sum fee of orders by fee"));
+        assert!(found
+            .message
+            .starts_with("This groups by fee and also gives the fee"));
+        let found = problem(&format!("{start}say count of orders by citty"));
+        assert!(found
+            .message
+            .starts_with("This record has no field called citty."));
     }
 }

@@ -91,6 +91,14 @@ pub enum Op {
         name: usize,
         currency: Option<usize>,
     },
+    /// Pop a list of records and push one record for each value of the field `by`, in the
+    /// order they first appear: that value, and the group's sum of `amount` (with `currency`
+    /// as for `SumField`), or the group's `count` when `amount` is `None`.
+    Group {
+        by: usize,
+        amount: Option<usize>,
+        currency: Option<usize>,
+    },
     /// Pop a record or a list of records and push the list named by `outer`, after checking
     /// that each record has `inner`. Both constants are field names as text.
     Gather {
@@ -769,6 +777,27 @@ impl Compiler {
             ExprKind::First { list, .. } => {
                 self.expression(list)?;
                 self.emit(Op::First, span);
+            }
+            ExprKind::Grouped {
+                amount, by, list, ..
+            } => {
+                self.expression(list)?;
+                let by = self.field_name(by);
+                let amount = amount.as_ref().map(|(name, _)| self.field_name(name));
+                let currency = self
+                    .sum_currencies
+                    .iter()
+                    .find(|(sum_span, _)| *sum_span == span)
+                    .map(|(_, code)| code.clone());
+                let currency = currency.map(|code| self.field_name(&code));
+                self.emit(
+                    Op::Group {
+                        by,
+                        amount,
+                        currency,
+                    },
+                    span,
+                );
             }
             ExprKind::Bearer { request, .. } => {
                 self.expression(request)?;
