@@ -38,7 +38,7 @@ done
 
 ## Keeping a total
 
-The loop's own name can't be changed with `set`, and a line inside the loop can't create a new value, because that value would be created again on every pass. Create a `var` before the loop, then change it inside:
+A total has to outlive each pass, so create a `var` before the loop, then change it inside with `set`:
 
 ```quill
 var total = 0
@@ -53,11 +53,33 @@ say total
 
 That adds 1, then 2, then 3, then 4. `10` is their sum.
 
-The end of the range is decided once, before the first pass. Changing a value inside the loop doesn't move the finish line.
+The end of the range is decided once, before the first pass. Changing a value inside the loop doesn't move the finish line. The loop's own name, `n`, can't be changed with `set`.
 
-## The name lives inside the loop
+## Naming a step
 
-`i` exists on the lines under the `for`, and nowhere else:
+A line inside the loop can give a name to something it works out, so the next lines are easier to read:
+
+```quill
+var total = 0
+for table in 1..3
+  seats = table * 4
+  say "Table {table} has {seats} seats"
+  set total = total + seats
+say total
+```
+
+```output
+Table 1 has 4 seats
+Table 2 has 8 seats
+Table 3 has 12 seats
+24
+```
+
+`seats` is created again on every pass, with the value for that pass. It can be a `var` too, when the pass has to change it: `var left = seats`, then `set left = left - 1`. It starts over on the next pass.
+
+## Names live inside the loop
+
+`i` exists on the lines under the `for`, and nowhere else. So does every name the loop creates:
 
 ```quill,error
 for i in 1..3
@@ -100,17 +122,45 @@ for i in 1.."3"
   say i
 ```
 
-And the loop can't create a value:
+A name created inside the loop is gone when the loop ends:
 
 ```quill,error
-for i in 1..3
-  label = i
+for n in 1..4
+  square = n * n
+say square
 ```
 
-Create `label` before the loop with `var`, then use `set` inside.
+```output
+Problem on line 3 of example.quill:
+
+    say square
+        ^^^^^^
+square was created on line 2 inside a for loop, so it only exists there.
+It is created again on every pass. To use it after the for, create it before the for with var square = ..., then change it inside with set.
+```
+
+If the value has to be there after the loop, create it before the loop with `var`, then use `set` inside.
+
+And a total created *inside* the loop starts over on every pass, so it never adds up. This one says `1`, `2`, `3`, not `1`, `3`, `6`:
+
+```quill
+for n in 1..3
+  var total = 0
+  set total = total + n
+  say total
+```
+
+```output
+1
+2
+3
+```
+
+Move `var total = 0` above the `for`.
 
 ## Try it
 
 1. Say the numbers from 1 through 5.
 2. Add those numbers into a `var total`, and say the total when the loop is finished. It should be 15.
 3. Try `for i in 5..5`. How many lines does it print?
+4. For each `n` from 1 through 5, name `n * n` as `square`, and say `"{n} times {n} is {square}"`.

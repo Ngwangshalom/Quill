@@ -72,6 +72,8 @@ or once for each item in a list:
   for hobby in hobbies
     say hobby
 
+A name created under for, like seats = table * 4, is created again on every pass.
+
 get and sum ask a record, or a list of records, for data. for stays when each record
 needs its own step. A missing amount is left out:
 

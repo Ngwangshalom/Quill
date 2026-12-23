@@ -544,9 +544,7 @@ impl Compiler {
                 let to_body = self.emit(Op::JumpIfFalse(0), *span);
                 let leave = self.emit(Op::Jump(0), *span);
                 self.patch(to_body);
-                for statement in body {
-                    self.statement(statement)?;
-                }
+                self.lines_of_their_own(body)?;
                 self.emit(Op::Load(slot), *name_span);
                 self.constant(Value::Number(Decimal::from_int(1)), *span);
                 self.emit(Op::Add, *span);
@@ -567,11 +565,7 @@ impl Compiler {
                 }
             }
             Statement::Block { body, .. } => {
-                let outside = self.slots.clone();
-                for statement in body {
-                    self.statement(statement)?;
-                }
-                self.slots = outside;
+                self.lines_of_their_own(body)?;
             }
             Statement::Transaction {
                 target,
@@ -1351,6 +1345,16 @@ impl Compiler {
         Ok(())
     }
 
+    /// Compiles lines whose new names end with them: a loop's body, or a case's block.
+    fn lines_of_their_own(&mut self, body: &[Statement]) -> Result<(), Diagnostic> {
+        let outside = self.slots.clone();
+        for statement in body {
+            self.statement(statement)?;
+        }
+        self.slots = outside;
+        Ok(())
+    }
+
     /// `for name in list`: the name is the item, and the list is kept as it was.
     fn for_list(
         &mut self,
@@ -1382,9 +1386,7 @@ impl Compiler {
         self.emit(Op::Load(index_slot), name_span);
         self.emit(Op::ItemOf(list_slot), name_span);
         self.emit(Op::Store(item_slot), name_span);
-        for statement in body {
-            self.statement(statement)?;
-        }
+        self.lines_of_their_own(body)?;
         self.emit(Op::Load(index_slot), span);
         self.constant(Value::Number(Decimal::from_int(1)), span);
         self.emit(Op::Add, span);

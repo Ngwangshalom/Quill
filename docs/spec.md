@@ -665,7 +665,7 @@ for NAME in START .. END
 - The range is two dots. Three dots (`1...3`) is a mistake; write `1..3`.
 - `NAME` holds the number for this pass. It exists only on the lines under the `for`. After the loop, the name is gone, unless a value with that name already existed. In that case the loop uses the name while it runs, and the earlier value is unchanged afterwards. The range sees the earlier value: `for i in i..12` when `i` is `10` counts from 10 through 12.
 - The loop moves `NAME` to the next number by adding 1. `set` on that name is a mistake. To keep a total, create a `var` before the loop and change it with `set`.
-- A line under `for` can't create a value (`name = ...` or `var name = ...`).
+- A value created under `for`, with `name = ...` or `var name = ...`, is created again on every pass and exists only on the lines under that `for`, below the line that creates it. Using it after the loop is a mistake that says where it was created. It can't have the name of a value that already exists, or of the loop's own name.
 - If `START` is greater than `END`, the body never runs. `for i in 5..5` runs once.
 - The body is indented further than `for`, and `for` stands on its own line.
 
@@ -1240,7 +1240,7 @@ value_case  = ( value | "else" ) "->" value NEWLINE ;
 handler     = "on" NAME [ NAME ] "->" ( statement | value ) NEWLINE ;
 case_body   = say | change | check | when | for ;
 for         = "for" NAME "in" ( value ".." value | value ) NEWLINE INDENT { for_body } DEDENT ;
-for_body    = say | change | check | when | for | return ;
+for_body    = fn_body ;   (values created here last for one pass)
 function    = "fn" NAME "(" [ parameter { "," parameter } ] ")" [ "->" kind ] NEWLINE INDENT { header } { fn_body } DEDENT ;
 header      = ( "fails" NAME { "," NAME } | "require" value | "ensure" value ) NEWLINE ;
 parameter   = NAME ":" kind [ "where" bound ".." bound ] ;

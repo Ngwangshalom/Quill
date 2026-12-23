@@ -345,6 +345,14 @@ fn withdraw(balance: USD, amount: USD) -> USD
     }
 
     #[test]
+    fn a_name_created_in_a_loop_is_left_for_running() {
+        assert!(problems(&format!(
+            "{WITHDRAW}for n in 1..3\n  wanted = 30 USD\n  when\n    n > 5 -> say withdraw(10 USD, wanted)\n"
+        ))
+        .is_empty());
+    }
+
+    #[test]
     fn a_number_that_isnt_whole_is_found_before_running() {
         let half = "fn half(n: whole number) -> whole number\n  return n / 2\n";
         assert!(problems(&format!("{half}n = 4\nsay half(n)\n")).is_empty());

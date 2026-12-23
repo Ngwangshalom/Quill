@@ -2192,14 +2192,6 @@ impl<'a> Parser<'a> {
                     break;
                 }
                 TokenKind::EndOfFile => break,
-                TokenKind::Var => {
-                    let var = self.advance().clone();
-                    return Err(self.value_created_in_loop(&var));
-                }
-                TokenKind::Identifier(_) if self.peek_at(1).kind == TokenKind::Equals => {
-                    let found = self.peek().clone();
-                    return Err(self.value_created_in_loop(&found));
-                }
                 _ => body.push(self.full_statement()?),
             }
         }
@@ -3512,29 +3504,6 @@ impl<'a> Parser<'a> {
                 ),
             ));
         }
-    }
-
-    /// `name = value` or `var name = value` inside a `for`, which isn't allowed.
-    fn value_created_in_loop(&mut self, start: &Token) -> Diagnostic {
-        let name = match &self.peek().kind {
-            TokenKind::Identifier(name) => name.clone(),
-            _ => "name".to_string(),
-        };
-        self.advance();
-        self.advance();
-        let value = match self.expression() {
-            Ok(value) => value.to_string(),
-            Err(_) => "...".to_string(),
-        };
-        Diagnostic::new(
-            start.span(),
-            format!(
-                "A for loop can't create a new value.\n\
-                 {name} would be created again on every pass. Create it before the for \
-                 with var {name} = ..., then change it here with set."
-            ),
-        )
-        .suggest(format!("set {name} = {value}"))
     }
 
     fn arm(&mut self) -> Result<Arm, Diagnostic> {
@@ -7356,9 +7325,7 @@ mod tests {
         assert!(err.message.contains("needs .."));
         let err = error("for i in 1..3");
         assert!(err.message.contains("nothing to repeat"));
-        let err = error("for i in 1..3\n  total = i");
-        assert!(err.message.contains("can't create a new value"));
-        assert_eq!(err.suggestion.as_deref(), Some("set total = i"));
+        assert!(parse_source("for i in 1..3\n  total = i\n  var left = i\n").is_ok());
     }
 
     #[test]

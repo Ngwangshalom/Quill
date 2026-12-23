@@ -2012,6 +2012,33 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_creates_its_names_again_on_every_pass() {
+        assert_eq!(
+            run_source(
+                "for n in 1..3\n  var own = 0\n  for m in 1..n\n    step = n * m\n    set own = own + step\n  say own\n"
+            )
+            .unwrap(),
+            "1\n6\n18\n"
+        );
+        // The name can be used again after the loop, for something else.
+        assert_eq!(
+            run_source(
+                "for name in list \"Amina\", \"Kofi\"\n  hello = \"Hi {name}\"\n  when\n    name == \"Kofi\" -> say hello\nhello = 5\nsay hello\n"
+            )
+            .unwrap(),
+            "Hi Kofi\n5\n"
+        );
+        // A call that fails can be handled as its answer is named.
+        assert_eq!(
+            run_source(
+                "fn half(n: number) -> number\n  fails Odd\n  when\n    n % 2 == 1 -> fail Odd\n  return n / 2\nfor n in 1..3\n  h = half(n)\n    on Odd -> 0\n  say h\n"
+            )
+            .unwrap(),
+            "0\n1\n0\n"
+        );
+    }
+
+    #[test]
     fn whole_numbers_are_tested_where_they_arrive() {
         let half = "fn half(n: whole number) -> whole number\n  return n / 2\n";
         assert_eq!(run_source(&format!("{half}say half(4)\n")).unwrap(), "2\n");

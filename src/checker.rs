@@ -230,12 +230,21 @@ struct KnownFn {
     written: String,
 }
 
+/// The lines a value lived in, once they have ended.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Inside {
+    /// The lines under `->`.
+    Case,
+    Loop,
+    Transaction,
+}
+
 struct Checker<'a> {
     program: &'a Program,
     /// Values created so far, in order.
     defined: Vec<KnownValue>,
     /// Values whose block under `->` has ended, so a later use can say why it's gone.
-    ended: Vec<KnownValue>,
+    ended: Vec<(KnownValue, Inside)>,
     /// `true` while the lines of a `transaction` are being checked: database calls
     /// there are covered by the `on DatabaseFailed` line after the block.
     in_transaction: bool,
@@ -713,11 +722,13 @@ impl<'a> Checker<'a> {
                     loop_counter: true,
                     created: statement.to_string(),
                 });
+                let known = self.defined.len();
                 for statement in body {
                     if self.statement(statement) {
                         return true;
                     }
                 }
+                self.end_names(known, Inside::Loop);
                 self.defined.pop();
                 self.restore(saved);
             }
@@ -728,8 +739,7 @@ impl<'a> Checker<'a> {
                         return true;
                     }
                 }
-                let ended = self.defined.split_off(known);
-                self.ended.extend(ended);
+                self.end_names(known, Inside::Case);
             }
             Statement::Transaction {
                 target,
@@ -912,8 +922,7 @@ impl<'a> Checker<'a> {
         }
         self.in_transaction = saved_transaction;
         self.transaction_target = saved_target;
-        let ended = self.defined.split_off(known);
-        self.ended.extend(ended);
+        self.end_names(known, Inside::Transaction);
 
         if let Some(handler) = handler {
             if let crate::parser::Recovery::Stop(line) = &handler.body {
@@ -1033,6 +1042,13 @@ impl<'a> Checker<'a> {
         self.defined.pop();
         self.restore(saved);
         done
+    }
+
+    /// Ends the names created since `known`, when the lines they live in end.
+    fn end_names(&mut self, known: usize, inside: Inside) {
+        let ended = self.defined.split_off(known);
+        self.ended
+            .extend(ended.into_iter().map(|value| (value, inside)));
     }
 
     fn hide(&mut self, name: &str) -> Option<(usize, KnownValue)> {
@@ -5345,14 +5361,29 @@ impl<'a> Checker<'a> {
                     later.line
                 ),
             )
-        } else if let Some(gone) = self.ended.iter().rev().find(|known| known.name == name) {
+        } else if let Some(gone) = self
+            .ended
+            .iter()
+            .rev()
+            .find(|(known, _)| known.name == name)
+        {
+            let (gone, inside) = gone;
+            let (lines, word) = match inside {
+                Inside::Case => ("the lines under ->", "when"),
+                Inside::Loop => ("a for loop", "for"),
+                Inside::Transaction => ("a transaction", "transaction"),
+            };
+            let again = match inside {
+                Inside::Loop => "It is created again on every pass. ",
+                _ => "",
+            };
             Diagnostic::new(
                 expr.span,
                 format!(
-                    "{name} was created on line {} inside the lines under ->, so it only \
+                    "{name} was created on line {} inside {lines}, so it only \
                      exists there.\n\
-                     To use it after the when, create it before the when with var {name} = ..., \
-                     then change it inside with set.",
+                     {again}To use it after the {word}, create it before the {word} with \
+                     var {name} = ..., then change it inside with set.",
                     gone.span.line
                 ),
             )
@@ -6803,6 +6834,30 @@ say count
         assert!(range.message.contains("but 0.5 isn't whole."));
         let text = problem("fn f(n: whole number)\n  say n\nf(\"1\")\n");
         assert!(text.message.starts_with("f needs a number for n"));
+    }
+
+    #[test]
+    fn a_name_created_in_a_loop_lives_for_one_pass() {
+        assert!(problems(
+            "var total = 0\nfor i in 1..3\n  twice = i * 2\n  var left = twice\n  set left = left - 1\n  set total = total + left\nfor i in 1..2\n  twice = \"{i}\"\n  say twice\nsay total\n"
+        )
+        .is_empty());
+
+        let after = problem("for i in 1..3\n  twice = i * 2\nsay twice\n");
+        assert_eq!((after.line, after.column), (3, 5));
+        assert_eq!(
+            after.message,
+            "twice was created on line 2 inside a for loop, so it only exists there.\n\
+             It is created again on every pass. To use it after the for, create it before the \
+             for with var twice = ..., then change it inside with set."
+        );
+
+        let again = problem("var total = 0\nfor i in 1..3\n  total = total + i\nsay total\n");
+        assert_eq!(again.suggestion.as_deref(), Some("set total = total + i"));
+        let counter = problem("for i in 1..3\n  i = 5\n");
+        assert!(counter.message.starts_with("i already exists."));
+        let fixed = problem("for i in 1..3\n  twice = i\n  set twice = 5\n");
+        assert!(fixed.message.contains("twice"));
     }
 
     #[test]
