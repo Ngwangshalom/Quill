@@ -291,7 +291,7 @@ The call on line 9 gave withdraw a value it doesn't accept. Check the value befo
 Quill found this by trying that call before running the program.
 ```
 
-A call whose values are all written in the code, like `withdraw(100 USD, -5 USD)`, is tried before the program runs, so `quill check` finds the mistake. Any other call is tested while the program runs. Proving a contract for every possible value comes later.
+A call whose values are all written in the code, like `withdraw(100 USD, -5 USD)`, is tried before the program runs, so `quill check` finds the mistake. A name counts too, when its value is written in the code and never changes. Any other call is tested while the program runs. Proving a contract for every possible value comes later.
 
 ### Dates and times
 

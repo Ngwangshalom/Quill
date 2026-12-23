@@ -800,7 +800,7 @@ fn withdraw(balance: USD, amount: USD) -> USD
 - A parameter can carry a range: `guests: number where 1..500`. The parameter's kind must be `number` or a currency. Each end is a written number or amount, optionally with a leading `-` (`-40`, `0 USD`), of the same kind as the parameter, and the first is not larger than the second. The range includes both ends. When the function is called, each parameter's range is tested in order, before every `require`.
 - When a call passes a written number or amount outside a range, that is a mistake found before running (§10.1). Any other value outside the range stops the program (§10.2) with the function's name, the parameter, the range, its value, and the line of the call.
 - When a contract is true, nothing happens. When it is false, the program stops (§10.2) with the function's name, the condition, and the value of every name it read. A broken `require` also names the line of the call.
-- **Calls tried before running.** When every argument of a call is a written value, or a calculation, list or record made of written values, Quill tries the call before running the program. A `require`, `ensure` or `where` that it breaks, in that function or in one it calls, is a mistake found before running (§10.1), reported with the same message and the line of the call that was tried. This is so even when the call is on a line that might not run. An argument that reads a name, calls a function, or is chosen by `when`, `and` or `or` is not tried. Neither is a record made as a type (`Booking venue = "Hall"`).
+- **Calls tried before running.** When every argument of a call is a written value, a name that never changes and was created from written values, or a calculation, list or record made of these, Quill tries the call before running the program. A `require`, `ensure` or `where` that it breaks, in that function or in one it calls, is a mistake found before running (§10.1), reported with the same message and the line of the call that was tried. A call made only of written values is tried even on a line that might not run. A call that reads a name is tried only when its line is sure to be reached: not in a case of a `when`, in a loop, after `and` or `or`, or after a line that can leave first (`return`, `fail`, or an `on` line that stops). A call is not tried when an argument, or a name it reads, is a parameter, is changed with `set` or `add`, is given by `for` or `found`, comes from a function, is chosen by `when`, `and`, `or` or `on`, or is a record made as a type (`Booking venue = "Hall"`).
 - Trying a call has no effects. The trial ends, with nothing reported, when the function reaches `say`, `check`, one of Quill's own functions, `ask`, `random`, `pick from`, `seed`, `transaction`, `today` or `now`; when it leaves with a failure or stops with another mistake; or when it works for too long. The contract is then tested while running.
 - These are mistakes: `ensure` on a function with no `->`; `require` that reads `result`; a parameter called `result` in a function with an `ensure`; a condition that isn't true/false; `require` or `ensure` outside a function or below its first other line; a second `fails` line; `where` on a parameter that isn't a number or a currency, on the kind after `->`, with an end that isn't a written value, with an end of another kind, or with its ends in the wrong order.
 - Contracts are not tests: `quill test` does not count them.
@@ -1140,7 +1140,7 @@ Quill reads the whole program and checks it before running anything. If there ar
 - division by a written `0`
 - `when` conditions that aren't true/false
 - `require`, `ensure` and `where` that break the rules in §8.10, and a written value passed outside a parameter's `where` range
-- a call made of written values that breaks a `require`, `ensure` or `where` (§8.10). These are looked for once the program has no other mistakes
+- a call made of written values, or names for them that never change, that breaks a `require`, `ensure` or `where` (§8.10). These are looked for once the program has no other mistakes
 - a `for` range whose ends aren't numbers, a `for` that doesn't walk a list, or `set` on the loop's own name
 - a list whose items aren't the same kind, a list position that isn't a whole number from 1, or a record field that isn't there
 
@@ -1209,7 +1209,7 @@ The README describes these features. They are part of Quill's design but not of 
 
 | Feature | README section |
 |---|---|
-| `require` and `ensure` proven before running for every value, not only written ones (static verification) | Contracts |
+| `require` and `ensure` proven before running for every value, not only in calls Quill can try (static verification) | Contracts |
 
 ## 13. Grammar summary
 

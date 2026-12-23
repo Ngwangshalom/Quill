@@ -1,13 +1,17 @@
 //! Contracts tested before the program runs.
 //!
 //! A function can't see names made outside it, so a call whose arguments are all
-//! written values, like `withdraw(10 USD, 30 USD)`, does the same thing every time.
+//! written values, like `withdraw(10 USD, 30 USD)`, does the same thing every time. So
+//! does one that reads names, when each is created once from written values and never
+//! changed.
 //! Quill tries each of those calls once the program is compiled, and reports a
 //! `require`, `ensure` or `where` that it breaks. The trial runs on the same virtual
 //! machine as the program, so both always agree. It has no effects: it stops at
 //! anything that prints, waits, or reads something outside the call (see `vm::Trial`),
 //! and it gives up on a call that works for long. What it can't decide is tested while
 //! the program runs, as before.
+
+use std::ops::Range;
 
 use crate::bring::File;
 use crate::compiler::{Chunk, Op};
@@ -19,6 +23,8 @@ const WORK_PER_CALL: u64 = 10_000;
 /// How much work all the trials of a program may do, so checking stays quick enough
 /// to run as someone types.
 const WORK_PER_PROGRAM: u64 = 1_000_000;
+/// How many names one call may depend on.
+const MOST_NAMES: usize = 100;
 
 /// Every contract broken by a call made of written values.
 pub fn broken_contracts(chunk: &Chunk, files: &[File]) -> Vec<Diagnostic> {
@@ -33,30 +39,43 @@ pub fn broken_contracts(chunk: &Chunk, files: &[File]) -> Vec<Diagnostic> {
     let bodies = chunk
         .functions
         .iter()
-        .map(|function| (&function.code, &function.spans))
-        .chain([(&chunk.code, &chunk.spans)]);
-    for (code, spans) in bodies {
+        .map(|function| {
+            (
+                &function.code,
+                &function.spans,
+                function.slot_count,
+                function.arity,
+            )
+        })
+        .chain([(&chunk.code, &chunk.spans, chunk.slot_count, 0)]);
+    for (code, spans, slot_count, params) in bodies {
         let targets = jump_targets(code);
+        let names = written_names(chunk, code, &targets, slot_count, params);
         for (at, op) in code.iter().enumerate() {
             let Op::Call(index) = op else { continue };
             let Some(function) = chunk.functions.get(*index) else {
                 continue;
             };
-            let Some(start) = written_call(chunk, code, at, function.arity) else {
+            let Some(call) = written(chunk, code, &targets, at, function.arity) else {
                 continue;
             };
-            // A jump into the middle means a value depends on a `when` or an `and`.
-            if targets.iter().any(|&to| to > start && to <= at) {
+            let Some(parts) = with_names(code, &names, call) else {
+                continue;
+            };
+            // `when wanted <= balance` may be there to keep this very call from running.
+            if parts.len() > 1 && may_be_skipped(code, at) {
                 continue;
             }
-            let (Some(call), Some(places), Some(&place)) =
-                (code.get(start..=at), spans.get(start..=at), spans.get(at))
-            else {
+            let Some(&place) = spans.get(at) else {
                 continue;
             };
-            trial.code = call.to_vec();
-            trial.spans = places.to_vec();
-            trial.slot_count = 0;
+            trial.code.clear();
+            trial.spans.clear();
+            for part in parts {
+                trial.code.extend_from_slice(&code[part.clone()]);
+                trial.spans.extend_from_slice(&spans[part]);
+            }
+            trial.slot_count = slot_count;
             let allowed = WORK_PER_CALL.min(work_left);
             let (broken, used) = vm::try_call(&trial, allowed);
             work_left = work_left.saturating_sub(used);
@@ -97,23 +116,93 @@ fn explained(problem: &Diagnostic, call: Span, files: &[File]) -> Diagnostic {
     problem
 }
 
-/// Where the arguments of the call at `at` begin, when they are all written values and
-/// calculations with them.
-fn written_call(chunk: &Chunk, code: &[Op], at: usize, arity: usize) -> Option<usize> {
-    let mut needed = arity;
+/// The instructions through `at` that work out the `needed` values it takes, when they
+/// are all written values, names, and calculations with them.
+fn written(
+    chunk: &Chunk,
+    code: &[Op],
+    targets: &[usize],
+    at: usize,
+    mut needed: usize,
+) -> Option<Range<usize>> {
     let mut start = at;
     while needed > 0 {
         start = start.checked_sub(1)?;
         needed = needed - 1 + values_used(chunk, *code.get(start)?)?;
     }
-    Some(start)
+    // A jump into the middle means a value depends on a `when` or an `and`.
+    let chosen = targets.iter().any(|&to| to > start && to <= at);
+    (!chosen).then_some(start..at + 1)
+}
+
+/// For each slot, the instructions that create its value, when it is stored once, from
+/// written values. A parameter arrives with a value, so it is never one of these.
+fn written_names(
+    chunk: &Chunk,
+    code: &[Op],
+    targets: &[usize],
+    slot_count: usize,
+    params: usize,
+) -> Vec<Option<Range<usize>>> {
+    let mut stores = vec![0usize; slot_count];
+    let mut names = vec![None; slot_count];
+    for (at, op) in code.iter().enumerate() {
+        let Op::Store(slot) = *op else { continue };
+        if slot < params || slot >= slot_count {
+            continue;
+        }
+        stores[slot] += 1;
+        names[slot] = if stores[slot] == 1 {
+            written(chunk, code, targets, at, 1)
+        } else {
+            None
+        };
+    }
+    names
+}
+
+/// `call`, after everything that creates the names it reads, in the order it was
+/// written. `None` when one of those names isn't made of written values.
+fn with_names(
+    code: &[Op],
+    names: &[Option<Range<usize>>],
+    call: Range<usize>,
+) -> Option<Vec<Range<usize>>> {
+    let mut parts = vec![call];
+    let mut next = 0;
+    while let Some(part) = parts.get(next).cloned() {
+        for op in code.get(part)? {
+            let Op::Load(slot) = op else { continue };
+            let made = names.get(*slot)?.clone()?;
+            if !parts.contains(&made) {
+                if parts.len() > MOST_NAMES {
+                    return None;
+                }
+                parts.push(made);
+            }
+        }
+        next += 1;
+    }
+    // A name is created before it is read, so the order in the code is the right one.
+    parts.sort_by_key(|part| part.start);
+    Some(parts)
+}
+
+/// Whether the code before `at` can go past it, or leave first: a case of a `when`, a
+/// loop that may have nothing to walk, an earlier `return`, or an `on` line that stops.
+fn may_be_skipped(code: &[Op], at: usize) -> bool {
+    code.iter().take(at).any(|op| match op {
+        Op::Return(_) | Op::Fail => true,
+        Op::Jump(to) | Op::JumpIfFalse(to) | Op::MatchFound(to) | Op::OnFail(_, to) => *to > at,
+        _ => false,
+    })
 }
 
 /// How many values an instruction takes to make one, or `None` when what it makes
-/// isn't worked out from written values alone.
+/// isn't worked out from written values and names alone.
 fn values_used(chunk: &Chunk, op: Op) -> Option<usize> {
     match op {
-        Op::Constant(_) | Op::MakeMissing => Some(0),
+        Op::Constant(_) | Op::Load(_) | Op::MakeMissing => Some(0),
         Op::Negate | Op::Not | Op::WrapFound => Some(1),
         Op::Add
         | Op::Subtract
@@ -218,11 +307,77 @@ fn withdraw(balance: USD, amount: USD) -> USD
     #[test]
     fn values_known_only_while_running_are_left_for_then() {
         for call in [
-            "amount = 30 USD\nsay withdraw(10 USD, amount)\n",
+            "var amount = 30 USD\nset amount = 5 USD\nsay withdraw(10 USD, amount)\n",
+            "for amount in list 5 USD, 30 USD\n  say withdraw(10 USD, amount)\n",
+            "fn wanted() -> USD\n  return 30 USD\namount = wanted()\nsay withdraw(10 USD, amount)\n",
+            "fn pay(amount: USD) -> USD\n  left = amount\n  return withdraw(10 USD, left)\nsay pay(5 USD)\n",
+            "fn pay(amount: maybe USD)\n  when amount\n    found a -> say withdraw(10 USD, a)\n    missing -> say 1\npay(found 5 USD)\n",
             "for n in 1..2\n  say withdraw(10 USD, 30 USD * n)\n",
         ] {
             assert!(problems(&format!("{WITHDRAW}{call}")).is_empty(), "{call}");
         }
+    }
+
+    #[test]
+    fn names_that_never_change_are_followed() {
+        for call in [
+            "amount = 30 USD\nsay withdraw(10 USD, amount)\n",
+            "var amount = 30 USD\nsay withdraw(10 USD, amount)\n",
+            "balance = 10 USD\nfee = 5 USD\namount = balance + fee\nsay \"hi\"\nsay withdraw(balance, amount)\n",
+            "fn demo() -> USD\n  amount = 30 USD\n  return withdraw(10 USD, amount)\nsay demo()\n",
+            "amount = 30 USD\nwhen\n  amount > 50 USD -> say 1\n  else -> say 2\nsay withdraw(10 USD, amount)\n",
+        ] {
+            let found = problem(&format!("{WITHDRAW}{call}"));
+            assert_eq!(found.line, 3, "{call}");
+        }
+    }
+
+    #[test]
+    fn a_changed_name_is_not_guessed_wherever_it_changes() {
+        for call in [
+            "var amount = 30 USD\nwhen\n  1 > 0 -> set amount = 5 USD\nsay withdraw(10 USD, amount)\n",
+            "var amount = 30 USD\nfor n in 1..2\n  set amount = 5 USD\n  say withdraw(10 USD, amount)\n",
+        ] {
+            assert!(problems(&format!("{WITHDRAW}{call}")).is_empty(), "{call}");
+        }
+        let list =
+            "fn many(items: list of number) -> number\n  require count of items > 1\n  return 1\n\
+                    var items = list 1\nadd 2 to items\nsay many(items)\n";
+        assert!(problems(list).is_empty(), "{:?}", problems(list));
+        let field = "type Box\n  size: number\nfn open(b: Box) -> number\n  require b.size > 1\n  return 1\n\
+                     var b = record size = 1\nset b.size = 2\nsay open(b)\n";
+        assert!(problems(field).is_empty(), "{:?}", problems(field));
+    }
+
+    #[test]
+    fn a_call_kept_from_running_is_not_a_mistake() {
+        for call in [
+            "when\n  b >= a -> say withdraw(b, a)\n  else -> say \"no\"\n",
+            "when\n  a > b -> say \"no\"\n  else -> say withdraw(b, a)\n",
+            "left = when\n  b >= a -> withdraw(b, a)\n  else -> 0 USD\nsay left\n",
+            "say b >= a and withdraw(b, a) > 1 USD\n",
+            "for n in 1..0\n  say withdraw(b, a)\n",
+            "fn fits(b: USD, a: USD) -> number\n  fails TooMuch\n  when\n    a > b -> fail TooMuch\n  return 1\nok = fits(b, a)\n  on TooMuch -> say \"no\"\nsay withdraw(b, a)\n",
+        ] {
+            let source = format!("{WITHDRAW}b = 10 USD\na = 30 USD\n{call}");
+            assert!(problems(&source).is_empty(), "{call}: {:?}", problems(&source));
+        }
+        let early = format!(
+            "{WITHDRAW}fn demo() -> USD\n  b = 10 USD\n  a = 30 USD\n  when\n    a > b -> return 0 USD\n  return withdraw(b, a)\nsay demo()\n"
+        );
+        assert!(problems(&early).is_empty(), "{:?}", problems(&early));
+    }
+
+    #[test]
+    fn a_name_whose_value_was_chosen_is_not_guessed() {
+        let when = format!(
+            "{WITHDRAW}open = 1\namount = when\n  open > 5 -> 30 USD\n  else -> 5 USD\nsay withdraw(10 USD, amount)\n"
+        );
+        assert!(problems(&when).is_empty(), "{:?}", problems(&when));
+        let on = format!(
+            "{WITHDRAW}fn find() -> USD\n  fails Lost\n  return 5 USD\namount = find()\n  on Lost -> 30 USD\nsay withdraw(10 USD, amount)\n"
+        );
+        assert!(problems(&on).is_empty(), "{:?}", problems(&on));
     }
 
     #[test]

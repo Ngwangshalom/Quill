@@ -109,7 +109,7 @@ say left
 
 The last line of both problems says that Quill found them **before running the program**. When every value in a call is written right there, like `withdraw(10 USD, 30 USD)`, the call does the same thing every time, so Quill tries it first. `quill check` finds these mistakes too, and so does your editor as you type.
 
-A calculation with written values counts as well, like `withdraw(5 USD * 2, 30 USD)`. When a value has a name, comes from a file or a request, or changes in a loop, Quill waits, and tests the contract when the call runs:
+A calculation with written values counts as well, like `withdraw(5 USD * 2, 30 USD)`. So does a name, when its value is written in the code and never changes:
 
 ```quill,error,file=bank.quill
 fn withdraw(balance: USD, amount: USD) -> USD
@@ -117,13 +117,57 @@ fn withdraw(balance: USD, amount: USD) -> USD
   ensure result >= 0 USD
   return balance - amount
 
-wanted = 30 USD
+balance = 10 USD
+wanted = balance * 3
 say "Opening the bank"
-say withdraw(10 USD, wanted)
+say withdraw(balance, wanted)
 ```
 
 ```output
-Opening the bank
+Problem on line 3 of bank.quill:
+
+      ensure result >= 0 USD
+      ^^^^^^^^^^^^^^^^^^^^^^
+withdraw ensures result >= 0 USD, but result is -20 USD.
+The mistake is inside withdraw: it was about to give back a value that breaks its own ensure.
+Quill found this by trying the call on line 9 before running the program.
+```
+
+`Opening the bank` was never said, because nothing ran.
+
+If you check the names first, there is no mistake to find, because the call never runs with values it doesn't accept:
+
+```quill
+fn withdraw(balance: USD, amount: USD) -> USD
+  require amount > 0 USD
+  ensure result >= 0 USD
+  return balance - amount
+
+balance = 10 USD
+wanted = balance * 3
+when
+  wanted <= balance -> say withdraw(balance, wanted)
+  else -> say "Not enough money"
+```
+
+```output
+Not enough money
+```
+
+When a value comes from a file, a request or another function, or it changes, as in a loop or with `set`, Quill waits, and tests the contract when the call runs:
+
+```quill,error,file=bank.quill
+fn withdraw(balance: USD, amount: USD) -> USD
+  require amount > 0 USD
+  ensure result >= 0 USD
+  return balance - amount
+
+for wanted in list 5 USD, 30 USD
+  say withdraw(10 USD, wanted)
+```
+
+```output
+5 USD
 Problem on line 3 of bank.quill:
 
       ensure result >= 0 USD
@@ -132,7 +176,7 @@ withdraw ensures result >= 0 USD, but result is -20 USD.
 The mistake is inside withdraw: it was about to give back a value that breaks its own ensure.
 ```
 
-This time the program started, said its first line, and then stopped. So "No problems found" from `quill check` doesn't promise that every contract will hold. It means that none of the calls Quill could try broke one.
+This time the program started, the first withdrawal worked, and the second one stopped it. So "No problems found" from `quill check` doesn't promise that every contract will hold. It means that none of the calls Quill could try broke one.
 
 Trying a call never does anything outside it. Quill stops trying when the function reaches a `say`, a file, a web request, a database, `today`, `now` or a random number, and gives up on a call that works for long. Whatever it couldn't try is tested while the program runs.
 
@@ -190,11 +234,12 @@ When the value is only known while the program runs, the call stops at the rule,
 fn book(guests: number where 1..500) -> text
   return "Booked for {guests} guests"
 
-guests = 200 + 400
-say book(guests)
+for guests in list 120, 600
+  say book(guests)
 ```
 
 ```output
+Booked for 120 guests
 Problem on line 1 of hall.quill:
 
     fn book(guests: number where 1..500) -> text
