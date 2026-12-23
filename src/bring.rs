@@ -157,7 +157,7 @@ impl Loader {
                     }
                     Statement::Bring { .. } => {}
                     // A brought file's tests run when that file is tested.
-                    Statement::Check { .. } => {}
+                    Statement::Check { .. } | Statement::CheckFails { .. } => {}
                     Statement::Permit { span, .. } => {
                         return Err(vec![Diagnostic::new(
                             span,

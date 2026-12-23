@@ -1,19 +1,12 @@
 -- The rules of the monthly draw. Nothing here touches the web or a secret, so every
 -- rule is tested on its own: quill test examples/rewards/draw.quill
 
--- Raised with the reason when a number that counts something has a fraction.
--- (Points may have one: only full entries count.)
-fn check_whole(what: text, n: number) -> number
-  fails NotWhole
-  when
-    round n != n -> fail NotWhole "{what} is {n}, but it has to be a whole number"
-  return n
-
 -- One guest in the draw. No name and no id: the caller knows who is at each place in
--- the list. Points can be below zero when some were taken back.
+-- the list. Points can be below zero when some were taken back, and can have a fraction:
+-- only full entries count.
 type Guest
   points: number where -1000000..1000000
-  multiplier: number where 1..10
+  multiplier: whole number where 1..10
 
 type Pool
   points_per_entry: number where 1..10000
@@ -23,23 +16,23 @@ type Pool
 type Draw
   points_per_entry: number where 1..10000
   guests: list of Guest
-  ticket: number where 1..100000000
+  ticket: whole number where 1..100000000
 
 type Totals
-  entries: number
-  entrants: number
+  entries: whole number
+  entrants: whole number
 
 -- `position` is the winner's place in the list that was sent. The first guest is 1.
 type Winner
-  position: number
-  entries: number
+  position: whole number
+  entries: whole number
 
 --- One entry for each full `per_entry` points, times the guest's level multiplier.
 --- example: entries_for(39, 20, 1) == 1
 --- example: entries_for(40, 20, 1) == 2
 --- example: entries_for(40, 20, 3) == 6
 --- example: entries_for(-5, 20, 2) == 0
-fn entries_for(points: number, per_entry: number where 1..10000, multiplier: number where 1..10) -> number
+fn entries_for(points: number, per_entry: number where 1..10000, multiplier: whole number where 1..10) -> whole number
   ensure result >= 0
   when
     points < per_entry -> return 0
@@ -48,14 +41,10 @@ fn entries_for(points: number, per_entry: number where 1..10000, multiplier: num
 --- How many entries there are, and how many guests have at least one.
 fn totals(pool: Pool) -> Totals
   ensure result.entrants <= count of pool.guests
-  fails NotWhole
-  var times = 1
-  var own = 0
   var entries = 0
   var entrants = 0
   for guest in pool.guests
-    set times = try check_whole("multiplier", guest.multiplier)
-    set own = entries_for(guest.points, pool.points_per_entry, times)
+    own = entries_for(guest.points, pool.points_per_entry, guest.multiplier)
     set entries = entries + own
     when
       own > 0 -> set entrants = entrants + 1
@@ -65,16 +54,13 @@ fn totals(pool: Pool) -> Totals
 --- with 1 and 3 entries, ticket 1 is the first guest's, and 2, 3 and 4 the second's.
 fn winner(draw: Draw) -> Winner
   ensure result.entries > 0
-  fails NobodyEntered, BadTicket, NotWhole
-  ticket = try check_whole("the ticket", draw.ticket)
-  var times = 1
-  var own = 0
+  fails NobodyEntered, BadTicket
+  ticket = draw.ticket
   var before = 0
   var position = 0
   var chosen = Winner position = 0, entries = 0
   for guest in draw.guests
-    set times = try check_whole("multiplier", guest.multiplier)
-    set own = entries_for(guest.points, draw.points_per_entry, times)
+    own = entries_for(guest.points, draw.points_per_entry, guest.multiplier)
     set position = position + 1
     when
       ticket > before and ticket <= before + own -> set chosen = Winner position = position, entries = own
@@ -85,32 +71,23 @@ fn winner(draw: Draw) -> Winner
   return chosen
 
 -- Three guests with 1, 0 and 3 entries.
-fn three(ticket: number) -> Draw
+fn three(ticket: whole number) -> Draw
   one = Guest points = 20, multiplier = 1
   none = Guest points = 19, multiplier = 3
   more = Guest points = 75, multiplier = 1
   return Draw points_per_entry = 20, guests = (list one, none, more), ticket = ticket
 
--- Who won, or why nobody did, as one line of text.
-fn outcome(draw: Draw) -> text
-  won = winner(draw)
-    on NobodyEntered why -> return why
-    on BadTicket why -> return why
-    on NotWhole why -> return why
+-- Who won, as one line of text.
+fn drawn(ticket: whole number) -> text
+  won = winner(three(ticket))
+    on NobodyEntered -> return "nobody"
+    on BadTicket -> return "no such ticket"
   return "guest {won.position}, with {won.entries}"
 
-check outcome(three(1)) == "guest 1, with 1"
-check outcome(three(2)) == "guest 3, with 3"
-check outcome(three(4)) == "guest 3, with 3"
-check outcome(three(5)) == "the ticket is 5, but there are only 4 entries"
-check outcome(three(1.5)) == "the ticket is 1.5, but it has to be a whole number"
+check drawn(1) == "guest 1, with 1"
+check drawn(2) == "guest 3, with 3"
+check drawn(4) == "guest 3, with 3"
+check winner(three(5)) fails BadTicket "the ticket is 5, but there are only 4 entries"
+check winner(three(1) with guests = list of Guest) fails NobodyEntered
 
-check outcome(three(1) with guests = list of Guest) == "no guest has an entry"
-
-fn three_counted() -> text
-  all = totals(Pool points_per_entry = 20, guests = three(1).guests)
-    on NotWhole why -> return why
-  return "{all.entries} entries, {all.entrants} guests"
-
-check three_counted() == "4 entries, 2 guests"
-check outcome(three(1) with guests = list (Guest points = 40, multiplier = 1.5)) == "multiplier is 1.5, but it has to be a whole number"
+check totals(Pool points_per_entry = 20, guests = three(1).guests) == (Totals entries = 4, entrants = 2)

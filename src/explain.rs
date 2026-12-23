@@ -273,6 +273,31 @@ impl Describer<'_> {
                 rows.extend(self.value(right));
                 rows
             }
+            Statement::CheckFails {
+                call,
+                name,
+                reason,
+                example,
+                ..
+            } => {
+                let mut rows = vec![if *example {
+                    (
+                        "--- example".to_string(),
+                        "a doc example, run as a test".to_string(),
+                    )
+                } else {
+                    ("check".to_string(), "a test".to_string())
+                }];
+                rows.extend(self.value(call));
+                rows.push((
+                    format!("fails {name}"),
+                    format!("the call has to fail with {name}"),
+                ));
+                if let Some(reason) = reason {
+                    rows.push((reason.to_string(), "the reason it has to give".to_string()));
+                }
+                rows
+            }
             Statement::When { arms, .. } => {
                 let cases = if arms.len() == 1 { "case" } else { "cases" };
                 vec![(
@@ -872,6 +897,14 @@ mod tests {
         assert!(text.contains("You're adding Number (price) to Text (\"5\")."));
         assert!(text.contains("Did you mean:  total = price + 5"));
         assert!(text.contains("Quill stopped here before running anything."));
+    }
+
+    #[test]
+    fn explains_a_check_of_a_failure() {
+        let source = "fn half(n: number) -> number\n  fails Odd\n  fail Odd\ncheck half(3) fails Odd \"Odd\"\n";
+        let shown = explain(source, 4);
+        assert!(shown.contains("the call has to fail with Odd"), "{shown}");
+        assert!(shown.contains("the reason it has to give"), "{shown}");
     }
 
     #[test]

@@ -34,9 +34,7 @@ route POST "/draw/totals"
     not allowed(bearer of request) -> respond 401, "Send Authorization: Bearer and the key."
   pool = request.body as Pool
     on Invalid why -> respond 400, why
-  counted = totals(pool)
-    on NotWhole why -> respond 400, why
-  respond 200, counted
+  respond 200, totals(pool)
 
 route POST "/draw/winner"
   when
@@ -46,5 +44,4 @@ route POST "/draw/winner"
   won = winner(draw)
     on NobodyEntered why -> respond 409, why
     on BadTicket why -> respond 400, why
-    on NotWhole why -> respond 400, why
   respond 200, won

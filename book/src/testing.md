@@ -42,6 +42,75 @@ A check passes only when both sides are the same value, so change one of them to
 
 `check` works with any comparison: `==`, `!=`, `<`, `<=`, `>` and `>=`.
 
+## Testing that something fails
+
+A function that can [fail](failures.md) has to fail at the right time, and that is worth a test too. Write the call, then `fails`, then the failure's name:
+
+```quill
+fn charge(amount: USD) -> text
+  fails Declined, TooLarge
+  when
+    amount <= 0 USD -> fail Declined
+    amount > 500 USD -> fail TooLarge "{amount} is over the limit"
+  return "paid"
+
+check charge(0 USD) fails Declined
+check charge(900 USD) fails TooLarge "900 USD is over the limit"
+say "All good"
+```
+
+```output
+All good
+```
+
+The first check passes because the call fails with `Declined`. The second one also tests the [reason](failures.md#why-it-failed-reasons): the text after the name has to be exactly the reason the function gives. Such a check needs no `on` lines, because the failure is what it is waiting for.
+
+When the call works after all, the check fails and says what came back:
+
+```quill,error
+fn charge(amount: USD) -> text
+  fails Declined
+  when
+    amount <= 0 USD -> fail Declined
+  return "paid"
+
+check charge(20 USD) fails Declined
+```
+
+```output
+Problem on line 7 of example.quill:
+
+    check charge(20 USD) fails Declined
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This check failed.
+charge(20 USD) has to fail with Declined, but it gave back "paid".
+```
+
+The name has to be one the function lists after `fails`. Quill finds a wrong one before the program runs:
+
+```quill,error
+fn charge(amount: USD) -> text
+  fails Declined
+  when
+    amount <= 0 USD -> fail Declined
+  return "paid"
+
+check charge(0 USD) fails Refused
+```
+
+```output
+Problem on line 7 of example.quill:
+
+    check charge(0 USD) fails Refused
+                              ^^^^^^^
+charge(0 USD) doesn't fail with Refused.
+It fails with Declined.
+
+Did you mean:  check charge(0 USD) fails Declined
+```
+
+A broken `require`, `ensure` or `where` is not a failure. It is a mistake in the program, so it stops the program, and `fails` can't test for it.
+
 ## Examples in documentation
 
 A doc comment starts with `---` and describes the code below it. A doc comment that starts with `--- example:` is also a test:
@@ -101,6 +170,8 @@ Problem on line 1 of example.quill:
 with_vat is used here, but the function isn't written until line 3.
 An example runs after the fn right below it. Move this example directly above fn with_vat, with no other lines between them.
 ```
+
+An example can expect a failure as well: `--- example: charge(0 USD) fails Declined`.
 
 ## Running every test: quill test
 
@@ -180,3 +251,4 @@ Run it often, especially before sharing your code.
 3. Add a `--- example:` line above a value, then run `quill test`.
 4. Run only that file with `quill test your-file.quill`.
 5. Put the file in a folder called `shop`, and run `quill test shop`.
+6. Write a function that fails with `Empty` when it gets an empty text, and a `check` that it does.

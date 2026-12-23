@@ -71,6 +71,18 @@ pub enum Statement {
         /// `true` when this came from `--- example:`.
         example: bool,
     },
+    /// `check charge(0 USD) fails Declined`: the call has to fail with that name, and
+    /// with that reason when one is written after it.
+    CheckFails {
+        call: Expr,
+        name: String,
+        name_span: Span,
+        reason: Option<Expr>,
+        /// Covers the whole statement, so a failure can underline it.
+        span: Span,
+        /// `true` when this came from `--- example:`.
+        example: bool,
+    },
     /// `when` with its cases. `span` covers the `when` keyword.
     When { arms: Vec<Arm>, span: Span },
     /// `for name in start..end`, or `for name in list`.
@@ -543,6 +555,7 @@ impl Statement {
             | Statement::Give { span, .. }
             | Statement::Set { span, .. }
             | Statement::Check { span, .. }
+            | Statement::CheckFails { span, .. }
             | Statement::When { span, .. }
             | Statement::For { span, .. }
             | Statement::Function { span, .. }
@@ -1461,6 +1474,20 @@ impl fmt::Display for Statement {
                 let keyword = if *example { "--- example:" } else { "check" };
                 write!(f, "{keyword} {left} {} {right}", op.symbol())
             }
+            Statement::CheckFails {
+                call,
+                name,
+                reason,
+                example,
+                ..
+            } => {
+                let keyword = if *example { "--- example:" } else { "check" };
+                write!(f, "{keyword} {call} fails {name}")?;
+                match reason {
+                    Some(reason) => write!(f, " {reason}"),
+                    None => Ok(()),
+                }
+            }
             Statement::When { .. } => write!(f, "when"),
             Statement::For {
                 name, start, end, ..
@@ -1577,7 +1604,8 @@ fn examples_after_their_function(statements: Vec<Statement>) -> Vec<Statement> {
     let mut examples = Vec::new();
     for statement in statements {
         match statement {
-            Statement::Check { example: true, .. } => examples.push(statement),
+            Statement::Check { example: true, .. }
+            | Statement::CheckFails { example: true, .. } => examples.push(statement),
             Statement::Function { .. } => {
                 ordered.push(statement);
                 ordered.append(&mut examples);
@@ -1786,6 +1814,9 @@ impl<'a> Parser<'a> {
             .suggest(format!("{written} name == \"Hello\"")));
         }
         let left = self.sum()?;
+        if self.peek().kind == TokenKind::Fails {
+            return self.check_fails(keyword.span(), written, left, example);
+        }
         let Some(op) = Comparison::from_token(&self.peek().kind) else {
             let found = self.peek();
             return Err(Diagnostic::new(
@@ -1793,7 +1824,7 @@ impl<'a> Parser<'a> {
                 format!(
                     "{word} compares with ==, but found {}.\n\
                      Write the value you have, then ==, then the value you expect. \
-                     (!=, <, <=, > and >= work too.)",
+                     (!=, <, <=, > and >= work too, and fails tests that a call fails.)",
                     describe(&found.kind)
                 ),
             )
@@ -1817,6 +1848,69 @@ impl<'a> Parser<'a> {
             left,
             op,
             right,
+            example,
+        })
+    }
+
+    /// The rest of `check charge(0 USD) fails Declined`, from `fails`.
+    fn check_fails(
+        &mut self,
+        keyword: Span,
+        written: &str,
+        call: Expr,
+        example: bool,
+    ) -> Result<Statement, Diagnostic> {
+        let fails = self.advance().clone();
+        let call = match call.kind {
+            ExprKind::Try(inner) => {
+                let failure = match &self.peek().kind {
+                    TokenKind::Identifier(name) => name.clone(),
+                    _ => "Declined".to_string(),
+                };
+                return Err(Diagnostic::new(
+                    call.span,
+                    "This line tests the failure itself, so the call doesn't need try.\n\
+                     try passes a failure upward, to the function's caller.",
+                )
+                .suggest(format!("{written} {inner} fails {failure}")));
+            }
+            ExprKind::Group(inner) => *inner,
+            _ => call,
+        };
+        if !matches!(call.kind, ExprKind::Call { .. }) {
+            return Err(Diagnostic::new(
+                call.span,
+                format!(
+                    "fails tests how a call fails, and {call} isn't a call.\n\
+                     Write the call on its left, like charge(0 USD), and the failure's name \
+                     on its right."
+                ),
+            )
+            .suggest(format!("{written} charge(0 USD) fails Declined")));
+        }
+        if self.at_end_of_line() {
+            return Err(Diagnostic::new(
+                fails.span(),
+                format!(
+                    "fails needs the failure's name after it.\n\
+                     {written} {call} fails Declined passes when the call fails with Declined."
+                ),
+            )
+            .suggest(format!("{written} {call} fails Declined")));
+        }
+        let (name, name_span) = self.failure_name()?;
+        let reason = if !self.at_end_of_line() && starts_value(&self.peek().kind) {
+            Some(self.sum()?)
+        } else {
+            None
+        };
+        let end = reason.as_ref().map_or(name_span, |reason| reason.span);
+        Ok(Statement::CheckFails {
+            span: cover(keyword, end),
+            call,
+            name,
+            name_span,
+            reason,
             example,
         })
     }
@@ -6562,6 +6656,9 @@ fn contains_record(statement: &Statement) -> bool {
         Statement::Check { left, right, .. } => {
             contains_record_expr(left) || contains_record_expr(right)
         }
+        Statement::CheckFails { call, reason, .. } => {
+            contains_record_expr(call) || reason.as_ref().is_some_and(contains_record_expr)
+        }
         Statement::When { .. }
         | Statement::Match { .. }
         | Statement::For { .. }
@@ -7216,6 +7313,33 @@ mod tests {
     fn when_at_the_end_of_the_file() {
         let program = parse_source("when\n  a -> say 1").unwrap();
         assert_eq!(program.statements.len(), 1);
+    }
+
+    #[test]
+    fn a_check_can_expect_a_failure() {
+        let program = parse_source(
+            "check half(3) fails Odd\n--- example: half(3) fails Odd \"3 is odd\"\nfn f()\n  say 1\n",
+        )
+        .unwrap();
+        assert_eq!(program.statements[0].to_string(), "check half(3) fails Odd");
+        // An example right above a function runs after it.
+        assert_eq!(
+            program.statements[2].to_string(),
+            "--- example: half(3) fails Odd \"3 is odd\""
+        );
+
+        let err = error("check half(3) fails");
+        assert_eq!((err.line, err.column), (1, 15));
+        assert!(err.message.starts_with("fails needs the failure's name"));
+        let err = error("check half(3) fails odd");
+        assert_eq!(err.suggestion.as_deref(), Some("Odd"));
+        let err = error("check 3 fails Odd");
+        assert!(err.message.contains("3 isn't a call"));
+        let err = error("check try half(3) fails Odd");
+        assert!(err.message.contains("doesn't need try"));
+        assert!(error("check half(3) fails Odd and true")
+            .message
+            .contains("found and"));
     }
 
     #[test]

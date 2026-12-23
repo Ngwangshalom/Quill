@@ -670,6 +670,33 @@ impl<'a> Checker<'a> {
                     self.problems.push(problem);
                 }
             }
+            Statement::CheckFails {
+                call,
+                name,
+                name_span,
+                reason,
+                example,
+                ..
+            } => {
+                let keyword = if *example { "--- example:" } else { "check" };
+                self.check_fails(call, name, *name_span, keyword);
+                if let Some(reason) = reason {
+                    let kind = self.value(reason, None, &|fixed| {
+                        format!("{keyword} {call} fails {name} {fixed}")
+                    });
+                    if kind.known() && kind != Kind::Text {
+                        self.problems.push(Diagnostic::new(
+                            reason.span,
+                            format!(
+                                "A failure's reason is text, but {reason} is {}.\n\
+                                 Write the text the reason has to be, or leave it out to \
+                                 test only the name.",
+                                kind.with_article()
+                            ),
+                        ));
+                    }
+                }
+            }
             Statement::When { arms, .. } => {
                 for arm in arms {
                     if self.stop_before.is_some_and(|stop| arm.span.line >= stop) {
@@ -1927,6 +1954,73 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `check charge(0 USD) fails Declined`: the call exists, and can fail that way.
+    fn check_fails(&mut self, value: &Expr, failure: &str, failure_span: Span, keyword: &str) {
+        let ExprKind::Call {
+            name,
+            name_span,
+            args,
+        } = &value.kind
+        else {
+            return;
+        };
+        let func = self.call_fn(name, args);
+        self.handling = true;
+        if func.as_ref().is_some_and(|func| func.result.is_none()) {
+            self.call_statement(name, *name_span, args);
+        } else {
+            self.value(value, None, &|fixed| {
+                format!("{keyword} {fixed} fails {failure}")
+            });
+        }
+        self.handling = false;
+        let Some(func) = func else {
+            return;
+        };
+        if func.fails.is_empty() {
+            self.problems.push(Diagnostic::new(
+                failure_span,
+                format!(
+                    "{name} never fails, so this {} can't pass.\n\
+                     A function names its failures under the fn line, like fails {failure}. A \
+                     broken require or where isn't a failure: it is a mistake in the program, \
+                     and stops it.",
+                    if keyword == "check" {
+                        "check"
+                    } else {
+                        "example"
+                    }
+                ),
+            ));
+        } else if !func.fails.iter().any(|fails| fails == failure) {
+            let problem = Diagnostic::new(
+                failure_span,
+                format!(
+                    "{value} doesn't fail with {failure}.\n\
+                     It fails with {}.",
+                    func.fails.join(" or ")
+                ),
+            );
+            let closest = closest_match(failure, func.fails.iter().map(String::as_str))
+                .or(match func.fails.as_slice() {
+                    [only] => Some(only.as_str()),
+                    _ => None,
+                })
+                .map(|fixed| format!("{keyword} {value} fails {fixed}"));
+            self.problems.push(match closest {
+                Some(fixed) => problem.suggest(fixed),
+                None => problem,
+            });
+        } else if self.in_transaction && failure == crate::database::FAILED {
+            self.problems.push(Diagnostic::new(
+                failure_span,
+                "A DatabaseFailed inside a transaction can't be tested there.\n\
+                 The changes are undone, and the on DatabaseFailed line after the \
+                 transaction runs. Test the call outside the transaction.",
+            ));
+        }
+    }
+
     fn call_statement(&mut self, name: &str, name_span: Span, args: &[Expr]) {
         let Some(func) = self.func(name) else {
             self.missing_function(name, name_span);
@@ -1960,7 +2054,10 @@ impl<'a> Checker<'a> {
                 return;
             }
         }
+        // What handles this call doesn't handle the calls inside its parentheses.
+        let saved = std::mem::replace(&mut self.handling, false);
         self.check_args(name, name_span, args, &func);
+        self.handling = saved;
         self.require_handled(&func, name_span);
     }
 
@@ -2807,7 +2904,12 @@ impl<'a> Checker<'a> {
     fn missing_function(&mut self, name: &str, span: Span) {
         if let Some(later) = self.function_later(name, span.line) {
             let in_example = self.program.statements.iter().any(|statement| {
-                matches!(statement, Statement::Check { example: true, span: at, .. } if at.line == span.line)
+                matches!(
+                    statement,
+                    Statement::Check { example: true, span: at, .. }
+                    | Statement::CheckFails { example: true, span: at, .. }
+                        if at.line == span.line
+                )
             });
             let fix = if in_example {
                 format!(
@@ -3741,11 +3843,10 @@ impl<'a> Checker<'a> {
                     self.missing_function(name, *name_span);
                     return Kind::Unknown;
                 };
-                // The call read with `as` is handled by what handles the whole line.
+                // The call read with `as` is handled by what handles the whole line. Any
+                // other call inside this one has to handle its own failures.
                 let saved = self.handling;
-                if read_call(name, args).is_some() {
-                    self.handling = true;
-                }
+                self.handling = read_call(name, args).is_some();
                 self.check_args(name, *name_span, args, &func);
                 self.handling = saved;
                 // Inside a transaction, a database call anywhere in a line is covered by
@@ -5606,6 +5707,7 @@ fn span_of(statement: &Statement) -> Span {
         | Statement::Give { span, .. }
         | Statement::Set { span, .. }
         | Statement::Check { span, .. }
+        | Statement::CheckFails { span, .. }
         | Statement::When { span, .. }
         | Statement::For { span, .. }
         | Statement::Function { span, .. }
@@ -6834,6 +6936,56 @@ say count
         assert!(range.message.contains("but 0.5 isn't whole."));
         let text = problem("fn f(n: whole number)\n  say n\nf(\"1\")\n");
         assert!(text.message.starts_with("f needs a number for n"));
+    }
+
+    const HALF: &str = "fn half(n: number) -> number\n  fails Odd, TooBig\n  when\n    n > 100 -> fail TooBig \"{n} is over 100\"\n    n % 2 == 1 -> fail Odd\n  return n / 2\n";
+
+    #[test]
+    fn a_call_inside_a_handled_call_handles_its_own_failures() {
+        let inside = problem(&format!(
+            "{HALF}x = half(half(3))\n  on Odd -> 0\n  on TooBig -> 1\nsay x\n"
+        ));
+        assert_eq!((inside.line, inside.column), (7, 10));
+        assert!(inside
+            .message
+            .starts_with("half can fail with Odd or TooBig."));
+        let work = "fn show(n: number)\n  fails Odd\n  say n\n";
+        let statement = problem(&format!("{HALF}{work}show(half(3))\n  on Odd -> say 1\n"));
+        assert!(statement.message.starts_with("half can fail"));
+        let tested = problem(&format!("{HALF}check half(half(3)) fails Odd\n"));
+        assert!(tested.message.starts_with("half can fail"));
+    }
+
+    #[test]
+    fn a_check_names_a_failure_the_call_has() {
+        assert!(problems(&format!(
+            "{HALF}check half(3) fails Odd\ncheck half(300) fails TooBig \"300 is over 100\"\ncheck (half(3)) fails Odd\n"
+        ))
+        .is_empty());
+
+        let other = problem(&format!("{HALF}check half(3) fails Od\n"));
+        assert_eq!((other.line, other.column), (7, 21));
+        assert_eq!(
+            other.message,
+            "half(3) doesn't fail with Od.\nIt fails with Odd or TooBig."
+        );
+        assert_eq!(other.suggestion.as_deref(), Some("check half(3) fails Odd"));
+        let never = problem("fn f() -> number\n  return 1\ncheck f() fails Odd\n");
+        assert!(never
+            .message
+            .starts_with("f never fails, so this check can't pass."));
+        let reason = problem(&format!("{HALF}check half(3) fails Odd 5\n"));
+        assert!(reason
+            .message
+            .starts_with("A failure's reason is text, but 5"));
+        let argument = problem(&format!("{HALF}check half(\"a\") fails Odd\n"));
+        assert!(argument.message.starts_with("half needs a number for n"));
+        let missing = problem(&format!("{HALF}check hlf(3) fails Odd\n"));
+        assert!(missing
+            .message
+            .starts_with("There's no function called hlf."));
+        let early = problem("--- example: f(3) fails Odd\nsay 1\nfn f(n: number) -> number\n  fails Odd\n  fail Odd\n");
+        assert!(early.message.contains("An example runs after the fn"));
     }
 
     #[test]

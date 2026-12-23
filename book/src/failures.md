@@ -231,6 +231,8 @@ Put it inside text, so the caller can read it.
 Did you mean:  fail Declined "{5}"
 ```
 
+To test that a call fails when it should, write `check charge(0 USD) fails Declined`. See [Testing that something fails](testing.md#testing-that-something-fails).
+
 ## Try it
 
 1. Charge `0 USD` and handle `Declined`.

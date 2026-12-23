@@ -50,7 +50,7 @@ What works now:
 - **Failures are part of the function.** `fails Declined` names the failure, `fail Declined` leaves with it, and the caller handles it with `on` (stop, or carry on with a value in its place) or passes it on with `try`. `fail Declined "the card has expired"` gives a reason that `on Declined why -> ...` reads, and Quill's own failures carry one too: `on Invalid why -> respond 400, why` tells the caller which field to fix.
 - **Functions state their rules.** `require` says what a function needs and `ensure` says what it promises. `where 1..500` gives a parameter its range. A broken one stops the program and names the value that broke it, and `quill check` finds it first when the call's values are written in the code.
 - **Errors teach.** Every error explains what went wrong, why, and how to fix it, in color in a terminal. `quill explain` shows how Quill read the code.
-- **Tests live with the code.** `check` lines are tests, and examples in doc comments run as tests too.
+- **Tests live with the code.** `check` lines are tests, `check charge(0 USD) fails Declined` tests a failure, and examples in doc comments run as tests too.
 
 None of these ideas is new on its own. Quill's goal is to make them work together, in one language a person can read and a team can trust.
 
@@ -448,7 +448,7 @@ Quill is for backend engineering, financial software, automation, reliable busin
 
 **Running**
 - [x] Bytecode compiler and virtual machine
-- [x] `check` tests and executable doc examples
+- [x] `check` tests, for values and for failures, and executable doc examples
 - [x] Exact `Decimal` numbers
 - [x] Money (`100 USD + 50 USD`; mixed currencies are a mistake; `round half up` to match JavaScript)
 - [x] Ranges on parameters (`guests: number where 1..500`)

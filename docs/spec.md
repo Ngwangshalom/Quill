@@ -776,7 +776,7 @@ fn charge(amount: USD) -> text
   - Each `on` line chooses for itself, so one failure can give a value while another stops.
 - A call on its own line gives nothing back, so the `on` lines under it run statements. A call after `->` there, like `on Oops -> log("x")`, is run as a statement; any other value is a mistake.
 - `try call` is an expression inside a function whose `fails` list includes every failure of that call. It passes those failures upward. `try` on a line by itself is a mistake (§7.7); a call on its own line passes a failure upward with `on NAME -> fail NAME`.
-- A call that can fail, with no `on` and no `try`, is a mistake.
+- A call that can fail, with no `on` and no `try`, is a mistake, except in `check ... fails` (§9.1). This holds for a call inside another call's parentheses too: `on` lines handle the outer call only.
 - `fail NAME TEXT` leaves with a reason: `fail Declined "the amount is {amount}"`. `TEXT` is any text value; anything else is a mistake. `fail NAME` with no reason has `NAME` as its reason, except on an `on NAME` line, where it passes on the reason of the failure being handled. `try` passes the reason on unchanged.
 - `on NAME REASON -> ...` names the reason: `REASON` is a text value that exists only on that `on` line, in its statement or value. It may hide a value of the same name there. `REASON` can't be one of Quill's own words. `on NAME -> ...` ignores the reason.
 - Quill's own failures carry reasons: `Invalid` says what didn't fit (`guests is 900, but it has to be from 1 through 500`); `FileMissing` and `CantWrite` name the file; `NetworkDown` the host and what went wrong; `DatabaseFailed` the database's message, such as `UNIQUE constraint failed: users.email`; `ModelFailed` the model service's answer. The words of these reasons may change between versions; a program compares the failure's name, not its reason.
@@ -1105,13 +1105,24 @@ One side is 37.75 and the other is 37.80.
 
 Both sides of a `check` are calculations. A `check` can't use `and`, `or` or `not` directly: use two checks instead.
 
+```quill
+check charge(0 USD) fails Declined
+check charge(900 USD) fails TooLarge "900 USD is over the limit"
+```
+
+- `check CALL fails NAME` passes when `CALL` fails with `NAME`. `CALL` is one call (§8.6), reading with `as` or `ask` included, in parentheses or not. It needs no `on` and no `try`; a call inside its parentheses handles its own failures.
+- `check CALL fails NAME TEXT` also needs the failure's reason (§8.9) to be exactly `TEXT`, a calculation that gives text.
+- When the call gives a value back, finishes, fails with another name, or gives another reason, the check fails and says which.
+- These are mistakes found before running: a left side that isn't a call, a call that can't fail, a `NAME` the call doesn't fail with, a `TEXT` that isn't text, and `fails DatabaseFailed` inside a `transaction`.
+- A broken `require`, `ensure` or `where` (§8.10) is not a failure. It stops the program.
+
 ### 9.2 `--- example:`
 
 ```quill
 --- example: 0.1 + 0.2 == 0.3
 ```
 
-A doc example is a `check` written inside documentation. It runs exactly like `check`, so examples in documentation can't drift out of date.
+A doc example is a `check` written inside documentation, in either form of §9.1. It runs exactly like `check`, so examples in documentation can't drift out of date.
 
 An example runs where it is written, with one exception: examples directly above a `fn` (with only comments and blank lines between) document that function, and run just after the function is written, so they can call it. When an example fails, Quill points at the line where it was written.
 
@@ -1141,6 +1152,8 @@ Quill reads the whole program and checks it before running anything. If there ar
 - division by a written `0`
 - `when` conditions that aren't true/false
 - `require`, `ensure` and `where` that break the rules in §8.10, and a written value passed outside a parameter's `where` range
+- a written number that isn't whole, like `1.5`, where a `whole number` is named (§8.6)
+- a call that can fail with no `on` and no `try` (§8.9), and a `check ... fails` that can't pass (§9.1)
 - a call made of written values, or names for them that never change, that breaks a `require`, `ensure` or `where` (§8.10). These are looked for once the program has no other mistakes
 - a `for` range whose ends aren't numbers, a `for` that doesn't walk a list, or `set` on the loop's own name
 - a list whose items aren't the same kind, a list position that isn't a whole number from 1, or a record field that isn't there
@@ -1153,6 +1166,7 @@ A few mistakes can only be found while running. When one happens, the program st
 - a calculation whose result is too big for a number (§4.1)
 - a `check` or `--- example:` that is false
 - a `require` or `ensure` that is false, or a value outside a parameter's `where` range, in a call that couldn't be tried before running (§8.10)
+- a value that isn't whole where a `whole number` is named (§8.6)
 - a list position past the end, or a position in an empty list
 - an `average` of a list with no amount in that field (§5.6)
 - a `split` separator or a `replace` old text that is empty (§5.2.1)
@@ -1228,7 +1242,7 @@ say         = "say" value ;
 create      = [ "var" ] NAME "=" value ;
 change      = "set" NAME { "." NAME | "at" sum } "=" value
             | "add" value "to" NAME { "." NAME | "at" sum } ;
-check       = ( "check" | "--- example:" ) sum COMPARE sum ;
+check       = ( "check" | "--- example:" ) ( sum COMPARE sum | call "fails" NAME [ sum ] ) ;
 when        = "when" NEWLINE INDENT case { case } DEDENT ;
 case        = ( value | "else" ) "->" ( case_body NEWLINE | block ) ;
 block       = NEWLINE INDENT block_line { block_line } DEDENT ;   (values created here stay inside)

@@ -26,6 +26,9 @@ pub enum Op {
         op: Comparison,
         example: bool,
     },
+    /// Tests that the call that just ran failed as `check ... fails NAME` says. Pops
+    /// what the call left. The number is a place in `Chunk::failing`.
+    CheckFails(usize),
     /// Pop two numbers and push the result.
     Add,
     Subtract,
@@ -187,6 +190,21 @@ pub enum Op {
     IsWhole,
 }
 
+/// `check charge(0 USD) fails Declined`, kept so the check can say what happened.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Failing {
+    /// The call as it was written.
+    pub call: String,
+    /// The failure it has to end with.
+    pub name: String,
+    /// Whether the reason it has to give is under the call's answer.
+    pub reason: bool,
+    /// Whether the call leaves a value when it doesn't fail.
+    pub gives: bool,
+    /// `true` when the check came from a doc example.
+    pub example: bool,
+}
+
 /// Whose `whole number` a test is about.
 struct Whole<'a> {
     /// The function or type.
@@ -268,6 +286,8 @@ pub struct Chunk {
     pub functions: Vec<Function>,
     /// Every `require` and `ensure`, for `Op::Contract`.
     pub contracts: Vec<ContractInfo>,
+    /// Every `check ... fails ...`.
+    pub failing: Vec<Failing>,
     /// Every `permit` the program writes.
     pub permits: Vec<(Permission, String)>,
     /// Every `allow origin` the program writes.
@@ -491,6 +511,33 @@ impl Compiler {
                     },
                     *span,
                 );
+            }
+            Statement::CheckFails {
+                call,
+                name,
+                reason,
+                span,
+                example,
+                ..
+            } => {
+                if let Some(reason) = reason {
+                    self.expression(reason)?;
+                }
+                self.expression(call)?;
+                self.database_failure_check(*span);
+                let gives = match &call.kind {
+                    ExprKind::Call { name, .. } => self.gives_back(name),
+                    _ => true,
+                };
+                let index = self.chunk.failing.len();
+                self.chunk.failing.push(Failing {
+                    call: call.to_string(),
+                    name: name.clone(),
+                    reason: reason.is_some(),
+                    gives,
+                    example: *example,
+                });
+                self.emit(Op::CheckFails(index), *span);
             }
             Statement::When { arms, .. } => {
                 // Each case: test the condition, skip to the next case if false,
@@ -1284,6 +1331,21 @@ impl Compiler {
         });
         self.emit(Op::Contract(index), contract.span);
         Ok(())
+    }
+
+    /// Whether a call of `name` leaves a value when it doesn't fail.
+    fn gives_back(&self, name: &str) -> bool {
+        match self.functions.get(name) {
+            Some(&index) => match self.chunk.functions.get(index) {
+                Some(function) => function.returns,
+                // A function that calls itself is still being compiled.
+                None => self.fn_returns == Some(true),
+            },
+            None => match crate::native::find(name) {
+                Some((_, native)) => native.result.is_some(),
+                None => true,
+            },
+        }
     }
 
     /// Pushes the arguments and calls `name`.

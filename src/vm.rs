@@ -3,7 +3,7 @@
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-use crate::compiler::{Chunk, ContractInfo, Op, RoundStop};
+use crate::compiler::{Chunk, ContractInfo, Failing, Op, RoundStop};
 use crate::decimal::{minor_digits, Decimal, MathError, Rounding};
 use crate::diagnostic::{Diagnostic, Span};
 use crate::parser::{Comparison, TextTool};
@@ -83,6 +83,7 @@ fn outside_a_trial(op: Op, stack: &[Value]) -> bool {
     match op {
         Op::Say
         | Op::Check { .. }
+        | Op::CheckFails(_)
         | Op::Native(_)
         | Op::Ask(_)
         | Op::Random
@@ -398,6 +399,27 @@ fn execute(
                 let right = pop(&mut stack, span)?;
                 let left = pop(&mut stack, span)?;
                 if let Some(message) = check_failure(op, example, &left, &right) {
+                    return Err(Diagnostic::new(span, message));
+                }
+                stats.checks_passed += 1;
+            }
+            Op::CheckFails(failing) => {
+                let failing = chunk
+                    .failing
+                    .get(failing)
+                    .ok_or_else(|| internal(span, "a check of a failure is missing"))?;
+                let failed = matches!(stack.last(), Some(Value::Failure { .. }));
+                let answer = if failed || failing.gives {
+                    Some(pop(&mut stack, span)?)
+                } else {
+                    None
+                };
+                let reason = if failing.reason {
+                    Some(pop(&mut stack, span)?)
+                } else {
+                    None
+                };
+                if let Some(message) = wrong_failure(failing, answer.as_ref(), reason.as_ref()) {
                     return Err(Diagnostic::new(span, message));
                 }
                 stats.checks_passed += 1;
@@ -1292,6 +1314,48 @@ fn check_failure(op: Comparison, example: bool, left: &Value, right: &Value) -> 
     }
 }
 
+/// Why `check CALL fails NAME` doesn't pass. `answer` is what the call left: a failure,
+/// its value, or nothing.
+fn wrong_failure(
+    failing: &Failing,
+    answer: Option<&Value>,
+    reason: Option<&Value>,
+) -> Option<String> {
+    let Failing { call, name, .. } = failing;
+    let word = if failing.example { "example" } else { "check" };
+    let why = match answer {
+        Some(Value::Failure {
+            name: failed,
+            reason: given,
+        }) => {
+            if failed != name {
+                let because = if given == failed {
+                    String::new()
+                } else {
+                    format!(" ({given})")
+                };
+                format!("{call} has to fail with {name}, but it failed with {failed}{because}.")
+            } else {
+                match reason {
+                    Some(Value::Text(wanted)) if wanted != given => format!(
+                        "{call} failed with {name}, but for another reason.\n\
+                         Its reason is {}, and this {word} expects {}.",
+                        Value::Text(given.clone()).written(),
+                        Value::Text(wanted.clone()).written()
+                    ),
+                    _ => return None,
+                }
+            }
+        }
+        Some(value) => format!(
+            "{call} has to fail with {name}, but it gave back {}.",
+            value.written()
+        ),
+        None => format!("{call} has to fail with {name}, but it finished without failing."),
+    };
+    Some(format!("This {word} failed.\n{why}"))
+}
+
 /// The line that called the function running now.
 fn call_line(chunk: &Chunk, frames: &[Frame]) -> Option<usize> {
     let caller = frames.get(frames.len().checked_sub(2)?)?;
@@ -2012,6 +2076,54 @@ mod tests {
     }
 
     #[test]
+    fn a_check_passes_when_the_call_fails_that_way() {
+        let half = "fn half(n: number) -> number\n  fails Odd, TooBig\n  when\n    n > 100 -> fail TooBig \"{n} is over 100\"\n    n % 2 == 1 -> fail Odd\n  return n / 2\nfn show(x: text)\n  fails Empty\n  when\n    x == \"\" -> fail Empty\n  say x\n";
+        // Nothing is left behind, so the lines after the check still work.
+        let good = "check half(3) fails Odd\ncheck half(300) fails TooBig \"300 is over 100\"\ncheck show(\"\") fails Empty\ncheck \"no\" as list of number fails Invalid\nsay \"done\"\n";
+        assert_eq!(run_source(&format!("{half}{good}")).unwrap(), "done\n");
+
+        let why = |line: &str| {
+            let problem = run_source(&format!("{half}{line}\n")).unwrap_err();
+            assert_eq!(problem.line, 12);
+            problem.message
+        };
+        assert_eq!(
+            why("check half(4) fails Odd"),
+            "This check failed.\nhalf(4) has to fail with Odd, but it gave back 2."
+        );
+        assert_eq!(
+            why("check half(300) fails Odd"),
+            "This check failed.\n\
+             half(300) has to fail with Odd, but it failed with TooBig (300 is over 100)."
+        );
+        assert_eq!(
+            why("check half(3) fails TooBig"),
+            "This check failed.\nhalf(3) has to fail with TooBig, but it failed with Odd."
+        );
+        assert_eq!(
+            why("check half(300) fails TooBig \"too big\""),
+            "This check failed.\nhalf(300) failed with TooBig, but for another reason.\n\
+             Its reason is \"300 is over 100\", and this check expects \"too big\"."
+        );
+        assert_eq!(
+            why("--- example: show(\"\") fails Empty \"x\""),
+            "This example failed.\nshow(\"\") failed with Empty, but for another reason.\n\
+             Its reason is \"Empty\", and this example expects \"x\"."
+        );
+    }
+
+    #[test]
+    fn a_check_of_a_failure_works_inside_a_function_that_calls_itself() {
+        assert_eq!(
+            run_source(
+                "fn down(n: number) -> number\n  fails Below\n  when\n    n < 0 -> fail Below\n    n == 0 -> check down(n - 1) fails Below\n  return n\nsay down(0)\n  on Below -> say \"below\"\n"
+            )
+            .unwrap(),
+            "0\n"
+        );
+    }
+
+    #[test]
     fn a_loop_creates_its_names_again_on_every_pass() {
         assert_eq!(
             run_source(
@@ -2135,6 +2247,7 @@ mod tests {
             picks: Vec::new(),
             functions: Vec::new(),
             contracts: Vec::new(),
+            failing: Vec::new(),
             slot_count,
             ..Chunk::default()
         }

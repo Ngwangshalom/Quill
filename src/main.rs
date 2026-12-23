@@ -42,6 +42,7 @@ A program is one statement per line:
   add \"Amina\" to names           put an item at the end of a var list
   say \"Total: {total}\"           show a value; {} puts a value inside text
   check total == 38.50           a test; quill test runs these
+  check pay(0) fails Declined    a test that a call fails with that name
   --- example: price > 10        a doc example, also run by quill test
   -- a comment
 
