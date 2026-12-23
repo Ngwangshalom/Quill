@@ -1429,3 +1429,31 @@ fn a_service_can_keep_its_routes_in_brought_files() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn check_finds_a_broken_contract_in_a_brought_file() {
+    let dir = std::env::temp_dir().join(format!("quill-early-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("bank.quill"),
+        "fn withdraw(balance: USD, amount: USD) -> USD\n  ensure result >= 0 USD\n  return balance - amount\n",
+    )
+    .unwrap();
+    let main = dir.join("main.quill");
+    std::fs::write(
+        &main,
+        "bring bank\nsay \"started\"\nsay withdraw(10 USD, 30 USD)\n",
+    )
+    .unwrap();
+    for command in ["check", "run"] {
+        let output = quill(&[command, main.to_str().unwrap()]);
+        assert_reported_problem(&output);
+        assert_eq!(stdout(&output), "", "nothing should run");
+        let shown = stderr(&output);
+        assert!(shown.contains("Problem on line 2 of"), "{shown}");
+        assert!(shown.contains("bank.quill"), "{shown}");
+        assert!(shown.contains("trying the call on line 3 of"), "{shown}");
+        assert!(shown.contains("main.quill"), "{shown}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -46,6 +46,7 @@ source (.quill) → lexer → parser → checker → compiler → VM
 | `src/checker.rs` | Finds mistakes before anything runs: unknown names, values created twice, ... |
 | `src/compiler.rs` | Turns checked statements into bytecode instructions |
 | `src/vm.rs` | Runs the bytecode |
+| `src/early.rs` | Tries calls made of written values before the program runs, to find broken contracts |
 | `src/value.rs` | The values programs work with at runtime |
 | `src/native.rs` | Quill's own functions (`read_file`, `fetch`, `query`, ...) and the permits that guard them |
 | `src/database.rs` | `bring db`: SQLite (`rusqlite`) and PostgreSQL (`postgres`), same `query` / `change`, values bound by `:name` |

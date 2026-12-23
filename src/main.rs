@@ -294,7 +294,8 @@ the place of the call's answer, and the program carries on:
 
 require says what has to be true when a function is called. ensure says what
 is true when it gives back, and result is the value it gives back. When one
-is false, the program stops and says which values broke it:
+is false, the program stops and says which values broke it. quill check finds
+it first when the call's values are written in the code:
 
   fn withdraw(balance: USD, amount: USD) -> USD
     require amount > 0 USD

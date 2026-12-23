@@ -23,7 +23,7 @@ Together they are the function's contract: what it needs, and what it promises. 
 
 ## When a require is broken
 
-If the caller passes a value the function doesn't accept, the program stops at the `require` line. Quill says what the value was, and which call passed it:
+If the caller passes a value the function doesn't accept, Quill stops at the `require` line. It says what the value was, and which call passed it:
 
 ```quill,error,file=bank.quill
 fn withdraw(balance: USD, amount: USD) -> USD
@@ -41,13 +41,14 @@ Problem on line 2 of bank.quill:
       ^^^^^^^^^^^^^^^^^^^^^^
 withdraw requires amount > 0 USD, but amount is -5 USD.
 The call on line 6 gave withdraw a value it doesn't accept. Check the value before calling withdraw.
+Quill found this by trying that call before running the program.
 ```
 
 A broken `require` is the caller's mistake. `withdraw` never ran a line of its own work, so nothing was taken from the balance.
 
 ## When an ensure is broken
 
-If the function is about to give back a value that breaks its own promise, the program stops at the `ensure` line instead:
+If the function is about to give back a value that breaks its own promise, Quill stops at the `ensure` line instead:
 
 ```quill,error,file=bank.quill
 fn withdraw(balance: USD, amount: USD) -> USD
@@ -65,6 +66,7 @@ Problem on line 3 of bank.quill:
       ^^^^^^^^^^^^^^^^^^^^^^
 withdraw ensures result >= 0 USD, but result is -20 USD.
 The mistake is inside withdraw: it was about to give back a value that breaks its own ensure.
+Quill found this by trying the call on line 6 before running the program.
 ```
 
 A broken `ensure` is the function's own mistake. Here `withdraw` let someone take more than they had. One way to fix it is a second `require`, so the caller has to check first:
@@ -102,6 +104,37 @@ say left
 ```output
 70 USD
 ```
+
+## Found before running
+
+The last line of both problems says that Quill found them **before running the program**. When every value in a call is written right there, like `withdraw(10 USD, 30 USD)`, the call does the same thing every time, so Quill tries it first. `quill check` finds these mistakes too, and so does your editor as you type.
+
+A calculation with written values counts as well, like `withdraw(5 USD * 2, 30 USD)`. When a value has a name, comes from a file or a request, or changes in a loop, Quill waits, and tests the contract when the call runs:
+
+```quill,error,file=bank.quill
+fn withdraw(balance: USD, amount: USD) -> USD
+  require amount > 0 USD
+  ensure result >= 0 USD
+  return balance - amount
+
+wanted = 30 USD
+say "Opening the bank"
+say withdraw(10 USD, wanted)
+```
+
+```output
+Opening the bank
+Problem on line 3 of bank.quill:
+
+      ensure result >= 0 USD
+      ^^^^^^^^^^^^^^^^^^^^^^
+withdraw ensures result >= 0 USD, but result is -20 USD.
+The mistake is inside withdraw: it was about to give back a value that breaks its own ensure.
+```
+
+This time the program started, said its first line, and then stopped. So "No problems found" from `quill check` doesn't promise that every contract will hold. It means that none of the calls Quill could try broke one.
+
+Trying a call never does anything outside it. Quill stops trying when the function reaches a `say`, a file, a web request, a database, `today`, `now` or a random number, and gives up on a call that works for long. Whatever it couldn't try is tested while the program runs.
 
 ## A range on a parameter: where
 
@@ -225,9 +258,9 @@ They look alike, but each one answers a different question:
 
 | Word | Who is wrong when it happens | What happens |
 |---|---|---|
-| `require` | the caller passed a value the function doesn't accept | the program stops |
+| `require` | the caller passed a value the function doesn't accept | Quill stops before running, or the program stops |
 | `where` | the caller passed a value outside the parameter's range | Quill stops before running, or the program stops |
-| `ensure` | the function broke its own promise | the program stops |
+| `ensure` | the function broke its own promise | Quill stops before running, or the program stops |
 | `fails` | nobody: it is a normal outcome, like a declined card | the caller handles it with `on` |
 | `check` | a test found a wrong answer | `quill test` reports it |
 

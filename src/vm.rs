@@ -36,10 +36,135 @@ pub fn run_with_budget(chunk: &Chunk, out: &mut impl Write, steps: u64) -> Resul
         out,
         &mut RunStats::default(),
         frames,
-        Some(steps),
+        &mut Some(steps),
+        None,
         None,
     )
     .map(|_| ())
+}
+
+/// A call tried before the program runs, to see whether it breaks a contract.
+#[derive(Default)]
+struct Trial {
+    /// Set when the run stopped at a broken contract, and not for another reason.
+    broken: bool,
+}
+
+/// `split AMOUNT into COUNT` makes `COUNT` values in one step, so a trial stops at more.
+const TRIAL_PARTS: i128 = 1_000;
+
+/// Runs `chunk`, one call and its written arguments, without any effect. Gives back the
+/// contract it breaks, if any, and how much of `work` it used.
+pub fn try_call(chunk: &Chunk, work: u64) -> (Option<Diagnostic>, u64) {
+    let frames = vec![Frame {
+        function: None,
+        slots: vec![None; chunk.slot_count],
+        next: 0,
+    }];
+    let mut trial = Trial::default();
+    let mut left = Some(work);
+    let result = execute(
+        chunk,
+        &mut std::io::sink(),
+        &mut RunStats::default(),
+        frames,
+        &mut left,
+        None,
+        Some(&mut trial),
+    );
+    let broken = result.err().filter(|_| trial.broken);
+    (broken, work - left.unwrap_or(0))
+}
+
+/// Whether a trial has to stop before `op`: it prints, asks, waits, touches a file or a
+/// database, or gives a different answer another time. A new instruction has to be
+/// placed here, so it can't slip into a trial by accident.
+fn outside_a_trial(op: Op, stack: &[Value]) -> bool {
+    match op {
+        Op::Say
+        | Op::Check { .. }
+        | Op::Native(_)
+        | Op::Ask(_)
+        | Op::Random
+        | Op::PickFrom
+        | Op::Seed
+        | Op::Begin
+        | Op::Commit
+        | Op::Rollback => true,
+        Op::Clock { part, .. } => {
+            matches!(part, crate::clock::Part::Today | crate::clock::Part::Now)
+        }
+        Op::Split { by_shares: false } => match stack.last() {
+            Some(Value::Number(count)) => *count > Decimal::from_int(TRIAL_PARTS),
+            _ => true,
+        },
+        Op::Split { by_shares: true }
+        | Op::Constant(_)
+        | Op::Store(_)
+        | Op::Load(_)
+        | Op::Add
+        | Op::Subtract
+        | Op::Multiply
+        | Op::Divide
+        | Op::Remainder
+        | Op::Negate
+        | Op::Not
+        | Op::Compare(_)
+        | Op::Join(_)
+        | Op::JumpIfFalse(_)
+        | Op::Jump(_)
+        | Op::List(_)
+        | Op::Record(_)
+        | Op::Length
+        | Op::First
+        | Op::Append
+        | Op::Round { .. }
+        | Op::Convert(_)
+        | Op::Read(_)
+        | Op::GetAt
+        | Op::SetAt
+        | Op::GetField(_)
+        | Op::Pluck(_)
+        | Op::Pick(_)
+        | Op::SumField { .. }
+        | Op::Group { .. }
+        | Op::Gather { .. }
+        | Op::AverageField { .. }
+        | Op::Text(_)
+        | Op::Hash
+        | Op::SortBy { .. }
+        | Op::Bearer
+        | Op::SetField(_)
+        | Op::Dup
+        | Op::Swap
+        | Op::Call(_)
+        | Op::Return(_)
+        | Op::WrapFound
+        | Op::MakeMissing
+        | Op::MatchFound(_)
+        | Op::Fail
+        | Op::OnFail(..)
+        | Op::Contract(_) => false,
+    }
+}
+
+/// How big a value is, counted no further than `limit`. A trial pays for the size of
+/// what it makes, so text or a list that keeps doubling ends it early.
+fn size_of(value: &Value, limit: u64) -> u64 {
+    let mut size = 1;
+    let mut add = |inner: &Value| {
+        if size < limit {
+            size += size_of(inner, limit - size);
+        }
+    };
+    match value {
+        Value::Text(text) => size += text.len() as u64,
+        Value::List(items) => items.iter().for_each(&mut add),
+        Value::Record(fields) => fields.iter().for_each(|(_, value)| add(value)),
+        Value::Found(inner) => add(inner),
+        _ => {}
+    }
+    size.min(limit)
 }
 
 /// Counts successful assertions, including those before a runtime failure.
@@ -59,7 +184,7 @@ pub fn run_with_stats(
         slots: vec![None; chunk.slot_count],
         next: 0,
     }];
-    execute(chunk, out, stats, frames, None, None).map(|_| ())
+    execute(chunk, out, stats, frames, &mut None, None, None).map(|_| ())
 }
 
 /// Calls function `index` of `chunk` with `args`, as a route is called for a request,
@@ -94,7 +219,15 @@ pub fn call_function(
         waited: Duration::ZERO,
         limit,
     });
-    let mut stack = execute(chunk, out, &mut RunStats::default(), frames, None, deadline)?;
+    let mut stack = execute(
+        chunk,
+        out,
+        &mut RunStats::default(),
+        frames,
+        &mut None,
+        deadline,
+        None,
+    )?;
     Ok(stack.pop())
 }
 
@@ -134,8 +267,9 @@ fn execute(
     out: &mut impl Write,
     stats: &mut RunStats,
     mut frames: Vec<Frame>,
-    mut step_budget: Option<u64>,
+    step_budget: &mut Option<u64>,
     mut deadline: Option<Deadline>,
+    mut trial: Option<&mut Trial>,
 ) -> Result<Vec<Value>, Diagnostic> {
     let mut stack: Vec<Value> = Vec::new();
     let mut chance = crate::chance::Chance::default();
@@ -217,6 +351,9 @@ fn execute(
             if ticks.is_multiple_of(STEPS_BETWEEN_CLOCK_CHECKS) && clock.passed() {
                 return Err(too_long(span, clock.limit));
             }
+        }
+        if trial.is_some() && outside_a_trial(op, &stack) {
+            return Err(internal(span, "a trial reached something outside its call"));
         }
         let mut next = at + 1;
         match op {
@@ -783,12 +920,18 @@ fn execute(
                         .contracts
                         .get(contract)
                         .ok_or_else(|| internal(span, "a contract is missing"))?;
+                    if let Some(trial) = trial.as_deref_mut() {
+                        trial.broken = true;
+                    }
                     return Err(Diagnostic::new(
                         span,
                         broken_contract(contract, &frames[index].slots, call_line(chunk, &frames)),
                     ));
                 }
             }
+        }
+        if let (Some(_), Some(left), Some(top)) = (&trial, step_budget.as_mut(), stack.last()) {
+            *left -= size_of(top, *left);
         }
         if let Some(frame) = frames.get_mut(index) {
             frame.next = next;

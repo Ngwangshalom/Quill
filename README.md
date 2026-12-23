@@ -48,7 +48,7 @@ What works now:
 - **JSON you can trust.** `body as Booking` reads JSON and checks every field and rule before the program uses it, or fails with `Invalid`. `json(booking)` writes it back.
 - **Programs grow across files.** `bring billing` uses the functions and types written in billing.quill. A service can keep each part in its own folder, `bookings/types.quill`, `rules.quill` and `routes.quill`, brought into one server. A mistake in a brought file names that file.
 - **Failures are part of the function.** `fails Declined` names the failure, `fail Declined` leaves with it, and the caller handles it with `on` (stop, or carry on with a value in its place) or passes it on with `try`. `fail Declined "the card has expired"` gives a reason that `on Declined why -> ...` reads, and Quill's own failures carry one too: `on Invalid why -> respond 400, why` tells the caller which field to fix.
-- **Functions state their rules.** `require` says what a function needs and `ensure` says what it promises. `where 1..500` gives a parameter its range. A broken one stops the program and names the value that broke it.
+- **Functions state their rules.** `require` says what a function needs and `ensure` says what it promises. `where 1..500` gives a parameter its range. A broken one stops the program and names the value that broke it, and `quill check` finds it first when the call's values are written in the code.
 - **Errors teach.** Every error explains what went wrong, why, and how to fix it, in color in a terminal. `quill explain` shows how Quill read the code.
 - **Tests live with the code.** `check` lines are tests, and examples in doc comments run as tests too.
 
@@ -288,9 +288,10 @@ Problem on line 2 of bank.quill:
       ^^^^^^^^^^^^^^^^^^^^^^
 withdraw requires amount > 0 USD, but amount is -5 USD.
 The call on line 9 gave withdraw a value it doesn't accept. Check the value before calling withdraw.
+Quill found this by trying that call before running the program.
 ```
 
-Proving contracts before the program runs comes later.
+A call whose values are all written in the code, like `withdraw(100 USD, -5 USD)`, is tried before the program runs, so `quill check` finds the mistake. Any other call is tested while the program runs. Proving a contract for every possible value comes later.
 
 ### Dates and times
 
@@ -454,7 +455,7 @@ Quill is for backend engineering, financial software, automation, reliable busin
 - [x] Types with rules on their fields (`type Booking`, `guests: number where 1..500`)
 - [x] Choices (`type Status is one of pending, paid, refunded`), with a `when` that must handle every choice
 - [x] Lists that grow (`add item to orders`, `morning + evening`)
-- [x] `require` / `ensure` contracts (runtime)
+- [x] `require` / `ensure` contracts (while running, and before running for calls made of written values)
 
 **Ecosystem**
 - [x] Permissions (`permit`), files, and settings
@@ -474,7 +475,7 @@ Quill is for backend engineering, financial software, automation, reliable busin
 
 **Later**
 - [ ] Safe concurrency
-- [ ] Static verification of contracts
+- [ ] Static verification of contracts, for every value
 
 ## Contributing
 

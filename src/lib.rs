@@ -11,6 +11,7 @@ pub mod compiler;
 pub mod database;
 pub mod decimal;
 pub mod diagnostic;
+pub mod early;
 pub mod explain;
 pub mod json;
 pub mod lexer;
@@ -61,6 +62,10 @@ pub fn compile_file(
             .parent()
             .map(|folder| folder.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let broken = early::broken_contracts(&chunk, &files);
+        if !broken.is_empty() {
+            return Err(broken);
+        }
         Ok(chunk)
     });
     (result, files)
