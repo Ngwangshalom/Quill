@@ -52,8 +52,9 @@ pub enum Op {
     Length,
     /// Pop a list and push its first item as found, or missing when it is empty.
     First,
-    /// Pop an item and a list, and push the list with the item added at the end.
-    Append,
+    /// Pop an item and put it at the end of the list in a slot. It changes the slot, as
+    /// `Store` does.
+    Append(usize),
     /// Pop a number or money and push it rounded. `Places` pops the count of places first.
     Round {
         rule: Rounding,
@@ -75,6 +76,17 @@ pub enum Op {
     Ask(usize),
     /// Pop an index and a list, and push the item. Position 1 is the first item.
     GetAt,
+    /// Push how many items the list in a slot has. This, `ItemOf` and `FieldOf` read the
+    /// slot where it is. `Load` would copy the whole list or record first, so a loop over
+    /// a long list would copy it on every pass.
+    LengthOf(usize),
+    /// Pop an index, and push that item of the list in a slot.
+    ItemOf(usize),
+    /// Push a field of the record in a slot. `name` is the constant with the field's name.
+    FieldOf {
+        slot: usize,
+        name: usize,
+    },
     /// Pop a new item, an index and a list, and push the list with that item replaced.
     SetAt,
     /// Pop a record and push `constants[index]`'s field. The constant is the field's name as text.
@@ -391,7 +403,13 @@ impl Compiler {
                 steps,
                 span,
             } => {
-                // `add item to orders` runs as `set orders = orders + list item`.
+                if steps.is_empty() {
+                    let slot = self.slot(name, *name_span)?;
+                    self.expression(item)?;
+                    self.emit(Op::Append(slot), *span);
+                    return Ok(());
+                }
+                // `add 5 to shop.items` runs as `set shop.items = shop.items + list 5`.
                 let mut list = Expr {
                     kind: ExprKind::Name(name.clone()),
                     span: *name_span,
@@ -751,9 +769,14 @@ impl Compiler {
                 }
             }
             ExprKind::At { list, index, .. } => {
-                self.expression(list)?;
-                self.expression(index)?;
-                self.emit(Op::GetAt, span);
+                if let Some(slot) = self.named_slot(list) {
+                    self.expression(index)?;
+                    self.emit(Op::ItemOf(slot), span);
+                } else {
+                    self.expression(list)?;
+                    self.expression(index)?;
+                    self.emit(Op::GetAt, span);
+                }
             }
             ExprKind::Field { record, name, .. } => {
                 // `Status.paid` is the choice, kept as its text.
@@ -763,9 +786,13 @@ impl Compiler {
                         return Ok(());
                     }
                 }
-                self.expression(record)?;
                 let index = self.field_name(name);
-                self.emit(Op::GetField(index), span);
+                if let Some(slot) = self.named_slot(record) {
+                    self.emit(Op::FieldOf { slot, name: index }, span);
+                } else {
+                    self.expression(record)?;
+                    self.emit(Op::GetField(index), span);
+                }
             }
             ExprKind::Get { fields, list, .. } => {
                 self.expression(list)?;
@@ -794,8 +821,12 @@ impl Compiler {
                 list, condition, ..
             } => self.filter(list, condition, span)?,
             ExprKind::Count { list, .. } => {
-                self.expression(list)?;
-                self.emit(Op::Length, span);
+                if let Some(slot) = self.named_slot(list) {
+                    self.emit(Op::LengthOf(slot), span);
+                } else {
+                    self.expression(list)?;
+                    self.emit(Op::Length, span);
+                }
             }
             ExprKind::First { list, .. } => {
                 self.expression(list)?;
@@ -1278,16 +1309,14 @@ impl Compiler {
 
         let loop_start = self.code.len();
         self.emit(Op::Load(index_slot), span);
-        self.emit(Op::Load(list_slot), list.span);
-        self.emit(Op::Length, list.span);
+        self.emit(Op::LengthOf(list_slot), list.span);
         self.emit(Op::Compare(Comparison::Greater), span);
         let to_body = self.emit(Op::JumpIfFalse(0), span);
         let leave = self.emit(Op::Jump(0), span);
         self.patch(to_body);
 
-        self.emit(Op::Load(list_slot), list.span);
         self.emit(Op::Load(index_slot), name_span);
-        self.emit(Op::GetAt, name_span);
+        self.emit(Op::ItemOf(list_slot), name_span);
         self.emit(Op::Store(item_slot), name_span);
         for statement in body {
             self.statement(statement)?;
@@ -1335,16 +1364,14 @@ impl Compiler {
 
         let loop_start = self.code.len();
         self.emit(Op::Load(index_slot), span);
-        self.emit(Op::Load(list_slot), list.span);
-        self.emit(Op::Length, list.span);
+        self.emit(Op::LengthOf(list_slot), list.span);
         self.emit(Op::Compare(Comparison::Greater), span);
         let to_body = self.emit(Op::JumpIfFalse(0), span);
         let leave = self.emit(Op::Jump(0), span);
         self.patch(to_body);
 
-        self.emit(Op::Load(list_slot), list.span);
         self.emit(Op::Load(index_slot), span);
-        self.emit(Op::GetAt, span);
+        self.emit(Op::ItemOf(list_slot), span);
         self.emit(Op::Store(item_slot), span);
         let mut previous = Vec::new();
         for field in &fields {
@@ -1364,10 +1391,8 @@ impl Compiler {
         }
         tested?;
         let skip = self.emit(Op::JumpIfFalse(0), condition.span);
-        self.emit(Op::Load(kept_slot), span);
         self.emit(Op::Load(item_slot), span);
-        self.emit(Op::Append, span);
-        self.emit(Op::Store(kept_slot), span);
+        self.emit(Op::Append(kept_slot), span);
         self.patch(skip);
 
         self.emit(Op::Load(index_slot), span);
@@ -1422,6 +1447,15 @@ impl Compiler {
         let slot = self.slot_count;
         self.slot_count += 1;
         slot
+    }
+
+    /// The slot of `expr` when it is only a name, so it can be read without a copy.
+    fn named_slot(&self, expr: &Expr) -> Option<usize> {
+        match &expr.kind {
+            ExprKind::Name(name) => self.slots.get(name).copied(),
+            ExprKind::Group(inner) => self.named_slot(inner),
+            _ => None,
+        }
     }
 
     /// The slot of an existing value.

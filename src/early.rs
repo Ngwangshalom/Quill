@@ -205,7 +205,9 @@ impl Body<'_> {
         let mut stores = vec![0usize; self.slot_count];
         let mut names = vec![None; self.slot_count];
         for (at, op) in self.code.iter().enumerate() {
-            let Op::Store(slot) = *op else { continue };
+            let (Op::Store(slot) | Op::Append(slot)) = *op else {
+                continue;
+            };
             if slot < self.params || slot >= self.slot_count {
                 continue;
             }

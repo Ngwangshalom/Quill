@@ -117,13 +117,16 @@ fn outside_a_trial(op: Op, stack: &[Value]) -> bool {
         | Op::Record(_)
         | Op::Length
         | Op::First
-        | Op::Append
+        | Op::Append(_)
         | Op::Round { .. }
         | Op::Convert(_)
         | Op::Read(_)
         | Op::GetAt
         | Op::SetAt
         | Op::GetField(_)
+        | Op::LengthOf(_)
+        | Op::ItemOf(_)
+        | Op::FieldOf { .. }
         | Op::Pluck(_)
         | Op::Pick(_)
         | Op::SumField { .. }
@@ -374,13 +377,7 @@ fn execute(
                 *target = Some(value);
             }
             Op::Load(slot) => {
-                let value = frames[index]
-                    .slots
-                    .get(slot)
-                    .cloned()
-                    .flatten()
-                    .ok_or_else(|| internal(span, "a value was read before it was set"))?;
-                stack.push(value);
+                stack.push(stored(&frames[index], slot, span)?.clone());
             }
             Op::Say => {
                 let value = pop(&mut stack, span)?;
@@ -585,16 +582,16 @@ fn execute(
                     Err(message) => return Err(Diagnostic::new(span, message)),
                 }
             }
-            Op::Append => {
+            Op::Append(slot) => {
                 let item = pop(&mut stack, span)?;
-                let Value::List(mut items) = pop(&mut stack, span)? else {
+                let list = frames[index].slots.get_mut(slot).and_then(Option::as_mut);
+                let Some(Value::List(items)) = list else {
                     return Err(internal(
                         span,
                         "an item added to something that isn't a list",
                     ));
                 };
                 items.push(item);
-                stack.push(Value::List(items));
             }
             Op::GetAt => {
                 let index = pop_number(&mut stack, span)?;
@@ -604,6 +601,27 @@ fn execute(
                     return Err(internal(span, "an item from something that isn't a list"));
                 };
                 stack.push(items[position].clone());
+            }
+            Op::LengthOf(slot) => {
+                let Value::List(items) = stored(&frames[index], slot, span)? else {
+                    return Err(internal(span, "the length of something that isn't a list"));
+                };
+                let length = Decimal::from_int(items.len() as i128);
+                stack.push(Value::Number(length));
+            }
+            Op::ItemOf(slot) => {
+                let wanted = pop_number(&mut stack, span)?;
+                let list = stored(&frames[index], slot, span)?;
+                let position = list_position(list, wanted, span)?;
+                let Value::List(items) = list else {
+                    return Err(internal(span, "an item from something that isn't a list"));
+                };
+                stack.push(items[position].clone());
+            }
+            Op::FieldOf { slot, name } => {
+                let name = field_name(chunk, name, span)?;
+                let record = stored(&frames[index], slot, span)?;
+                stack.push(record_field(record, &name, span)?);
             }
             Op::SetAt => {
                 let new_item = pop(&mut stack, span)?;
@@ -1854,6 +1872,15 @@ fn record_field(record: &Value, name: &str, span: Span) -> Result<Value, Diagnos
         })
 }
 
+/// The value in a slot, read where it is.
+fn stored(frame: &Frame, slot: usize, span: Span) -> Result<&Value, Diagnostic> {
+    frame
+        .slots
+        .get(slot)
+        .and_then(Option::as_ref)
+        .ok_or_else(|| internal(span, "a value was read before it was set"))
+}
+
 fn pop(stack: &mut Vec<Value>, span: Span) -> Result<Value, Diagnostic> {
     stack
         .pop()
@@ -2853,6 +2880,25 @@ say with_vat(20 USD)
 var shop = record items = list \"a\"\nadd \"b\" to shop.items\nsay shop.items\n\
 var groups = list (list 1), (list 2)\nadd 9 to groups at 2\nsay count of groups\nsay groups at 2\n";
         assert_eq!(run_source(source).unwrap(), "n1, n2, n3\na, b\n2\n2, 9\n");
+    }
+
+    #[test]
+    fn a_long_list_is_walked_without_copying_it() {
+        // Copying the list on each pass would take minutes here, not a moment.
+        let source = "type Guest\n  points: number\n  name: text\ntype Pool\n  each: number\n  guests: list of Guest\n\
+fn total(pool: Pool) -> number\n  var sum_so_far = 0\n  for guest in pool.guests\n    set sum_so_far = sum_so_far + guest.points * pool.each\n  return sum_so_far\n\
+var guests = list of Guest\nfor n in 1..20000\n  add (Guest points = n, name = \"a guest\") to guests\n\
+say count of guests\nsay (guests at 20000).points\nsay total(Pool each = 2, guests = guests)\nsay count of guests where points > 19990\n";
+        let started = Instant::now();
+        assert_eq!(run_source(source).unwrap(), "20000\n20000\n400020000\n10\n");
+        assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    #[test]
+    fn changing_a_list_leaves_the_one_it_came_from() {
+        let source = "first = list 1, 2\nvar second = first\nadd 3 to second\nset second at 1 = 9\nsay first\nsay second\n\
+var third = list 1, 2\nfor n in third\n  add n * 10 to third\nsay third\n";
+        assert_eq!(run_source(source).unwrap(), "1, 2\n9, 2, 3\n1, 2, 10, 20\n");
     }
 
     #[test]
