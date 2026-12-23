@@ -1,0 +1,50 @@
+-- The monthly draw, as a small private service. The caller keeps the guests, the
+-- random ticket and the prize. This service only applies the rules, and keeps nothing.
+--
+-- What it shows: a route behind a secret key, a body checked against a type with the
+-- field to fix in the answer, contracts, and failures that say why.
+--
+-- Run:   REWARDS_KEY=desk-key quill run examples/rewards/server.quill
+-- Try, in order: ask how many entries there are, draw a ticket from 1 to that many,
+-- and ask whose it is.
+--   curl localhost:8080/draw/totals -H "Authorization: Bearer desk-key" \
+--     -d '{"points_per_entry":20,"guests":[{"points":20,"multiplier":1},{"points":75,"multiplier":2}]}'
+--   curl localhost:8080/draw/winner -H "Authorization: Bearer desk-key" \
+--     -d '{"points_per_entry":20,"guests":[{"points":20,"multiplier":1},{"points":75,"multiplier":2}],"ticket":3}'
+bring web
+bring sessions
+bring draw
+permit env "REWARDS_KEY"
+
+-- Whether the caller sent the key. With no REWARDS_KEY set, nobody gets in. The hashes
+-- are compared, not the keys, so the time it takes says nothing about the key.
+fn allowed(sent: maybe text) -> true/false
+  when env("REWARDS_KEY")
+    missing -> return false
+    found key ->
+      when sent
+        missing -> return false
+        found token -> return key != "" and hash token == hash key
+
+route GET "/health"
+  respond 200, "ok"
+
+route POST "/draw/totals"
+  when
+    not allowed(bearer of request) -> respond 401, "Send Authorization: Bearer and the key."
+  pool = request.body as Pool
+    on Invalid why -> respond 400, why
+  counted = totals(pool)
+    on NotWhole why -> respond 400, why
+  respond 200, counted
+
+route POST "/draw/winner"
+  when
+    not allowed(bearer of request) -> respond 401, "Send Authorization: Bearer and the key."
+  draw = request.body as Draw
+    on Invalid why -> respond 400, why
+  won = winner(draw)
+    on NobodyEntered why -> respond 409, why
+    on BadTicket why -> respond 400, why
+    on NotWhole why -> respond 400, why
+  respond 200, won
