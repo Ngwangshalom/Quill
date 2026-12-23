@@ -39,7 +39,7 @@ Town Hall
 500 USD
 ```
 
-`as Booking` checks that every field is there, that each one is the right kind, and that `guests` is from 1 through 500. Money is read exactly, from a number or from text like `"500.00"`, so no cent is lost. A number is read the same way, from `2.5` or from `"2.5"`; that is how a database hands back a number that isn't whole. Fields the type doesn't name are left out.
+`as Booking` checks that every field is there, that each one is the right kind, and that `guests` is from 1 through 500. Money is read exactly, from a number or from text like `"500.00"`, so no cent is lost. A number is read the same way, from `2.5` or from `"2.5"`; that is how a database hands back a number that isn't whole. Fields the type doesn't name are left out. A field that is a `whole number` refuses `2.5`.
 
 When the text doesn't fit, `as` fails with `Invalid`, and the program says what happens, like any [failure](failures.md). Here a booking for 9000 guests is refused:
 

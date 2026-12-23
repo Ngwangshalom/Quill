@@ -177,6 +177,29 @@ A Booking can't be made with a value outside that range. Check the value before 
 
 A function that takes a `Booking` checks the rules too, so even a plain `record` with the same fields can't bring a value outside the range into it. Inside the function, `b.guests` is always from 1 through 500.
 
+### Whole numbers
+
+`guests: number where 1..500` takes 120, but it takes 120.5 too, because that is a number from 1 through 500. When a field counts something, write `whole number`. It can have a range as well:
+
+```quill,error,file=hall.quill
+type Booking
+  venue: text
+  guests: whole number where 1..500
+
+half = Booking venue = "Town Hall", guests = 120.5
+```
+
+```output
+Problem on line 5 of hall.quill:
+
+    half = Booking venue = "Town Hall", guests = 120.5
+                                                 ^^^^^
+A Booking takes guests as a whole number, but 120.5 isn't whole.
+Line 3 says guests: whole number. Write a number with nothing after the point.
+```
+
+It is checked in the same places as a range: when a record is made, when a function takes one, and when [JSON](json.md) or a [database](database.md) row is read `as Booking`. See [Whole numbers](functions.md#whole-numbers).
+
 ## Choices: one of a few values
 
 Some values can only be one of a few things. An order is pending, paid or refunded, and nothing else. Text like `"paid"` would let a typo like `"payd"` slip through, so Quill has **choices**. Write `type`, the name, `is one of`, and the choices:
@@ -406,8 +429,8 @@ Hold something that names the other Person instead, like its id.
 
 ## Try it
 
-1. Write `type Student` with `name: text` and `score: number where 0..100`. Make two students and `say` each one.
-2. Make a student with a score of `120` and read what Quill says.
+1. Write `type Student` with `name: text` and `score: whole number where 0..100`. Make two students and `say` each one.
+2. Make a student with a score of `120`, then one with `80.5`, and read what Quill says.
 3. Write `fn passed(s: Student) -> true/false` that gives back whether the score is 50 or more.
 4. Put your students in a list, and `say get name of students where score >= 50`.
 5. Write `type Size is one of small, medium, large`, and a function that gives back a price for each size with `when`. Take one case away and read what Quill says.

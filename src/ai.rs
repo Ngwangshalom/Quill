@@ -274,6 +274,7 @@ fn schema(shape: &Shape) -> Json {
     match shape {
         Shape::Text => json!({"type": "string"}),
         Shape::Number => json!({"type": "number"}),
+        Shape::Whole => json!({"type": "integer"}),
         Shape::Bool => json!({"type": "boolean"}),
         Shape::Money(code) => {
             json!({"type": "number", "description": format!("an amount in {code}")})
@@ -348,6 +349,11 @@ mod tests {
         assert!(none.starts_with("ask needs a key for a model"));
         let unset_key = provider(&permits(&["ANTHROPIC_API_KEY"]), |_| None).unwrap_err();
         assert!(unset_key.starts_with("ask needs the setting ANTHROPIC_API_KEY"));
+    }
+
+    #[test]
+    fn a_whole_number_is_asked_for_as_an_integer() {
+        assert_eq!(schema(&Shape::Whole).to_string(), r#"{"type":"integer"}"#);
     }
 
     #[test]

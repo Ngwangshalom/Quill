@@ -183,6 +183,18 @@ pub enum Op {
     /// Pop true/false, and stop the program unless it is true.
     /// `contracts[index]` says which `require` or `ensure` it was.
     Contract(usize),
+    /// Takes a value and leaves `true` when every number in it is whole.
+    IsWhole,
+}
+
+/// Whose `whole number` a test is about.
+struct Whole<'a> {
+    /// The function or type.
+    owner: &'a str,
+    /// `true` for a function's result.
+    ensure: bool,
+    /// `true` for a field of a record as it is made.
+    made: bool,
 }
 
 /// Where `Op::Round` stops.
@@ -204,6 +216,8 @@ pub struct ContractInfo {
     pub condition: String,
     /// For a parameter's `where`, its name and range: `("guests", "from 1 through 500")`.
     pub rule: Option<(String, String)>,
+    /// For a `whole number`, its name and kind: `("guests", "a whole number")`.
+    pub whole: Option<(String, String)>,
     /// The names the condition reads, with their slot in the function's frame.
     pub names: Vec<(String, usize)>,
     /// `true` when the rule is a type's, checked as a record of that type is made.
@@ -279,6 +293,7 @@ pub fn compile(program: &Program) -> Result<Chunk, Diagnostic> {
         slot_count: 0,
         functions: HashMap::new(),
         fn_returns: None,
+        whole_result: None,
         fn_name: String::new(),
         ensures: Vec::new(),
         result_slot: None,
@@ -320,6 +335,8 @@ struct Compiler {
     functions: HashMap<String, usize>,
     /// `Some` while compiling a function: whether that function gives a value back.
     fn_returns: Option<bool>,
+    /// The kind a function gives back, when its numbers have to be whole.
+    whole_result: Option<SigKind>,
     /// The name of the function being compiled, for its broken contracts.
     fn_name: String,
     /// The `ensure` lines of the function being compiled, checked at each `return`.
@@ -600,6 +617,15 @@ impl Compiler {
                     self.expression(value)?;
                     if let Some(slot) = self.result_slot {
                         self.emit(Op::Store(slot), *span);
+                        if let Some(kind) = self.whole_result.clone() {
+                            let owner = self.fn_name.clone();
+                            let of = Whole {
+                                owner: &owner,
+                                ensure: true,
+                                made: false,
+                            };
+                            self.whole(of, "result", slot, &kind, *span);
+                        }
                         self.ensures()?;
                         self.emit(Op::Load(slot), *span);
                     }
@@ -1029,8 +1055,17 @@ impl Compiler {
             self.slot_count += 1;
             self.slots.insert(param.name.clone(), slot);
         }
-        // Each where, then each require, is tested before the first line runs.
-        for param in params {
+        // Each whole number and where, then each require, is tested before the first
+        // line runs.
+        for (slot, param) in params.iter().enumerate() {
+            if param.kind.is_whole() {
+                let of = Whole {
+                    owner: name,
+                    ensure: false,
+                    made: false,
+                };
+                self.whole(of, &param.name, slot, &param.kind, param.kind_span);
+            }
             if let Some(rule) = &param.rule {
                 let contract = Contract {
                     ensure: false,
@@ -1049,11 +1084,8 @@ impl Compiler {
         for (slot, param) in params.iter().enumerate() {
             if let SigKind::Named(type_name) = &param.kind {
                 for field in self.type_fields(type_name) {
-                    if let Some(rule) = &field.rule {
-                        let shown = format!("{}.{}", param.name, field.name);
-                        let at = param.kind_span;
-                        self.field_rule(name, slot, &field.name, &shown, rule, false, at)?;
-                    }
+                    let shown = format!("{}.{}", param.name, field.name);
+                    self.field_rules(name, slot, &field, &shown, false, param.kind_span)?;
                 }
             }
         }
@@ -1070,7 +1102,9 @@ impl Compiler {
         );
         let saved_result = self.result_slot.take();
         let saved_name = std::mem::replace(&mut self.fn_name, name.to_string());
-        if returns && !self.ensures.is_empty() {
+        let whole_result = result.clone().filter(SigKind::is_whole);
+        let saved_whole = std::mem::replace(&mut self.whole_result, whole_result);
+        if returns && (!self.ensures.is_empty() || self.whole_result.is_some()) {
             self.result_slot = Some(self.fresh_slot());
         }
         let compiled = body
@@ -1078,6 +1112,7 @@ impl Compiler {
             .try_for_each(|statement| self.statement(statement));
         self.ensures = saved_ensures;
         self.result_slot = saved_result;
+        self.whole_result = saved_whole;
         self.fn_name = saved_name;
         compiled?;
         if !returns {
@@ -1159,33 +1194,43 @@ impl Compiler {
         let slot = self.fresh_slot();
         self.emit(Op::Store(slot), span);
         for field in &wanted {
-            if let Some(rule) = &field.rule {
-                self.field_rule(name, slot, &field.name, &field.name, rule, true, span)?;
-            }
+            self.field_rules(name, slot, field, &field.name, true, span)?;
         }
         let end = self.emit(Op::Load(slot), span);
         self.made.push(Made { record, end });
         Ok(())
     }
 
-    /// Tests one field's `where` on the record in `slot`. `shown` names the value in a
-    /// broken rule: `guests`, or `booking.guests` for a parameter.
-    #[allow(clippy::too_many_arguments)]
-    fn field_rule(
+    /// Tests one field's `whole number` and `where` on the record in `slot`. `shown`
+    /// names the value in a broken rule: `guests`, or `booking.guests` for a parameter.
+    fn field_rules(
         &mut self,
         owner: &str,
         slot: usize,
-        field: &str,
+        field: &Param,
         shown: &str,
-        rule: &crate::parser::Rule,
         made: bool,
         span: Span,
     ) -> Result<(), Diagnostic> {
+        if field.rule.is_none() && !field.kind.is_whole() {
+            return Ok(());
+        }
         self.emit(Op::Load(slot), span);
-        let index = self.field_name(field);
+        let index = self.field_name(&field.name);
         self.emit(Op::GetField(index), span);
         let value_slot = self.fresh_slot();
         self.emit(Op::Store(value_slot), span);
+        if field.kind.is_whole() {
+            let of = Whole {
+                owner,
+                ensure: false,
+                made,
+            };
+            self.whole(of, shown, value_slot, &field.kind, span);
+        }
+        let Some(rule) = &field.rule else {
+            return Ok(());
+        };
         let previous = self.slots.insert(shown.to_string(), value_slot);
         let tested = self.expression(&rule.condition(shown));
         match previous {
@@ -1199,11 +1244,29 @@ impl Compiler {
             ensure: false,
             condition: format!("{shown} {rule}"),
             rule: Some((shown.to_string(), rule.range())),
+            whole: None,
             names: vec![(shown.to_string(), value_slot)],
             made,
         });
         self.emit(Op::Contract(contract), span);
         Ok(())
+    }
+
+    /// Tests that the value in `slot` is whole, or that every number in it is.
+    fn whole(&mut self, of: Whole, shown: &str, slot: usize, kind: &SigKind, span: Span) {
+        self.emit(Op::Load(slot), span);
+        self.emit(Op::IsWhole, span);
+        let contract = self.chunk.contracts.len();
+        self.chunk.contracts.push(ContractInfo {
+            function: of.owner.to_string(),
+            ensure: of.ensure,
+            condition: format!("{shown}: {}", kind.written()),
+            rule: None,
+            whole: Some((shown.to_string(), kind.whole_kind())),
+            names: vec![(shown.to_string(), slot)],
+            made: of.made,
+        });
+        self.emit(Op::Contract(contract), span);
     }
 
     /// Pushes the condition and tests it with `Op::Contract`.
@@ -1221,6 +1284,7 @@ impl Compiler {
             ensure: contract.ensure,
             condition: contract.condition.to_string(),
             rule: None,
+            whole: None,
             names,
             made: false,
         });

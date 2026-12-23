@@ -218,6 +218,10 @@ struct KnownFn {
     params: Vec<(String, Kind)>,
     /// Each parameter's `where` range, in the same order as `params`.
     rules: Vec<Option<Rule>>,
+    /// Whether each parameter is a `whole number`, in the same order as `params`.
+    whole: Vec<bool>,
+    /// Whether the function gives back a `whole number`.
+    whole_result: bool,
     /// Absent when the function gives nothing back.
     result: Option<Kind>,
     /// Failure names this function can leave with.
@@ -391,6 +395,8 @@ fn native_signatures(modules: &[String]) -> Vec<KnownFn> {
                 name: native.name.to_string(),
                 span: Span::default(),
                 rules: vec![None; params.len()],
+                whole: vec![false; params.len()],
+                whole_result: false,
                 params,
                 result: native.result.map(kind),
                 fails: native.fails.iter().map(|fail| fail.to_string()).collect(),
@@ -1196,6 +1202,19 @@ impl<'a> Checker<'a> {
         }
         let names = self.types.iter().map(|known| known.name.as_str());
         let closest = closest_match(name, names).map(str::to_string);
+        if closest.is_none() && (name == "Int" || name == "Integer") {
+            self.problems.push(
+                Diagnostic::new(
+                    span,
+                    format!(
+                        "Quill has no kind called {name}.\n\
+                         A number with nothing after the point is a whole number."
+                    ),
+                )
+                .suggest("whole number"),
+            );
+            return;
+        }
         if name.len() == 3 && name.chars().all(|c| c.is_ascii_alphabetic()) && closest.is_none() {
             let code = name.to_uppercase();
             self.problems.push(
@@ -1349,6 +1368,24 @@ impl<'a> Checker<'a> {
                     Some(choice) => problem.suggest(choice.to_string()),
                     None => problem,
                 });
+                continue;
+            }
+            if expected.kind.is_whole() && !written_whole(&field.value) {
+                ok = false;
+                self.problems.push(Diagnostic::new(
+                    field.value.span,
+                    format!(
+                        "{} takes {} as {}, but {} isn't whole.\n\
+                         Line {} says {}: {}. Write a number with nothing after the point.",
+                        capital(&with_a(name)),
+                        field.name,
+                        expected.kind.whole_kind(),
+                        field.value,
+                        expected.name_span.line,
+                        field.name,
+                        expected.kind.written()
+                    ),
+                ));
                 continue;
             }
             if let (Some(rule), Some(given)) = (&expected.rule, field.value.written_amount()) {
@@ -1703,6 +1740,19 @@ impl<'a> Checker<'a> {
         else {
             return;
         };
+        for bound in [&rule.low, &rule.high] {
+            if fits && param.kind.is_whole() && !written_whole(bound) {
+                self.problems.push(Diagnostic::new(
+                    bound.span,
+                    format!(
+                        "{name} is a whole number, so each end of its range is too, \
+                         but {bound} isn't whole.\n\
+                         Write a number with nothing after the point."
+                    ),
+                ));
+                return;
+            }
+        }
         if fits && low > high {
             self.problems.push(
                 Diagnostic::new(
@@ -1802,6 +1852,20 @@ impl<'a> Checker<'a> {
             return;
         };
         let result = self.func(&name).and_then(|func| func.result.clone());
+        if let Some(value) = value {
+            let whole = self.func(&name).is_some_and(|func| func.whole_result);
+            if whole && !written_whole(value) {
+                self.problems.push(Diagnostic::new(
+                    value.span,
+                    format!(
+                        "{name} gives back a whole number, but {value} isn't whole.\n\
+                         Return a number with nothing after the point, or write -> number \
+                         on the fn line to give back any number."
+                    ),
+                ));
+                return;
+            }
+        }
         match (result, value) {
             (Some(expected), Some(value)) => {
                 let kind = self.value(value, None, &|fixed| format!("return {fixed}"));
@@ -1966,6 +2030,8 @@ impl<'a> Checker<'a> {
                 span: Span::default(),
                 params: vec![("the question".to_string(), Kind::Text)],
                 rules: vec![None],
+                whole: vec![false],
+                whole_result: false,
                 result: Some(result),
                 fails: fails.into_iter().map(str::to_string).collect(),
                 written: "ask \"a question\", or ask \"a question\" as Review".to_string(),
@@ -1977,6 +2043,8 @@ impl<'a> Checker<'a> {
             span: Span::default(),
             params: vec![("the JSON".to_string(), Kind::Text)],
             rules: vec![None],
+            whole: vec![false],
+            whole_result: false,
             result: Some(sig_kind(&kind, &self.types)),
             fails: vec!["Invalid".to_string()],
             written: format!("as reads JSON text, like body {name}"),
@@ -2834,6 +2902,17 @@ impl<'a> Checker<'a> {
                             expected.written_kind(),
                             kind.with_article(),
                             func.written
+                        ),
+                    ));
+                    continue;
+                }
+                if func.whole.get(index) == Some(&true) && !written_whole(arg) {
+                    self.problems.push(Diagnostic::new(
+                        arg.span,
+                        format!(
+                            "{name} takes {param} as a whole number, but {arg} isn't whole.\n\
+                             Line {} says {}. Give {name} a number with nothing after the point.",
+                            func.span.line, func.written
                         ),
                     ));
                     continue;
@@ -5345,6 +5424,8 @@ fn known_function(
             .map(|param| (param.name.clone(), sig_kind(&param.kind, types)))
             .collect(),
         rules: params.iter().map(|param| param.rule.clone()).collect(),
+        whole: params.iter().map(|param| param.kind.is_whole()).collect(),
+        whole_result: result.as_ref().is_some_and(SigKind::is_whole),
         result: result.as_ref().map(|kind| sig_kind(kind, types)),
         fails: fails.iter().map(|(name, _)| name.clone()).collect(),
         written: format!("{name}({})", written_params.join(", ")),
@@ -5373,6 +5454,15 @@ fn function_signatures(program: &Program, types: &[KnownType]) -> Vec<KnownFn> {
     natives
 }
 
+/// `false` for a written number with something after the point, like `1.5`. Any other
+/// value is tested as the program runs.
+fn written_whole(expr: &Expr) -> bool {
+    amount_kind(expr) != Kind::Number
+        || expr
+            .written_amount()
+            .is_none_or(|amount| amount.whole().is_some())
+}
+
 /// The kind of a written number or amount of money, like `500` or `0 USD`.
 fn amount_kind(expr: &Expr) -> Kind {
     match &expr.kind {
@@ -5392,7 +5482,8 @@ pub fn sig_kind(kind: &SigKind, types: &[KnownType]) -> Kind {
 fn sig_kind_inside(kind: &SigKind, types: &[KnownType], inside: &mut Vec<String>) -> Kind {
     match kind {
         SigKind::Text => Kind::Text,
-        SigKind::Number => Kind::Number,
+        // A whole number is a number everywhere. The program tests that it is whole.
+        SigKind::Number | SigKind::Whole => Kind::Number,
         SigKind::Bool => Kind::Bool,
         SigKind::List(item) => Kind::List(Box::new(sig_kind_inside(item, types, inside))),
         SigKind::Money(code) => Kind::Money(code.clone()),
@@ -6687,6 +6778,39 @@ say count
         assert!(range
             .message
             .starts_with("A Booking takes guests from 1 through 500, but this one gives 900."));
+    }
+
+    #[test]
+    fn written_values_for_whole_numbers_are_checked() {
+        let guest = "type Guest\n  tickets: whole number where 1..10\n";
+        assert!(problems(&format!("{guest}g = Guest tickets = 2.0\n")).is_empty());
+        let field = problem(&format!("{guest}g = Guest tickets = 1.5\n"));
+        assert_eq!((field.line, field.column), (3, 21));
+        assert_eq!(
+            field.message,
+            "A Guest takes tickets as a whole number, but 1.5 isn't whole.\n\
+             Line 2 says tickets: whole number. Write a number with nothing after the point."
+        );
+        let argument = problem("fn f(n: whole number)\n  say n\nf(-1.5)\n");
+        assert!(argument
+            .message
+            .starts_with("f takes n as a whole number, but -1.5 isn't whole."));
+        let result = problem("fn f() -> whole number\n  return 1.5\n");
+        assert!(result
+            .message
+            .starts_with("f gives back a whole number, but 1.5 isn't whole."));
+        let range = problem("fn f(n: whole number where 0.5..3)\n  say n\n");
+        assert!(range.message.contains("but 0.5 isn't whole."));
+        let text = problem("fn f(n: whole number)\n  say n\nf(\"1\")\n");
+        assert!(text.message.starts_with("f needs a number for n"));
+    }
+
+    #[test]
+    fn a_whole_number_is_a_number_everywhere() {
+        assert!(problems(
+            "fn double(n: whole number) -> number\n  return n * 1.5\nwhole = 3\nsay double(whole) + 0.5\n"
+        )
+        .is_empty());
     }
 
     #[test]

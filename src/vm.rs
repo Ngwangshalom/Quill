@@ -147,6 +147,7 @@ fn outside_a_trial(op: Op, stack: &[Value]) -> bool {
         | Op::MatchFound(_)
         | Op::Fail
         | Op::OnFail(..)
+        | Op::IsWhole
         | Op::Contract(_) => false,
     }
 }
@@ -932,6 +933,10 @@ fn execute(
                     next = target;
                 }
             }
+            Op::IsWhole => {
+                let value = pop(&mut stack, span)?;
+                stack.push(Value::Bool(is_whole(&value)));
+            }
             Op::Contract(contract) => {
                 if !pop_bool(&mut stack, span)? {
                     let contract = chunk
@@ -1297,6 +1302,16 @@ fn call_line(chunk: &Chunk, frames: &[Frame]) -> Option<usize> {
     spans.get(caller.next.checked_sub(1)?).map(|span| span.line)
 }
 
+/// Whether the numbers in a value are whole. A missing value has none.
+fn is_whole(value: &Value) -> bool {
+    match value {
+        Value::Number(number) => number.whole().is_some(),
+        Value::Found(inner) => is_whole(inner),
+        Value::List(items) => items.iter().all(is_whole),
+        _ => true,
+    }
+}
+
 /// What a broken `require` or `ensure` says: the rule, the values it read, and whose
 /// mistake it is.
 fn broken_contract(
@@ -1309,6 +1324,7 @@ fn broken_contract(
         ensure,
         condition,
         rule,
+        whole,
         names,
         made,
     } = contract;
@@ -1324,6 +1340,27 @@ fn broken_contract(
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     };
+    if let Some((name, kind)) = whole {
+        let round = "round gives a whole number, or write number to take any number.";
+        if *made {
+            return format!("A {function} takes {name} as {kind}, but {found}.\n{round}");
+        }
+        if *ensure {
+            return format!(
+                "{function} gives back {kind}, but {found}.\n\
+                 The mistake is inside {function}: it was about to give back a value \
+                 that isn't whole. {round}"
+            );
+        }
+        let call = match call_line {
+            Some(line) => format!("The call on line {line}"),
+            None => "The call".to_string(),
+        };
+        return format!(
+            "{function} takes {name} as {kind}, but {found}.\n\
+             {call} gave {function} a value that isn't whole. {round}"
+        );
+    }
     if let (Some((field, range)), true) = (rule, made) {
         return format!(
             "A {function} takes {field} {range}, but {found}.\n\
@@ -1972,6 +2009,65 @@ mod tests {
             Some(Duration::from_secs(5)),
         );
         assert_eq!(answer.unwrap(), Some(number("500500")));
+    }
+
+    #[test]
+    fn whole_numbers_are_tested_where_they_arrive() {
+        let half = "fn half(n: whole number) -> whole number\n  return n / 2\n";
+        assert_eq!(run_source(&format!("{half}say half(4)\n")).unwrap(), "2\n");
+        assert_eq!(
+            run_source(&format!("{half}say half(5)\n"))
+                .unwrap_err()
+                .message,
+            "half gives back a whole number, but result is 2.5.\n\
+             The mistake is inside half: it was about to give back a value that isn't whole. \
+             round gives a whole number, or write number to take any number."
+        );
+        assert_eq!(
+            run_source(&format!("{half}say half(5 / 2)\n"))
+                .unwrap_err()
+                .message,
+            "half takes n as a whole number, but n is 2.5.\n\
+             The call on line 3 gave half a value that isn't whole. \
+             round gives a whole number, or write number to take any number."
+        );
+
+        let guest = "type Guest\n  tickets: whole number where 1..10\n";
+        let made = run_source(&format!("{guest}g = Guest tickets = 5 / 2\n")).unwrap_err();
+        assert!(made
+            .message
+            .starts_with("A Guest takes tickets as a whole number, but tickets is 2.5."));
+        let range = run_source(&format!("{guest}g = Guest tickets = 5 * 4\n")).unwrap_err();
+        assert!(range
+            .message
+            .starts_with("A Guest takes tickets from 1 through 10, but tickets is 20."));
+        let plain = run_source(&format!(
+            "{guest}fn f(g: Guest) -> number\n  return g.tickets\nsay f(record tickets = 5 / 2)\n"
+        ))
+        .unwrap_err();
+        assert!(plain
+            .message
+            .starts_with("f takes g.tickets as a whole number, but g.tickets is 2.5."));
+    }
+
+    #[test]
+    fn whole_numbers_are_tested_inside_lists_and_maybes() {
+        let all = "fn all(ns: list of whole number, m: maybe whole number) -> number\n  return count of ns\n";
+        assert_eq!(
+            run_source(&format!(
+                "{all}say all((list 1, 2), missing)\nsay all((list 1), found 3)\n"
+            ))
+            .unwrap(),
+            "2\n1\n"
+        );
+        let list = run_source(&format!("{all}say all((list 1, 5 / 2), missing)\n")).unwrap_err();
+        assert!(list
+            .message
+            .starts_with("all takes ns as a list of whole number, but ns is list 1, 2.5."));
+        let maybe = run_source(&format!("{all}say all((list 1), found 5 / 2)\n")).unwrap_err();
+        assert!(maybe
+            .message
+            .starts_with("all takes m as maybe whole number, but m is"));
     }
 
     #[test]

@@ -306,6 +306,11 @@ where gives a parameter its range, including both ends:
 
   fn book(guests: number where 1..500) -> text
 
+whole number takes 120 but not 120.5, and it can have a range too:
+
+  fn rows(guests: whole number where 1..500) -> whole number
+    return round up guests / 8
+
 A quote inside text needs no backslash when the text uses three quotes:
 
   \"\"\"She said \"hi\".\"\"\"

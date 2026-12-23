@@ -345,6 +345,20 @@ fn withdraw(balance: USD, amount: USD) -> USD
     }
 
     #[test]
+    fn a_number_that_isnt_whole_is_found_before_running() {
+        let half = "fn half(n: whole number) -> whole number\n  return n / 2\n";
+        assert!(problems(&format!("{half}n = 4\nsay half(n)\n")).is_empty());
+        let found = problem(&format!("{half}n = 5\nsay half(n)\n"));
+        assert_eq!(found.line, 2);
+        assert!(found
+            .message
+            .starts_with("half gives back a whole number, but result is 2.5."));
+        assert!(found.message.ends_with(
+            "Quill found this by trying the call on line 4 before running the program."
+        ));
+    }
+
+    #[test]
     fn a_broken_require_is_found_before_running() {
         let found = problem(&format!("{WITHDRAW}say withdraw(100 USD, -5 USD)\n"));
         assert_eq!(found.line, 2);

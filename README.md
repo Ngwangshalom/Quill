@@ -452,6 +452,7 @@ Quill is for backend engineering, financial software, automation, reliable busin
 - [x] Exact `Decimal` numbers
 - [x] Money (`100 USD + 50 USD`; mixed currencies are a mistake; `round half up` to match JavaScript)
 - [x] Ranges on parameters (`guests: number where 1..500`)
+- [x] Whole numbers (`guests: whole number where 1..500`)
 - [x] Types with rules on their fields (`type Booking`, `guests: number where 1..500`)
 - [x] Choices (`type Status is one of pending, paid, refunded`), with a `when` that must handle every choice
 - [x] Lists that grow (`add item to orders`, `morning + evening`)

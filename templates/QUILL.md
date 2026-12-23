@@ -36,7 +36,7 @@ check double(21) == 42          -- a test, right next to the code
 - **Money is exact.** `split 100 USD into 3` gives `33.34, 33.33, 33.33`. Dollars and euros can't be added by accident.
 - **Data reads like a sentence.** `count of students where score >= 50`, `average fee of roster`, `students sorted by highest score`, `trim name`, `split line by ","`.
 - **A program says what it touches.** `permit read "data"`, `permit net "api.example.com"`, `permit env "API_KEY"`. Anything else is refused.
-- **Rules are part of the code.** `require`, `ensure`, and `where 1..500` say what must be true, and Quill checks them.
+- **Rules are part of the code.** `require`, `ensure`, `whole number`, and `where 1..500` say what must be true, and Quill checks them.
 
 ## Commands
 

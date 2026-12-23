@@ -18,6 +18,8 @@ use crate::value::Value;
 pub enum Shape {
     Text,
     Number,
+    /// A number with nothing after the point.
+    Whole,
     Bool,
     Money(String),
     Date,
@@ -46,6 +48,7 @@ fn shape_inside(kind: &SigKind, types: &[KnownType], inside: &mut Vec<String>) -
     match kind {
         SigKind::Text => Shape::Text,
         SigKind::Number => Shape::Number,
+        SigKind::Whole => Shape::Whole,
         SigKind::Bool => Shape::Bool,
         SigKind::Money(code) => Shape::Money(code.clone()),
         SigKind::Date => Shape::Date,
@@ -114,6 +117,18 @@ fn convert(json: &Json, shape: &Shape, place: &str) -> Result<Value, String> {
         }
         // A database keeps a number that isn't whole as exact text: "2.5".
         (Shape::Number, Json::String(text)) => Ok(Value::Number(exact(text.trim(), place)?)),
+        (Shape::Whole, Json::Number(_) | Json::String(_)) => {
+            let number = match json {
+                Json::String(text) => exact(text.trim(), place)?,
+                json => exact(&json.to_string(), place)?,
+            };
+            if number.whole().is_none() {
+                return Err(format!(
+                    "{place} is {number}, but it has to be a whole number"
+                ));
+            }
+            Ok(Value::Number(number))
+        }
         (Shape::Money(code), Json::Number(number)) => Ok(Value::Money {
             amount: exact(&number.to_string(), place)?,
             currency: code.clone(),
@@ -205,6 +220,7 @@ fn describe(shape: &Shape) -> String {
     match shape {
         Shape::Text => "text".to_string(),
         Shape::Number => "a number".to_string(),
+        Shape::Whole => "a whole number".to_string(),
         Shape::Bool => "true or false".to_string(),
         Shape::Money(code) => format!("an amount in {code}"),
         Shape::Date => "a date like \"2026-12-04\"".to_string(),
@@ -316,6 +332,25 @@ mod tests {
         assert_eq!(numbers.to_string(), "2.5, 0.10, -3");
         assert!(read(r#""lots""#, &Shape::Number).is_err());
         assert!(read(r#""1e3""#, &Shape::Number).is_err());
+    }
+
+    #[test]
+    fn whole_numbers_have_nothing_after_the_point() {
+        assert_eq!(read("3", &Shape::Whole).unwrap().to_string(), "3");
+        assert!(read("3.0", &Shape::Whole).is_ok());
+        assert!(read(r#""-12""#, &Shape::Whole).is_ok());
+        assert_eq!(
+            read("2.5", &Shape::Whole).unwrap_err(),
+            "the value is 2.5, but it has to be a whole number"
+        );
+        assert_eq!(
+            read("[1, 2.5]", &Shape::List(Box::new(Shape::Whole))).unwrap_err(),
+            "item 2 of the value is 2.5, but it has to be a whole number"
+        );
+        assert_eq!(
+            read("true", &Shape::Whole).unwrap_err(),
+            "the value should be a whole number, but it is true or false"
+        );
     }
 
     #[test]

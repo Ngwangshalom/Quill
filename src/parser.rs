@@ -270,6 +270,9 @@ impl fmt::Display for Rule {
 pub enum SigKind {
     Text,
     Number,
+    /// A number with nothing after the point, written `whole number`. It is a number
+    /// everywhere; the program stops when a value that isn't whole arrives.
+    Whole,
     Bool,
     List(Box<SigKind>),
     /// Money in one currency, written `USD`.
@@ -290,6 +293,7 @@ impl SigKind {
         match self {
             SigKind::Text => "text".to_string(),
             SigKind::Number => "number".to_string(),
+            SigKind::Whole => "whole number".to_string(),
             SigKind::Bool => "true/false".to_string(),
             SigKind::List(item) => format!("list of {}", item.written()),
             SigKind::Money(code) => code.clone(),
@@ -297,6 +301,24 @@ impl SigKind {
             SigKind::Named(name) => name.clone(),
             SigKind::Date => "date".to_string(),
             SigKind::Time => "time".to_string(),
+        }
+    }
+
+    /// Whether a value of this kind has numbers that must be whole: `whole number`,
+    /// `maybe whole number`, or `list of whole number`.
+    pub fn is_whole(&self) -> bool {
+        match self {
+            SigKind::Whole => true,
+            SigKind::List(inner) | SigKind::Maybe(inner) => inner.is_whole(),
+            _ => false,
+        }
+    }
+
+    /// The kind as a broken rule says it: `a whole number`, `a list of whole number`.
+    pub fn whole_kind(&self) -> String {
+        match self {
+            SigKind::Maybe(_) => self.written(),
+            _ => format!("a {}", self.written()),
         }
     }
 }
@@ -383,6 +405,7 @@ fn written_kind(written: &str) -> Option<SigKind> {
     Some(match written {
         "text" => SigKind::Text,
         "number" => SigKind::Number,
+        "whole number" => SigKind::Whole,
         "true/false" => SigKind::Bool,
         code if is_currency(code) => SigKind::Money(code.to_string()),
         name if is_type_name(name) => SigKind::Named(name.to_string()),
@@ -3275,6 +3298,30 @@ impl<'a> Parser<'a> {
                 self.advance();
                 SigKind::Number
             }
+            // `whole` is a word only here, so it stays free as a name.
+            TokenKind::Identifier(name) if name == "whole" => {
+                self.advance();
+                if !is_word(self.peek(), "number") {
+                    return Err(Diagnostic::new(
+                        token.span(),
+                        "whole needs number after it.\n\
+                         A whole number has nothing after the point, like 3 but not 3.5.",
+                    )
+                    .suggest("whole number"));
+                }
+                self.advance();
+                SigKind::Whole
+            }
+            TokenKind::Identifier(name) if name == "int" || name == "integer" => {
+                return Err(Diagnostic::new(
+                    token.span(),
+                    format!(
+                        "Quill has no kind called {name}.\n\
+                         A number with nothing after the point is a whole number."
+                    ),
+                )
+                .suggest("whole number"));
+            }
             TokenKind::Identifier(name) if name == "date" => {
                 self.advance();
                 SigKind::Date
@@ -3344,7 +3391,7 @@ impl<'a> Parser<'a> {
                 return Err(Diagnostic::new(
                     token.span(),
                     format!(
-                        "A kind is text, number, true/false, a currency like USD, a type like \
+                        "A kind is text, number, whole number, true/false, a currency like USD, a type like \
                          Booking, maybe one of those, or a list of those, but found {}.\n\
                          A type's name starts with a capital letter.",
                         describe(&token.kind)
@@ -5478,7 +5525,21 @@ impl<'a> Parser<'a> {
         let keyword = self.advance().clone();
         if self.peek().kind == TokenKind::Of {
             self.advance();
-            let empty = Some(self.signature_kind()?);
+            let kind_start = self.peek().span();
+            let kind = self.signature_kind()?;
+            if kind.is_whole() {
+                let of = kind.written().replace("whole number", "number");
+                return Err(Diagnostic::new(
+                    cover(kind_start, self.tokens[self.pos.saturating_sub(1)].span()),
+                    format!(
+                        "An empty list holds numbers of every sort, so it is list of {of}.\n\
+                         whole number is for a parameter, a result, a type's field, or after as. \
+                         Quill checks each number as it arrives there."
+                    ),
+                )
+                .suggest(format!("list of {of}")));
+            }
+            let empty = Some(kind);
             return Ok(Expr {
                 span: cover(
                     keyword.span(),
@@ -7186,6 +7247,33 @@ mod tests {
     fn when_at_the_end_of_the_file() {
         let program = parse_source("when\n  a -> say 1").unwrap();
         assert_eq!(program.statements.len(), 1);
+    }
+
+    #[test]
+    fn whole_is_a_word_only_before_number() {
+        let program = parse_source(
+            "whole = 3\nfn f(whole: whole number where 1..3, all: list of whole number) -> maybe whole number\n  return missing\n",
+        )
+        .unwrap();
+        let Statement::Function { params, result, .. } = &program.statements[1] else {
+            panic!("not a function");
+        };
+        assert_eq!(params[0].name, "whole");
+        assert_eq!(params[0].kind, SigKind::Whole);
+        assert!(params[0].rule.is_some());
+        assert_eq!(params[1].kind, SigKind::List(Box::new(SigKind::Whole)));
+        assert_eq!(result.as_ref().unwrap().written(), "maybe whole number");
+        assert_eq!(
+            kind_read_as("as list of whole number"),
+            Some(params[1].kind.clone())
+        );
+
+        for wrong in ["whole", "int", "integer"] {
+            let err = error(&format!("fn f(n: {wrong})\n  say n\n"));
+            assert_eq!(err.suggestion.as_deref(), Some("whole number"));
+        }
+        let err = error("var all = list of whole number\n");
+        assert_eq!(err.suggestion.as_deref(), Some("list of number"));
     }
 
     #[test]

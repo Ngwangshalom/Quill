@@ -77,7 +77,7 @@ double gives back a Number, but "hi" is Text.
 return has to give back a number.
 ```
 
-A kind is `text`, `number`, `true/false`, or `list of` one of those:
+A kind is `text`, `number`, `whole number`, `true/false`, or `list of` one of those:
 
 ```quill
 fn owed(prices: list of number) -> number
@@ -94,6 +94,73 @@ say owed(list 3.50, 4.25)
 ```
 
 `var total` lives inside the function. It is created each time the function runs, and it disappears when the function returns. A parameter is not a `var`: `n` stays the value you passed in.
+
+### Whole numbers
+
+A `number` can have digits after the point. That's right for a price, but wrong for a count: nobody buys 1.5 tickets. Write `whole number` when only whole numbers make sense:
+
+```quill
+fn seats_left(seats: whole number, sold: whole number) -> whole number
+  return seats - sold
+
+say seats_left(120, 45)
+```
+
+```output
+75
+```
+
+Quill checks each value as it arrives. One that is written in the code is found before the program runs:
+
+```quill,error
+fn seats_left(seats: whole number, sold: whole number) -> whole number
+  return seats - sold
+
+say seats_left(120, 1.5)
+```
+
+```output
+Problem on line 4 of example.quill:
+
+    say seats_left(120, 1.5)
+                        ^^^
+seats_left takes sold as a whole number, but 1.5 isn't whole.
+Line 1 says seats_left(seats: whole number, sold: whole number). Give seats_left a number with nothing after the point.
+```
+
+The value a function gives back is checked the same way. Dividing is where a whole number often stops being whole:
+
+```quill,error
+fn rows(guests: whole number) -> whole number
+  return guests / 8
+
+say rows(30)
+```
+
+```output
+Problem on line 2 of example.quill:
+
+      return guests / 8
+      ^^^^^^
+rows gives back a whole number, but result is 3.75.
+The mistake is inside rows: it was about to give back a value that isn't whole. round gives a whole number, or write number to take any number.
+Quill found this by trying the call on line 4 before running the program.
+```
+
+`round` makes it whole again, and `round up` makes sure there's a chair for everyone:
+
+```quill
+fn rows(guests: whole number) -> whole number
+  return round up guests / 8
+
+say rows(30)
+```
+
+```output
+4
+```
+
+A whole number is still a number, so everything a number can do works on it. `list of whole number` and `maybe whole number` work too. `whole` is a word only in front of `number`, so you can still use it as a name.
 
 ## A function that only does work
 
@@ -187,7 +254,7 @@ End every path with return, like return 1.
 Did you mean:  return 1
 ```
 
-A parameter's kind is written with the words Quill has today: `number`, `text`, `true/false`. Names like `Int` and `Text` arrive later, with types.
+A parameter's kind is written with Quill's own words: `text`, `number`, `whole number`, `true/false`. Names from other languages, like `Int` and `String`, are not kinds. For `Int`, Quill suggests `whole number`.
 
 ## Try it
 

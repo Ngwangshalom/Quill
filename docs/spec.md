@@ -699,7 +699,7 @@ fn NAME "(" [ parameter { "," parameter } ] ")" [ "->" kind ]
   STATEMENT
 
 parameter = NAME ":" kind [ "where" bound ".." bound ]
-kind      = "text" | "number" | "true/false" | "list" "of" kind
+kind      = "text" | "number" | "whole" "number" | "true/false" | "list" "of" kind
 ```
 
 - The body is indented further than `fn`, and `fn` stands on its own line.
@@ -709,7 +709,8 @@ kind      = "text" | "number" | "true/false" | "list" "of" kind
 - A function does not see values created outside it. Pass them in as parameters.
 - A function can call itself, and it can call a function written above it.
 - `return` outside a function is a mistake.
-- A parameter's kind is `text`, `number`, `true/false`, a currency such as `USD`, a type such as `Booking` (§8.11), `maybe` one of those, or `list of` one of those. Kinds are written in lowercase; `Int` and `Text` are not kinds.
+- A parameter's kind is `text`, `number`, `whole number`, `true/false`, a currency such as `USD`, a type such as `Booking` (§8.11), `maybe` one of those, or `list of` one of those. Kinds are written in lowercase; `Int` and `Text` are not kinds.
+- `whole number` is a `number` with nothing after the point (`3.0` is whole). It is the same kind as `number` everywhere: either fits where the other is named, and `whole` is a word only before `number`. What differs is a test, that the value is whole, or that every number is in `list of whole number`, or that a `found` value is in `maybe whole number`. It is tested for a parameter when the function is called, before the parameter's range; for the value after `return`, before every `ensure`; for a type's field, wherever the field's range is tested (§8.11); and by `as` (§8.14). A written number that isn't whole is a mistake found before running, and so is a value Quill can work out by the rules for calls tried before running (§8.10); any other stops the program (§10.2). An empty list can't be `list of whole number`; it is `list of number`.
 - The first line of the body may be `fails NAME { "," NAME }`. A failure name starts with a capital letter. `fail NAME` leaves the function with that failure, and the name has to be in the list.
 
 ### 8.7 Money
@@ -797,7 +798,7 @@ fn withdraw(balance: USD, amount: USD) -> USD
 - `require` can read the parameters. Every `require` is tested in order when the function is called, before its first line runs.
 - `ensure` can read the parameters and `result`, the value the function gives back. Every `ensure` is tested in order at each `return`, after the value is worked out and before the function leaves. A function that leaves with `fail` does not test its `ensure` lines.
 - `result` is defined only inside `ensure`. Elsewhere it is an ordinary name.
-- A parameter can carry a range: `guests: number where 1..500`. The parameter's kind must be `number` or a currency. Each end is a written number or amount, optionally with a leading `-` (`-40`, `0 USD`), of the same kind as the parameter, and the first is not larger than the second. The range includes both ends. When the function is called, each parameter's range is tested in order, before every `require`.
+- A parameter can carry a range: `guests: number where 1..500`. The parameter's kind must be `number`, `whole number` (both ends are then whole) or a currency. Each end is a written number or amount, optionally with a leading `-` (`-40`, `0 USD`), of the same kind as the parameter, and the first is not larger than the second. The range includes both ends. When the function is called, each parameter's range is tested in order, before every `require`.
 - When a call passes a written number or amount outside a range, that is a mistake found before running (§10.1). Any other value outside the range stops the program (§10.2) with the function's name, the parameter, the range, its value, and the line of the call.
 - When a contract is true, nothing happens. When it is false, the program stops (§10.2) with the function's name, the condition, and the value of every name it read. A broken `require` also names the line of the call.
 - **Calls tried before running.** When every argument of a call is a written value, a name that never changes and was created from written values, or a calculation, list or record made of these (a record made as a type included), Quill tries the call before running the program. A `require`, `ensure` or `where` that it breaks, in that function or in one it calls, is a mistake found before running (§10.1), reported with the same message and the line of the call that was tried. A call made only of written values is tried even on a line that might not run. A call that reads a name is tried only when its line is sure to be reached: not in a case of a `when`, in a loop, after `and` or `or`, or after a line that can leave first (`return`, `fail`, or an `on` line that stops). A call is not tried when an argument, or a name it reads, is a parameter, is changed with `set` or `add`, is given by `for` or `found`, comes from a function, is chosen by `when`, `and`, `or` or `on`, or is a copy made with `with`.
@@ -828,7 +829,7 @@ NAME NEWLINE INDENT { field NEWLINE } DEDENT
 - `NAME field, ...` makes a record of the type. It has every field of the type, each of the field's kind, and no others. A `maybe` field is given `missing` or `found VALUE`. The record's fields are kept in the type's order.
 - A record of a type is a record (§5.5): `.`, `get`, `sum` and `where` read it, and it is shown like any record.
 - A field's range is tested each time a record of the type is made. A written number or amount outside it is a mistake found before running, and so is a value Quill can work out by the rules for calls tried before running (§8.10); any other value stops the program (§10.2), naming the type, the field, the range and the value.
-- Where a kind names a type (`b: Booking`, `-> Booking`, `list of Booking`), a record with the same fields and kinds fits. A function with a parameter of a type tests that type's ranges when it is called, before its own `require` lines.
+- Where a kind names a type (`b: Booking`, `-> Booking`, `list of Booking`), a record with the same fields and kinds fits. A function with a parameter of a type tests that type's ranges and whole numbers when it is called, before its own `require` lines.
 - These are mistakes: a type name that isn't capitalized; two types with the same name; a type with no fields, or two fields with the same name; a type inside a function; a kind naming a type that doesn't exist; a type that holds itself, directly or through `maybe`, `list of` or another type; a record of a type with a field missing, an unknown field, or a field of the wrong kind.
 
 #### 8.11.1 Choices
@@ -912,8 +913,8 @@ say json(booking)
 
 - `TEXT as KIND` reads JSON text as `KIND`, any kind a function can name (§8.6). It is a call that can fail with `Invalid`, so it needs `on Invalid` or `try` (§8.9). `as` follows a value, like `.` and `at`. When `TEXT` is itself a call that can fail, like `read_file(path) as Booking` or `query(...) as list of Booking`, the line fails with that call's failures too, and one `on` block or `try` handles them all.
 - A JSON number or text such as `"500.00"` is read as money of the kind's currency, digit for digit. A `number` is read the same way, from a JSON number or from text such as `"2.5"`, so a number a database kept as exact text (§8.18) reads back. Numbers are never read through floating point; a number with an exponent, like `1e3`, is `Invalid`.
-- An object is read as a record of a type: every field of the type must be there, except `maybe` fields, which may be `null` or left out and are then `missing`. Fields the type doesn't name are left out. Each field's range (§8.11) must hold. A JSON array is read as `list of KIND`.
-- Anything else that doesn't fit is `Invalid`: text that isn't JSON, a value of another kind, a missing field, or a value outside a range.
+- An object is read as a record of a type: every field of the type must be there, except `maybe` fields, which may be `null` or left out and are then `missing`. Fields the type doesn't name are left out. Each field's range (§8.11) must hold, and a `whole number` must be whole. A JSON array is read as `list of KIND`.
+- Anything else that doesn't fit is `Invalid`: text that isn't JSON, a value of another kind, a missing field, a value outside a range, or a `whole number` that isn't whole.
 - `json(VALUE)` gives back the value as JSON text. Text becomes a string, numbers and money exact numbers, true/false booleans, lists arrays, records objects with their fields in order, a `found` value its value, and `missing` `null`.
 
 ### 8.15 Web requests: `bring http`
@@ -956,7 +957,7 @@ review = ask "Rate it: {text}" as Review
 - `ask` is a call. It fails with `ModelFailed` when the model can't be reached, answers with an error, declines, or gives no text. `ask ... as KIND` also fails with `Invalid` when the answer doesn't fit `KIND` as `as` reads it (§8.14), including a `where` range.
 - It needs `bring ai`, and a `permit env` for a key, which chooses the provider: `ANTHROPIC_API_KEY` asks Claude; otherwise `OPENAI_API_KEY` asks a service that speaks the OpenAI chat format. The service's host needs a `permit net`. For Claude, a program with no `permit net` at all is a mistake found before running.
 - Settings read without a permit, because they only choose where the request goes: `QUILL_AI_MODEL` (the model; Claude's default is `claude-opus-5-5`, and an OpenAI-compatible service needs it), `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` (the service's address). The request still needs a `permit net` for that address.
-- With `as KIND`, the model is sent the kind as a JSON schema: each field is required, a `maybe` field may be `null`, and a range is described in words. A kind that isn't a record is asked for as `{"value": ...}`.
+- With `as KIND`, the model is sent the kind as a JSON schema: each field is required, a `maybe` field may be `null`, a `whole number` is an integer, and a range is described in words. A kind that isn't a record is asked for as `{"value": ...}`.
 - When Claude's own API declines a question for a model that offers it, Anthropic's recommended model answers instead.
 - A key permitted but not set, or an OpenAI-compatible service with no `QUILL_AI_MODEL`, stops the program (§10.2).
 
@@ -1244,7 +1245,7 @@ function    = "fn" NAME "(" [ parameter { "," parameter } ] ")" [ "->" kind ] NE
 header      = ( "fails" NAME { "," NAME } | "require" value | "ensure" value ) NEWLINE ;
 parameter   = NAME ":" kind [ "where" bound ".." bound ] ;
 bound       = [ "-" ] NUMBER [ CURRENCY ] ;
-kind        = "text" | "number" | "true/false" | "date" | "time" | CURRENCY | TYPE | "maybe" kind | "list" "of" kind ;
+kind        = "text" | "number" | "whole" "number" | "true/false" | "date" | "time" | CURRENCY | TYPE | "maybe" kind | "list" "of" kind ;
 match       = "when" value NEWLINE INDENT catch { catch } DEDENT ;
 catch       = ( "found" NAME | "missing" | NAME { "," NAME } | "else" ) "->" ( statement NEWLINE | block ) ;
 fail        = "fail" NAME [ value ] ;
