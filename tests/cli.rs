@@ -1457,3 +1457,35 @@ fn check_finds_a_broken_contract_in_a_brought_file() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn explain_keeps_problems_in_brought_files_apart() {
+    let dir = std::env::temp_dir().join(format!("quill-explain-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.quill");
+    let explain = |line: usize| stdout(&quill(&["explain", &format!("{}:{line}", main.display())]));
+
+    // The mistake is on line 2 of the brought file, not line 2 of the program.
+    std::fs::write(&main, "bring bank\nsay \"started\"\n").unwrap();
+    std::fs::write(
+        dir.join("bank.quill"),
+        "fn fee() -> number\n  return ghost\n",
+    )
+    .unwrap();
+    assert!(!explain(2).contains("ghost"), "{}", explain(2));
+
+    // The contract is in the brought file, and the call that breaks it is here.
+    std::fs::write(
+        dir.join("bank.quill"),
+        "fn withdraw(balance: USD, amount: USD) -> USD\n  ensure result >= 0 USD\n  return balance - amount\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &main,
+        "bring bank\nsay \"started\"\nsay withdraw(10 USD, 30 USD)\n",
+    )
+    .unwrap();
+    assert!(!explain(2).contains("ensures"), "{}", explain(2));
+    assert!(explain(3).contains("result is -20 USD"), "{}", explain(3));
+    let _ = std::fs::remove_dir_all(&dir);
+}

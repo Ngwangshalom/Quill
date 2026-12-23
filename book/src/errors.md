@@ -84,7 +84,7 @@ Line 3:  total = price * qty
   qty           Number, created on line 2
 ```
 
-If the line has a problem, `quill explain` shows it too.
+If the line has a problem, `quill explain` shows it too. A broken [contract](contracts.md) that Quill finds before running shows on the `require` or `ensure` line, and on the line of the call that breaks it.
 
 ## Common mistakes
 

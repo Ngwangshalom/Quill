@@ -26,8 +26,16 @@ const WORK_PER_PROGRAM: u64 = 1_000_000;
 /// How many names one call may depend on.
 const MOST_NAMES: usize = 100;
 
+/// A contract broken by a call Quill tried.
+pub struct Broken {
+    /// The problem, on the line of the contract.
+    pub problem: Diagnostic,
+    /// The call, or the record, that was tried.
+    pub tried: Span,
+}
+
 /// Every contract broken by a call made of written values.
-pub fn broken_contracts(chunk: &Chunk, files: &[File]) -> Vec<Diagnostic> {
+pub fn broken_contracts(chunk: &Chunk, files: &[File]) -> Vec<Broken> {
     if chunk.contracts.is_empty() {
         return Vec::new();
     }
@@ -102,7 +110,10 @@ pub fn broken_contracts(chunk: &Chunk, files: &[File]) -> Vec<Diagnostic> {
             work_left = work_left.saturating_sub(used);
             if let Some(problem) = broken {
                 if !found.contains(&problem) {
-                    problems.push(explained(&problem, tried, place, files));
+                    problems.push(Broken {
+                        problem: explained(&problem, tried, place, files),
+                        tried: place,
+                    });
                     found.push(problem);
                 }
             }

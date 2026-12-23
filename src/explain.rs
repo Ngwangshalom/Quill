@@ -1,6 +1,8 @@
 //! `quill explain`: says how Quill read one line.
 
+use crate::bring::File;
 use crate::checker::{self, KnownValue};
+use crate::diagnostic::Diagnostic;
 use crate::lexer;
 use crate::parser::{self, Arm, Contract, Expr, ExprKind, Program, Statement, TextTool, ValueArm};
 
@@ -46,10 +48,8 @@ pub fn explain_file(path: &str, source: &str, line: usize) -> String {
     };
 
     // With the files it brings, so their functions and types are known.
-    let program = match crate::bring::load(path, source).0 {
-        Ok(whole) => whole,
-        Err(_) => program,
-    };
+    let (whole, files) = crate::bring::load(path, source);
+    let program = whole.unwrap_or(program);
 
     let Some(found) = find(&program.statements, line) else {
         let note = if line_text.trim().is_empty() {
@@ -79,12 +79,28 @@ pub fn explain_file(path: &str, source: &str, line: usize) -> String {
     body.push('\n');
     body.push_str(&format_rows(&rows));
 
-    if let Err(problems) = checker::check(&program) {
-        if let Some(problem) = problems.iter().find(|problem| problem.line == line) {
-            return stopped(&body, &problem_text(&problem.message, &problem.suggestion));
-        }
+    match problem_on(&program, &files, line) {
+        Some(problem) => stopped(&body, &problem_text(&problem.message, &problem.suggestion)),
+        None => body,
     }
-    body
+}
+
+/// The problem Quill finds on `line` of the program's own file before running it. A
+/// broken contract is on two lines: the contract's, and the call's that breaks it.
+fn problem_on(program: &Program, files: &[File], line: usize) -> Option<Diagnostic> {
+    if let Err(problems) = checker::check(program) {
+        return problems
+            .into_iter()
+            .find(|problem| problem.file == 0 && problem.line == line);
+    }
+    let chunk = crate::compiler::compile(program).ok()?;
+    crate::early::broken_contracts(&chunk, files)
+        .into_iter()
+        .find(|broken| {
+            (broken.problem.file == 0 && broken.problem.line == line)
+                || (broken.tried.file == 0 && broken.tried.line == line)
+        })
+        .map(|broken| broken.problem)
 }
 
 /// What starts on the line being explained.
@@ -770,6 +786,21 @@ mod tests {
         assert!(text.contains("no value called greting"));
         assert!(text.contains("There's no value called greting"));
         assert!(text.contains("Quill stopped here before running anything."));
+    }
+
+    #[test]
+    fn a_broken_contract_shows_on_its_line_and_on_the_call() {
+        let source = "fn withdraw(balance: USD, amount: USD) -> USD\n  ensure result >= 0 USD\n  return balance - amount\nsay \"hi\"\nsay withdraw(10 USD, 30 USD)\n";
+        for line in [2, 5] {
+            let text = explain(source, line);
+            assert!(text.contains("but result is -20 USD."), "{text}");
+            assert!(text.contains("trying the call on line 5"), "{text}");
+            assert!(text.contains("Quill stopped here before running anything."));
+        }
+        for line in [1, 3, 4] {
+            let text = explain(source, line);
+            assert!(!text.contains("stopped"), "{text}");
+        }
     }
 
     #[test]

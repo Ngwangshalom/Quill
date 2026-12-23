@@ -64,7 +64,7 @@ pub fn compile_file(
             .unwrap_or_default();
         let broken = early::broken_contracts(&chunk, &files);
         if !broken.is_empty() {
-            return Err(broken);
+            return Err(broken.into_iter().map(|broken| broken.problem).collect());
         }
         Ok(chunk)
     });
