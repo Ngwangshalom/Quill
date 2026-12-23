@@ -818,14 +818,31 @@ fn with_web_server(source: &str, run: impl FnOnce(u16, &mut std::process::Child)
     with_web_server_env(source, &[], run);
 }
 
+/// A port nothing answers on, different for each test.
+///
+/// It never opens a listener to find one. On a Mac, a program that another test starts
+/// at that moment can inherit the listener, and then take the requests meant for the
+/// server until it ends. These ports are below the ones the system hands out itself.
+fn unused_port() -> u16 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    loop {
+        let step = std::process::id()
+            .wrapping_mul(97)
+            .wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed));
+        let port = 10_000 + (step % 20_000) as u16;
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            return port;
+        }
+    }
+}
+
 fn with_web_server_env(
     source: &str,
     settings: &[(&str, &str)],
     run: impl FnOnce(u16, &mut std::process::Child),
 ) {
-    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = free.local_addr().unwrap().port();
-    drop(free);
+    let port = unused_port();
     let dir = std::env::temp_dir().join(format!("quill-web-{}-{}", std::process::id(), port));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("app.quill"), source).unwrap();
