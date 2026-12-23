@@ -3,7 +3,7 @@
 //! A function can't see names made outside it, so a call whose arguments are all
 //! written values, like `withdraw(10 USD, 30 USD)`, does the same thing every time. So
 //! does one that reads names, when each is created once from written values and never
-//! changed.
+//! changed. A record of a type is tried the same way, for the ranges of its fields.
 //! Quill tries each of those calls once the program is compiled, and reports a
 //! `require`, `ensure` or `where` that it breaks. The trial runs on the same virtual
 //! machine as the program, so both always agree. It has no effects: it stops at
@@ -14,7 +14,7 @@
 use std::ops::Range;
 
 use crate::bring::File;
-use crate::compiler::{Chunk, Op};
+use crate::compiler::{Chunk, Made, Op};
 use crate::diagnostic::{Diagnostic, Span};
 use crate::vm;
 
@@ -39,31 +39,48 @@ pub fn broken_contracts(chunk: &Chunk, files: &[File]) -> Vec<Diagnostic> {
     let bodies = chunk
         .functions
         .iter()
-        .map(|function| {
-            (
-                &function.code,
-                &function.spans,
-                function.slot_count,
-                function.arity,
-            )
+        .map(|function| Body {
+            chunk,
+            code: &function.code,
+            made: &function.made,
+            jumps: jumps(&function.code),
+            slot_count: function.slot_count,
+            params: function.arity,
         })
-        .chain([(&chunk.code, &chunk.spans, chunk.slot_count, 0)]);
-    for (code, spans, slot_count, params) in bodies {
-        let targets = jump_targets(code);
-        let names = written_names(chunk, code, &targets, slot_count, params);
-        for (at, op) in code.iter().enumerate() {
-            let Op::Call(index) = op else { continue };
-            let Some(function) = chunk.functions.get(*index) else {
+        .zip(chunk.functions.iter().map(|function| &function.spans))
+        .chain([(
+            Body {
+                chunk,
+                code: &chunk.code,
+                made: &chunk.made,
+                jumps: jumps(&chunk.code),
+                slot_count: chunk.slot_count,
+                params: 0,
+            },
+            &chunk.spans,
+        )]);
+    for (body, spans) in bodies {
+        let names = body.written_names();
+        for (at, op) in body.code.iter().enumerate() {
+            let (tried, needed) = match op {
+                Op::Call(index) => match chunk.functions.get(*index) {
+                    Some(function) => (Tried::Call, function.arity),
+                    None => continue,
+                },
+                Op::Load(_) if body.made_at(at).is_some() => (Tried::Record, 1),
+                _ => continue,
+            };
+            // A record is worked out by the instructions that end here. A call comes
+            // after the ones that work out its arguments.
+            let from = if tried == Tried::Record { at + 1 } else { at };
+            let Some(start) = body.written(from, needed) else {
                 continue;
             };
-            let Some(call) = written(chunk, code, &targets, at, function.arity) else {
-                continue;
-            };
-            let Some(parts) = with_names(code, &names, call) else {
+            let Some(parts) = body.with_names(&names, start..at + 1) else {
                 continue;
             };
             // `when wanted <= balance` may be there to keep this very call from running.
-            if parts.len() > 1 && may_be_skipped(code, at) {
+            if parts.len() > 1 && body.may_be_skipped(at) {
                 continue;
             }
             let Some(&place) = spans.get(at) else {
@@ -72,16 +89,20 @@ pub fn broken_contracts(chunk: &Chunk, files: &[File]) -> Vec<Diagnostic> {
             trial.code.clear();
             trial.spans.clear();
             for part in parts {
-                trial.code.extend_from_slice(&code[part.clone()]);
+                let moved_to = trial.code.len();
+                let ops = body.code[part.clone()].iter();
+                trial
+                    .code
+                    .extend(ops.map(|op| moved(*op, part.start, moved_to)));
                 trial.spans.extend_from_slice(&spans[part]);
             }
-            trial.slot_count = slot_count;
+            trial.slot_count = body.slot_count;
             let allowed = WORK_PER_CALL.min(work_left);
             let (broken, used) = vm::try_call(&trial, allowed);
             work_left = work_left.saturating_sub(used);
             if let Some(problem) = broken {
                 if !found.contains(&problem) {
-                    problems.push(explained(&problem, place, files));
+                    problems.push(explained(&problem, tried, place, files));
                     found.push(problem);
                 }
             }
@@ -93,12 +114,24 @@ pub fn broken_contracts(chunk: &Chunk, files: &[File]) -> Vec<Diagnostic> {
     problems
 }
 
-/// The broken contract, saying which call showed it.
-fn explained(problem: &Diagnostic, call: Span, files: &[File]) -> Diagnostic {
+/// What a trial runs.
+#[derive(Clone, Copy, PartialEq)]
+enum Tried {
+    /// `withdraw(10 USD, 30 USD)`.
+    Call,
+    /// `Booking venue = "Hall", guests = 300 * 2`.
+    Record,
+}
+
+/// The broken contract, saying which call or record showed it.
+fn explained(problem: &Diagnostic, tried: Tried, call: Span, files: &[File]) -> Diagnostic {
     let mut problem = problem.clone();
     let line = call.line;
     let same_file = problem.file == call.file;
-    let tried = if same_file
+    let tried = if tried == Tried::Record {
+        // The problem is already on the line that makes the record.
+        "that record".to_string()
+    } else if same_file
         && problem
             .message
             .contains(&format!("\nThe call on line {line} gave "))
@@ -116,86 +149,121 @@ fn explained(problem: &Diagnostic, call: Span, files: &[File]) -> Diagnostic {
     problem
 }
 
-/// The instructions through `at` that work out the `needed` values it takes, when they
-/// are all written values, names, and calculations with them.
-fn written(
-    chunk: &Chunk,
-    code: &[Op],
-    targets: &[usize],
-    at: usize,
-    mut needed: usize,
-) -> Option<Range<usize>> {
-    let mut start = at;
-    while needed > 0 {
-        start = start.checked_sub(1)?;
-        needed = needed - 1 + values_used(chunk, *code.get(start)?)?;
-    }
-    // A jump into the middle means a value depends on a `when` or an `and`.
-    let chosen = targets.iter().any(|&to| to > start && to <= at);
-    (!chosen).then_some(start..at + 1)
-}
-
-/// For each slot, the instructions that create its value, when it is stored once, from
-/// written values. A parameter arrives with a value, so it is never one of these.
-fn written_names(
-    chunk: &Chunk,
-    code: &[Op],
-    targets: &[usize],
+/// The instructions of one function, or of the main program.
+struct Body<'a> {
+    chunk: &'a Chunk,
+    code: &'a [Op],
+    made: &'a [Made],
+    /// Every jump, as where it is and where it goes.
+    jumps: Vec<(usize, usize)>,
     slot_count: usize,
+    /// The first slots are the parameters, which arrive with a value.
     params: usize,
-) -> Vec<Option<Range<usize>>> {
-    let mut stores = vec![0usize; slot_count];
-    let mut names = vec![None; slot_count];
-    for (at, op) in code.iter().enumerate() {
-        let Op::Store(slot) = *op else { continue };
-        if slot < params || slot >= slot_count {
-            continue;
-        }
-        stores[slot] += 1;
-        names[slot] = if stores[slot] == 1 {
-            written(chunk, code, targets, at, 1)
-        } else {
-            None
-        };
-    }
-    names
 }
 
-/// `call`, after everything that creates the names it reads, in the order it was
-/// written. `None` when one of those names isn't made of written values.
-fn with_names(
-    code: &[Op],
-    names: &[Option<Range<usize>>],
-    call: Range<usize>,
-) -> Option<Vec<Range<usize>>> {
-    let mut parts = vec![call];
-    let mut next = 0;
-    while let Some(part) = parts.get(next).cloned() {
-        for op in code.get(part)? {
-            let Op::Load(slot) = op else { continue };
-            let made = names.get(*slot)?.clone()?;
-            if !parts.contains(&made) {
-                if parts.len() > MOST_NAMES {
-                    return None;
-                }
-                parts.push(made);
+impl Body<'_> {
+    /// Where the instructions before `end` begin to work out the last `needed` values,
+    /// when those are all written values, names, and calculations with them.
+    fn written(&self, end: usize, mut needed: usize) -> Option<usize> {
+        let mut start = end;
+        while needed > 0 {
+            start = start.checked_sub(1)?;
+            // The tests of a record's fields come between the record and its use.
+            if let Some(made) = self.made_at(start) {
+                start = made.record;
             }
+            needed = needed - 1 + values_used(self.chunk, *self.code.get(start)?)?;
         }
-        next += 1;
+        // A jump in from outside means a value depends on a `when` or an `and`.
+        let chosen = self
+            .jumps
+            .iter()
+            .any(|&(from, to)| to > start && to <= end && !(start..end).contains(&from));
+        (!chosen).then_some(start)
     }
-    // A name is created before it is read, so the order in the code is the right one.
-    parts.sort_by_key(|part| part.start);
-    Some(parts)
+
+    /// The record of a type that is ready once the instruction at `end` has run.
+    fn made_at(&self, end: usize) -> Option<&Made> {
+        let index = self.made.binary_search_by_key(&end, |made| made.end).ok()?;
+        self.made.get(index)
+    }
+
+    /// For each slot, the instructions that create its value, when it is stored once,
+    /// from written values.
+    fn written_names(&self) -> Vec<Option<Range<usize>>> {
+        let mut stores = vec![0usize; self.slot_count];
+        let mut names = vec![None; self.slot_count];
+        for (at, op) in self.code.iter().enumerate() {
+            let Op::Store(slot) = *op else { continue };
+            if slot < self.params || slot >= self.slot_count {
+                continue;
+            }
+            stores[slot] += 1;
+            names[slot] = if stores[slot] == 1 {
+                self.written(at, 1).map(|start| start..at + 1)
+            } else {
+                None
+            };
+        }
+        names
+    }
+
+    /// `call`, after everything that creates the names it reads, in the order it was
+    /// written. `None` when one of those names isn't made of written values.
+    fn with_names(
+        &self,
+        names: &[Option<Range<usize>>],
+        call: Range<usize>,
+    ) -> Option<Vec<Range<usize>>> {
+        let mut parts = vec![call];
+        let mut next = 0;
+        while let Some(part) = parts.get(next).cloned() {
+            // Making a record keeps it, and each field it tests, in slots of its own.
+            let mut own = Vec::new();
+            for op in self.code.get(part)? {
+                let slot = match op {
+                    Op::Store(slot) => {
+                        own.push(*slot);
+                        continue;
+                    }
+                    Op::Load(slot) if !own.contains(slot) => *slot,
+                    _ => continue,
+                };
+                let created = names.get(slot)?.clone()?;
+                if !parts.contains(&created) {
+                    if parts.len() > MOST_NAMES {
+                        return None;
+                    }
+                    parts.push(created);
+                }
+            }
+            next += 1;
+        }
+        // A name is created before it is read, so the order in the code is the right one.
+        parts.sort_by_key(|part| part.start);
+        Some(parts)
+    }
+
+    /// Whether the code before `at` can go past it, or leave first: a case of a `when`, a
+    /// loop that may have nothing to walk, an earlier `return`, or an `on` line that stops.
+    fn may_be_skipped(&self, at: usize) -> bool {
+        let leaves = |op: &Op| matches!(op, Op::Return(_) | Op::Fail);
+        self.code.iter().take(at).any(leaves)
+            || self.jumps.iter().any(|&(from, to)| from < at && to > at)
+    }
 }
 
-/// Whether the code before `at` can go past it, or leave first: a case of a `when`, a
-/// loop that may have nothing to walk, an earlier `return`, or an `on` line that stops.
-fn may_be_skipped(code: &[Op], at: usize) -> bool {
-    code.iter().take(at).any(|op| match op {
-        Op::Return(_) | Op::Fail => true,
-        Op::Jump(to) | Op::JumpIfFalse(to) | Op::MatchFound(to) | Op::OnFail(_, to) => *to > at,
-        _ => false,
-    })
+/// `op` from code that began at `start`, now that the code begins at `moved_to`. Only a
+/// jump changes, and inside a trial each one stays within its own part.
+fn moved(op: Op, start: usize, moved_to: usize) -> Op {
+    let to = |to: usize| to.saturating_sub(start) + moved_to;
+    match op {
+        Op::Jump(target) => Op::Jump(to(target)),
+        Op::JumpIfFalse(target) => Op::JumpIfFalse(to(target)),
+        Op::MatchFound(target) => Op::MatchFound(to(target)),
+        Op::OnFail(name, target) => Op::OnFail(name, to(target)),
+        other => other,
+    }
 }
 
 /// How many values an instruction takes to make one, or `None` when what it makes
@@ -217,11 +285,12 @@ fn values_used(chunk: &Chunk, op: Op) -> Option<usize> {
     }
 }
 
-fn jump_targets(code: &[Op]) -> Vec<usize> {
+fn jumps(code: &[Op]) -> Vec<(usize, usize)> {
     code.iter()
-        .filter_map(|op| match op {
+        .enumerate()
+        .filter_map(|(at, op)| match op {
             Op::Jump(to) | Op::JumpIfFalse(to) | Op::MatchFound(to) | Op::OnFail(_, to) => {
-                Some(*to)
+                Some((at, *to))
             }
             _ => None,
         })
@@ -456,5 +525,82 @@ fn withdraw(balance: USD, amount: USD) -> USD
         let forever = "fn f(n: number) -> number\n  require n > 0\n  return f(n + 1)\nsay f(1)\n";
         assert!(problems(forever).is_empty());
         assert!(started.elapsed().as_secs() < 5);
+    }
+
+    const BOOKING: &str = "\
+type Booking
+  venue: text
+  guests: number where 1..500
+fn fee(each: USD, b: Booking, most: USD) -> USD
+  ensure result <= most
+  return each * b.guests
+";
+
+    #[test]
+    fn records_made_as_a_type_are_tried() {
+        for (call, line) in [
+            ("say fee(5 USD, (Booking venue = \"Hall\", guests = 90), 100 USD)\n", 5),
+            ("hall = Booking venue = \"Hall\", guests = 90\nsay fee(5 USD, hall, 100 USD)\n", 5),
+            ("size = 45\nhall = Booking venue = \"Hall\", guests = size * 2\nsay fee(5 USD, hall, 100 USD)\n", 5),
+        ] {
+            let source = format!("{BOOKING}{call}");
+            let found = problem(&source);
+            assert_eq!(found.line, line, "{call}");
+            assert!(found.message.contains("result is 450 USD"), "{}", found.message);
+        }
+    }
+
+    #[test]
+    fn records_that_keep_every_rule_are_fine() {
+        let source = format!(
+            "{BOOKING}say fee(5 USD, (Booking venue = \"Hall\", guests = 9), 100 USD)\n\
+             hall = Booking venue = \"Hall\", guests = 4 * 2\nsay fee(5 USD, hall, 100 USD)\n"
+        );
+        assert!(problems(&source).is_empty(), "{:?}", problems(&source));
+    }
+
+    #[test]
+    fn a_record_outside_its_own_range_is_found_once() {
+        for made in [
+            "hall = Booking venue = \"Hall\", guests = 300 * 2\nsay fee(5 USD, hall, 100 USD)\n",
+            "size = 600\nhall = Booking venue = \"Hall\", guests = size\n",
+        ] {
+            let found = problem(&format!("{BOOKING}{made}"));
+            assert!(
+                found
+                    .message
+                    .starts_with("A Booking takes guests from 1 through 500, but guests is 600.\n")
+                    && found.message.ends_with(
+                        "\nQuill found this by trying that record before running the program."
+                    ),
+                "{}",
+                found.message
+            );
+        }
+    }
+
+    #[test]
+    fn records_inside_lists_and_records_are_tried() {
+        let list = format!(
+            "{BOOKING}fn all(bs: list of Booking) -> number\n  ensure result < 100\n  return sum guests of bs\n\
+             a = Booking venue = \"A\", guests = 60\nb = Booking venue = \"B\", guests = 70\nsay all(list a, b)\n"
+        );
+        assert!(problem(&list).message.contains("result is 130"));
+        let nested = "type Room\n  seats: number where 1..50\ntype Hall\n  name: text\n  room: Room\n  fee: number where 1..9\n\
+                      fn seats(h: Hall) -> number\n  ensure result < 10\n  return h.room.seats\n\
+                      say seats(Hall name = \"A\", room = (Room seats = 20), fee = 3)\n";
+        assert!(problem(nested).message.contains("result is 20"));
+    }
+
+    #[test]
+    fn records_with_values_known_only_while_running_are_left_for_then() {
+        for made in [
+            "for n in 1..1\n  say fee(5 USD, (Booking venue = \"Hall\", guests = 90 * n), 1 USD)\n",
+            "var hall = Booking venue = \"Hall\", guests = 90\nset hall.guests = 2\nsay fee(5 USD, hall, 100 USD)\n",
+            "size = 600\nwhen\n  size <= 500 ->\n    hall = Booking venue = \"Hall\", guests = size\n    say hall.guests\n  else -> say \"too many\"\n",
+        ] {
+            let source = format!("{BOOKING}{made}");
+            assert!(problems(&source).is_empty(), "{made}: {:?}", problems(&source));
+        }
     }
 }

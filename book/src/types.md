@@ -130,7 +130,7 @@ A Booking takes guests from 1 through 500, but this one gives 9000.
 Line 3 says guests where 1..500.
 ```
 
-When the value is worked out while the program runs, making the record stops the program:
+A calculation, or a name whose value is written in the code and never changes, is found before the program runs too:
 
 ```quill,error,file=hall.quill
 type Booking
@@ -146,6 +146,31 @@ Problem on line 6 of hall.quill:
 
     big = Booking venue = "Stadium", guests = crowd
           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+A Booking takes guests from 1 through 500, but guests is 600.
+A Booking can't be made with a value outside that range. Check the value before making the Booking.
+Quill found this by trying that record before running the program.
+```
+
+When the value is only known while the program runs, making the record stops the program. Here it comes from a function:
+
+```quill,error,file=hall.quill
+type Booking
+  venue: text
+  guests: number where 1..500
+
+fn count_tickets() -> number
+  return 600
+
+say "Counting"
+big = Booking venue = "Stadium", guests = count_tickets()
+```
+
+```output
+Counting
+Problem on line 9 of hall.quill:
+
+    big = Booking venue = "Stadium", guests = count_tickets()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 A Booking takes guests from 1 through 500, but guests is 600.
 A Booking can't be made with a value outside that range. Check the value before making the Booking.
 ```

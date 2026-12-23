@@ -211,6 +211,17 @@ pub struct Function {
     pub slot_count: usize,
     pub code: Vec<Op>,
     pub spans: Vec<Span>,
+    /// The records of a type made in `code`, in order.
+    pub made: Vec<Made>,
+}
+
+/// Where a record of a type is made, `Booking venue = "Hall"`: from the `Op::Record` at
+/// `record`, through the tests of its fields' `where`, to the load at `end` that leaves
+/// the record on the stack.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Made {
+    pub record: usize,
+    pub end: usize,
 }
 
 /// A compiled program.
@@ -219,6 +230,8 @@ pub struct Chunk {
     pub code: Vec<Op>,
     /// Where in the source each instruction came from, for runtime errors.
     pub spans: Vec<Span>,
+    /// The records of a type made in `code`, in order.
+    pub made: Vec<Made>,
     pub constants: Vec<Value>,
     /// Field names for each `Op::Record`, in the order the values were pushed.
     pub records: Vec<Vec<String>>,
@@ -249,6 +262,7 @@ pub fn compile(program: &Program) -> Result<Chunk, Diagnostic> {
         chunk: Chunk::default(),
         code: Vec::new(),
         spans: Vec::new(),
+        made: Vec::new(),
         slots: HashMap::new(),
         slot_count: 0,
         functions: HashMap::new(),
@@ -271,6 +285,7 @@ pub fn compile(program: &Program) -> Result<Chunk, Diagnostic> {
     }
     compiler.chunk.code = compiler.code;
     compiler.chunk.spans = compiler.spans;
+    compiler.chunk.made = compiler.made;
     compiler.chunk.slot_count = compiler.slot_count;
     Ok(compiler.chunk)
 }
@@ -286,6 +301,7 @@ struct Compiler {
     /// Instructions for the code being compiled: the main program, or one function.
     code: Vec<Op>,
     spans: Vec<Span>,
+    made: Vec<Made>,
     slots: HashMap<String, usize>,
     slot_count: usize,
     /// Function name to its index in `chunk.functions`.
@@ -971,6 +987,7 @@ impl Compiler {
         self.functions.insert(name.to_string(), index);
         let saved_code = std::mem::take(&mut self.code);
         let saved_spans = std::mem::take(&mut self.spans);
+        let saved_made = std::mem::take(&mut self.made);
         let saved_slots = std::mem::take(&mut self.slots);
         let saved_count = self.slot_count;
         self.slot_count = 0;
@@ -1043,10 +1060,12 @@ impl Compiler {
             slot_count: self.slot_count,
             code: std::mem::take(&mut self.code),
             spans: std::mem::take(&mut self.spans),
+            made: std::mem::take(&mut self.made),
         };
         self.fn_returns = saved_returns;
         self.code = saved_code;
         self.spans = saved_spans;
+        self.made = saved_made;
         self.slots = saved_slots;
         self.slot_count = saved_count;
         self.chunk.functions.push(function);
@@ -1105,7 +1124,7 @@ impl Compiler {
         }
         let index = self.chunk.records.len();
         self.chunk.records.push(names);
-        self.emit(Op::Record(index), span);
+        let record = self.emit(Op::Record(index), span);
         let slot = self.fresh_slot();
         self.emit(Op::Store(slot), span);
         for field in &wanted {
@@ -1113,7 +1132,8 @@ impl Compiler {
                 self.field_rule(name, slot, &field.name, &field.name, rule, true, span)?;
             }
         }
-        self.emit(Op::Load(slot), span);
+        let end = self.emit(Op::Load(slot), span);
+        self.made.push(Made { record, end });
         Ok(())
     }
 

@@ -178,6 +178,31 @@ The mistake is inside withdraw: it was about to give back a value that breaks it
 
 This time the program started, the first withdrawal worked, and the second one stopped it. So "No problems found" from `quill check` doesn't promise that every contract will hold. It means that none of the calls Quill could try broke one.
 
+A record made as a [type](types.md) can be tried too, so a booking written in the code is tested against the functions it is given to:
+
+```quill,error,file=hall.quill
+type Booking
+  venue: text
+  guests: number where 1..500
+
+fn fee(booking: Booking, each: USD) -> USD
+  ensure result <= 400 USD
+  return each * booking.guests
+
+hall = Booking venue = "Town Hall", guests = 90
+say fee(hall, 5 USD)
+```
+
+```output
+Problem on line 6 of hall.quill:
+
+      ensure result <= 400 USD
+      ^^^^^^^^^^^^^^^^^^^^^^^^
+fee ensures result <= 400 USD, but result is 450 USD.
+The mistake is inside fee: it was about to give back a value that breaks its own ensure.
+Quill found this by trying the call on line 10 before running the program.
+```
+
 Trying a call never does anything outside it. Quill stops trying when the function reaches a `say`, a file, a web request, a database, `today`, `now` or a random number, and gives up on a call that works for long. Whatever it couldn't try is tested while the program runs.
 
 ## A range on a parameter: where
