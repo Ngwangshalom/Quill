@@ -778,11 +778,40 @@ fn ask_works_with_an_openai_compatible_service() {
 fn http_exchange(port: u16, request: &str) -> String {
     use std::io::{Read, Write};
     let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+    // Long enough for a busy computer. The read ends as soon as the server closes.
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(20)));
     let _ = write!(stream, "{request}");
     let mut reply = String::new();
     let _ = stream.read_to_string(&mut reply);
     reply
+}
+
+/// The first line `server` prints that starts with `start`, waiting for it to appear.
+/// The error is everything it printed instead.
+fn wait_for_line(server: &mut std::process::Child, start: &str) -> Result<String, String> {
+    use std::io::BufRead;
+    let stdout = server.stdout.take().unwrap();
+    let (send, lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout)
+            .lines()
+            .map_while(Result::ok)
+        {
+            if send.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut printed = String::new();
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match lines.recv_timeout(left) {
+            Ok(line) if line.starts_with(start) => return Ok(line),
+            Ok(line) => printed.push_str(&format!("{line}\n")),
+            Err(_) => return Err(printed),
+        }
+    }
 }
 
 fn with_web_server(source: &str, run: impl FnOnce(u16, &mut std::process::Child)) {
@@ -1177,29 +1206,20 @@ fn a_service_stores_a_password_hash_and_checks_a_login() {
 
 #[test]
 fn each_request_gets_a_log_line_without_the_query() {
-    use std::io::Read;
     with_web_server(
         "bring web\nroute GET \"/hello\"\n  respond 200, \"hi\"\n",
         |port, server| {
-            let _ = http_exchange(
+            let reply = http_exchange(
                 port,
                 "GET /hello?token=secret HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
             );
-            // Give the worker a moment to write the log line, then stop it.
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            let mut stdout = server.stdout.take().unwrap();
-            let _ = server.kill();
-            let _ = server.wait();
-            let mut text = String::new();
-            let _ = stdout.read_to_string(&mut text);
-            assert!(
-                text.lines().any(|line| {
-                    line.starts_with("GET /hello 200 ")
-                        && line.ends_with("ms")
-                        && !line.contains("token")
-                }),
-                "log missing or leaked query: {text}"
-            );
+            // The server answers first and writes the log line after, so wait for the line.
+            let line = wait_for_line(server, "GET /hello").unwrap_or_else(|printed| {
+                panic!("no log line. The server printed: {printed}\nIt answered: {reply}")
+            });
+            assert!(line.starts_with("GET /hello 200 "), "{line}");
+            assert!(line.ends_with("ms"), "{line}");
+            assert!(!line.contains("token"), "the log has the query: {line}");
         },
     );
 }
