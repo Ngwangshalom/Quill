@@ -160,6 +160,25 @@ fn save(note: text)
 
 `on CantWrite -> fail CantWrite` does what `try` would do: `save` leaves with the same failure, and its caller handles it.
 
+A function can also use `try` on a call to itself. The failure passes up through every call, to the one that handles it:
+
+```quill
+fn count_down(n: number) -> text
+  fails TooLow
+  when
+    n < 0 -> fail TooLow "{n} is below zero"
+    n == 0 -> return "Lift off"
+  return try count_down(n - 2)
+
+answer = count_down(3)
+  on TooLow why -> say why
+say answer
+```
+
+```output
+-1 is below zero
+```
+
 ## Why it failed: reasons
 
 A failure's name says what kind of thing went wrong. A **reason** says what happened this time. Write it as text after the name:

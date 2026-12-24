@@ -2157,6 +2157,22 @@ mod tests {
     }
 
     #[test]
+    fn a_function_that_calls_itself_with_try_passes_its_failure_on() {
+        let down = "fn down(n: number) -> number\n  fails Low, Other\n  when\n    n == 0 -> fail Low \"zero\"\n  below = try down(n - 1)\n  say \"carried on\"\n  return below\n";
+        assert_eq!(
+            run_source(&format!(
+                "{down}answer = down(3)\n  on Low why -> say why\n  on Other -> say \"other\"\n"
+            ))
+            .unwrap(),
+            "zero\n"
+        );
+        assert_eq!(
+            run_source(&format!("{down}check down(3) fails Low \"zero\"\n")).unwrap(),
+            ""
+        );
+    }
+
+    #[test]
     fn a_loop_creates_its_names_again_on_every_pass() {
         assert_eq!(
             run_source(
