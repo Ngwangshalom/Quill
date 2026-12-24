@@ -260,10 +260,13 @@ mod tests {
 
     #[test]
     fn a_percent_sign_in_a_folder_name_is_kept() {
-        assert_eq!(path_of("file:///a%20b/x.quill"), "/a b/x.quill");
+        // On Windows a path starts at its drive, so the first / goes.
+        let root = if cfg!(windows) { "" } else { "/" };
+        let place = |path: &str| format!("{root}{path}");
+        assert_eq!(path_of("file:///a%20b/x.quill"), place("a b/x.quill"));
         // The two bytes after % end in the middle of a letter. This stopped the server.
-        assert_eq!(path_of("file:///50%aé/x.quill"), "/50%aé/x.quill");
-        assert_eq!(path_of("file:///50%"), "/50%");
+        assert_eq!(path_of("file:///50%aé/x.quill"), place("50%aé/x.quill"));
+        assert_eq!(path_of("file:///50%"), place("50%"));
     }
 
     fn frame(value: Value) -> Vec<u8> {
