@@ -32,8 +32,10 @@ The examples in this chapter talk to services on the internet, so the book shows
 
 There are two different ways for a request to go wrong, and Quill keeps them apart:
 
-- **The service can't be reached**: no network, a wrong host name, or no answer within 30 seconds. That's the failure `NetworkDown`, handled with `on NetworkDown` or `try`, like any failure.
+- **The service can't be reached**: no network, a wrong host name, no answer within 30 seconds, or an answer that is cut off or larger than 10 MB. That's the failure `NetworkDown`, handled with `on NetworkDown` or `try`, like any failure.
 - **The service answers with an error**, like `404` (not found) or `500` (the service broke). That's still an answer. Its `status` says what happened, and your program decides what to do.
+
+Some services send a request on to another address, a **redirect**. Quill follows it, up to 5 times, but only to a host your program has a permit for. If the new host has no permit, the program stops and says which `permit net` to add. Headers you wrote, like a key, stay behind when the request goes to another host.
 
 Check the status before trusting the body. `200` to `299` mean it worked.
 

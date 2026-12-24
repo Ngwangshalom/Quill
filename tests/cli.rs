@@ -1526,3 +1526,205 @@ fn explain_keeps_problems_in_brought_files_apart() {
     assert!(explain(3).contains("result is -20 USD"), "{}", explain(3));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Sends every request on to `target`, and counts how many it got.
+fn sends_on_to(target: String) -> u16 {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                line.clear();
+            }
+            let mut stream = stream;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        }
+    });
+    port
+}
+
+#[test]
+fn a_request_is_sent_on_only_to_a_permitted_host() {
+    let end = serve("200 OK", "the end");
+    let first = sends_on_to(format!("http://localhost:{end}/next"));
+    let program = |permits: &str| {
+        format!(
+            "bring http\npermit net \"127.0.0.1\"\n{permits}\n\
+             answer = fetch(\"http://127.0.0.1:{first}/\")\n  on NetworkDown why -> say why\n\
+             say answer.body\n"
+        )
+    };
+    let refused = run_program(&program("-- nothing more"));
+    let text = stderr(&refused);
+    assert!(!refused.status.success(), "{}", stdout(&refused));
+    assert!(
+        text.contains("sent the request on to localhost")
+            && text.contains("permit net \"localhost\""),
+        "{text}"
+    );
+    let allowed = run_program(&program("permit net \"localhost\""));
+    assert_eq!(stdout(&allowed), "the end\n", "{}", stderr(&allowed));
+}
+
+#[test]
+fn a_request_sent_on_in_a_circle_is_network_down() {
+    let circle = sends_on_to("/again".to_string());
+    let output = run_program(&format!(
+        "bring http\npermit net \"127.0.0.1\"\n\
+         answer = fetch(\"http://127.0.0.1:{circle}/\")\n  on NetworkDown why -> say why\n"
+    ));
+    assert!(
+        stdout(&output).contains("sent on more than 5 times"),
+        "{}{}",
+        stdout(&output),
+        stderr(&output)
+    );
+}
+
+#[test]
+fn an_address_cannot_hide_its_host_from_a_permit() {
+    let port = serve("200 OK", "reached");
+    let output = run_program(&format!(
+        "bring http\npermit net \"example.invalid\"\n\
+         var hidden = \"http://127.0.0.1:{port}\\\\@example.invalid/\"\n\
+         answer = fetch(hidden)\n  on NetworkDown why -> say why\nsay answer.body\n"
+    ));
+    assert!(!output.status.success(), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains("permit net \"127.0.0.1\""),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn callers_that_send_nothing_do_not_hold_the_workers() {
+    use std::io::Write;
+    with_web_server_env(
+        "bring web\nroute POST \"/data\"\n  respond 200, request.body\n\
+         route GET \"/fast\"\n  respond 200, \"fast\"\n",
+        &[("QUILL_WORKERS", "2")],
+        |port, _| {
+            let quiet: Vec<_> = (0..20)
+                .map(|_| {
+                    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+                    write!(
+                        stream,
+                        "POST /data HTTP/1.1\r\nHost: x\r\nContent-Length: 5000\r\n\r\nabc"
+                    )
+                    .unwrap();
+                    stream
+                })
+                .collect();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let started = std::time::Instant::now();
+            let fast = http_exchange(
+                port,
+                "GET /fast HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+            );
+            assert!(fast.ends_with("fast"), "{fast}");
+            assert!(started.elapsed() < std::time::Duration::from_secs(2));
+            drop(quiet);
+        },
+    );
+}
+
+#[test]
+fn a_route_that_never_stops_calling_itself_is_answered_500() {
+    with_web_server(
+        "bring web\nfn deep(n: number) -> number\n  return deep(n + 1) + 1\n\
+         route GET \"/deep\"\n  respond 200, deep(1)\n\
+         route GET \"/fast\"\n  respond 200, \"fast\"\n",
+        |port, _| {
+            let get = |path: &str| {
+                http_exchange(
+                    port,
+                    &format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),
+                )
+            };
+            assert!(get("/deep").starts_with("HTTP/1.1 500"));
+            assert!(get("/fast").ends_with("fast"));
+        },
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_server_asked_to_stop_answers_the_requests_it_has() {
+    use std::io::Read;
+    let upstream = slow_upstream(2);
+    let source = format!(
+        "bring web\nbring http\npermit net \"127.0.0.1\"\n\
+         route GET \"/slow\"\n  answer = fetch(\"http://127.0.0.1:{upstream}/wait\")\n    on NetworkDown -> respond 500, \"down\"\n  respond 200, answer.body\n"
+    );
+    with_web_server(&source, |port, server| {
+        // A connection that never asks anything must not keep the server open.
+        let silent = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let asked = send_later(port, "/slow");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let id = server.id().to_string();
+        assert!(Command::new("kill")
+            .args(["-TERM", &id])
+            .status()
+            .unwrap()
+            .success());
+        let reply = asked.join().unwrap();
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        assert!(reply.ends_with("slow"), "{reply}");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = server.try_wait().unwrap() {
+                break status;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the server didn't stop"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        assert!(status.success(), "{status}");
+        drop(silent);
+        let mut text = String::new();
+        let _ = server.stdout.take().unwrap().read_to_string(&mut text);
+        assert!(
+            text.contains("Stopping. Finishing 1 request first."),
+            "{text}"
+        );
+        assert!(text.ends_with("Stopped.\n"), "{text}");
+    });
+}
+
+#[test]
+fn an_answer_that_is_cut_off_is_network_down() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let _ = stream.read(&mut [0; 4096]);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\nonly this"
+            );
+        }
+    });
+    let output = run_program(&format!(
+        "bring http\npermit net \"127.0.0.1\"\n\
+         answer = fetch(\"http://127.0.0.1:{port}/\")\n  on NetworkDown why -> say why\n\
+         say \"it worked\"\n"
+    ));
+    let said = stdout(&output);
+    assert!(
+        said.contains("the answer from 127.0.0.1") && said.contains("couldn't be read"),
+        "{said}{}",
+        stderr(&output)
+    );
+    assert!(!said.contains("it worked"), "{said}");
+}

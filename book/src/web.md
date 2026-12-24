@@ -142,7 +142,8 @@ Quill answers some requests by itself:
 
 - A path no route has gets `404`.
 - A path a route has, with another method, gets `405`.
-- A body larger than 1 MB gets `413`, and Quill doesn't read it.
+- A body larger than 1 MB gets `413`, and your route doesn't run.
+- A request whose body takes more than 30 seconds to arrive gets `408`.
 - When the server is full, a request gets `503`. See [Workers](#workers) below.
 - A route that stops with a problem, like dividing by zero, gets `500`, and the problem is shown where the server was started, with its line. The server keeps answering other requests.
 - A route that works for more than 30 seconds gets `500` too. See [How long a route may work](#how-long-a-route-may-work) below.
@@ -210,6 +211,27 @@ To allow longer, set `QUILL_ROUTE_SECONDS`, a whole number from 1 to 3600:
 ```text
 QUILL_ROUTE_SECONDS=120 quill run desk.quill
 ```
+
+### Slow callers
+
+Some callers are slow: a phone with a weak signal, or someone who opens a connection and sends nothing, to keep your server busy on purpose. Neither holds a worker. Quill reads the whole request first and only then gives it to a worker, so the cashier never waits for a customer who is still looking for their money.
+
+A body has 30 seconds to arrive, and then the caller gets `408`. A connection that asks nothing for 75 seconds is closed.
+
+The same goes for the way back. A caller that stops receiving its answer for 30 seconds is disconnected. A long answer may take longer, as long as it keeps moving at 8 KB a second or more.
+
+### Stopping the server
+
+Press Ctrl+C, and the server stops taking new requests, finishes the ones it has, and ends:
+
+```text
+Stopping. Finishing 2 requests first. Press Ctrl+C again to stop now.
+POST /bookings 201 840ms
+GET /report 200 1210ms
+Stopped.
+```
+
+So nobody is cut off in the middle of a booking when you put a new version online. It waits for at most 30 seconds. systemd, Docker and hosting services ask a program to stop in a way Quill understands too, and get the same careful ending.
 
 ## Chance in a route
 

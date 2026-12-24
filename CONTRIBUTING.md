@@ -181,6 +181,19 @@ GitHub runs these automatically on every pull request.
 
 **Changing the language itself** (new syntax, changed behaviour)? Open a Discussion or an issue first, so we agree on the design before you write code. That saves you from rewriting work.
 
+## Rebuilding the playground
+
+The browser playground runs a copy of Quill in `playground/pkg`. Rebuild it when the language changes, so it matches the book:
+
+```sh
+RUSTFLAGS="-C link-arg=-zstack-size=8388608" cargo build --release --lib \
+  --target wasm32-unknown-unknown --no-default-features
+wasm-bindgen --target web --out-dir playground/pkg \
+  target/wasm32-unknown-unknown/release/quill.wasm
+```
+
+It needs `rustup target add wasm32-unknown-unknown` and the `wasm-bindgen` tool, in the version that `Cargo.lock` names.
+
 ## Good first issues
 
 Look for the [`good first issue`](../../labels/good%20first%20issue) label. Some ideas that fit well:

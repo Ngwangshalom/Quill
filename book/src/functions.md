@@ -232,6 +232,26 @@ say fact(5)
 
 Every path has to reach `return` when the function gives a value back. Here both cases of the `when` return, so `fact` always gives a number back.
 
+A function that calls itself needs a case that stops, like `n <= 1` here. Without one it would go on forever, so Quill stops it once 10,000 calls are waiting for each other:
+
+```quill,error
+fn count_up(n: number) -> number
+  return count_up(n + 1)
+
+say count_up(1)
+```
+
+```output
+Problem on line 2 of example.quill:
+
+      return count_up(n + 1)
+             ^^^^^^^^^^^^^^^
+count_up was called while 10000 calls were still waiting for their answers, so Quill stopped it.
+A function that calls itself needs a case that gives back a value without calling itself again. To repeat something many times, use for.
+```
+
+To repeat something many times, use [`for`](loops.md). It has no such limit.
+
 A function does not see names from outside it. Pass those values in as parameters.
 
 ## Common mistakes

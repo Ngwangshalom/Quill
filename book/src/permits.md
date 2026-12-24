@@ -17,6 +17,8 @@ Anything else is refused. A reader sees everything a program can reach in its fi
 
 A folder permit covers everything inside it: `permit read "config"` allows `config/rates.txt` and `config/2026/may.txt`. `permit read "."` allows the program's own folder and everything below it. Paths are counted from the folder the program is in.
 
+A folder can hold a **link**: a file that only points to another one, somewhere else. A permit covers what is in the folder, not what a link leads to, so a link from `config` to a file outside it is refused, and Quill says where it leads. The permitted folder may be a link itself.
+
 ## Reading a file
 
 Say `config/rates.txt` holds one line:
@@ -158,6 +160,8 @@ Problem on line 3 of example.quill:
 read_file can fail with FileMissing.
 Handle each failure with on under the call, or write try read_file(...) inside a function that fails the same way.
 ```
+
+A permit is compared with the host a request really goes to, however the address is written. `https://api.stripe.com@evil.com/` looks like Stripe, but goes to `evil.com`, so `permit net "api.stripe.com"` refuses it. The same goes for a host that a service sends the request on to. That makes `permit net` a real fence when part of an address comes from a user.
 
 `permit net` names a host, not a web address:
 

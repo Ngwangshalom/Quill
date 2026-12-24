@@ -305,18 +305,88 @@ fn covers(access: Permission, permitted: &str, target: &str) -> bool {
         }
         Permission::Env => permitted == target,
         Permission::Net => {
-            let permitted = permitted.to_ascii_lowercase();
-            let mut host = host_of(target).to_ascii_lowercase();
-            // A permit without a port allows any port of that host.
-            if !permitted.contains(':') {
-                host = host.split(':').next().unwrap_or_default().to_string();
-            }
-            match permitted.strip_prefix("*.") {
-                Some(domain) => host.ends_with(&format!(".{domain}")),
-                None => host == permitted,
-            }
+            let permitted = as_requested(permitted).to_ascii_lowercase();
+            let hosts = hosts_of(target);
+            !hosts.is_empty() && hosts.iter().all(|host| host_fits(&permitted, host))
         }
     }
+}
+
+/// Whether `host`, like `api.stripe.com:443`, is the one `permitted` names.
+fn host_fits(permitted: &str, host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    // A permit without a port allows any port of that host.
+    let host = if without_port(permitted) == permitted {
+        without_port(&host)
+    } else {
+        &host
+    };
+    match permitted.strip_prefix("*.") {
+        Some(domain) => host.ends_with(&format!(".{domain}")),
+        None => !host.is_empty() && host == permitted,
+    }
+}
+
+/// `api.stripe.com:443` is `api.stripe.com`, and `[::1]:443` is `[::1]`.
+fn without_port(host: &str) -> &str {
+    match host.rsplit_once(':') {
+        Some((name, port))
+            if port.chars().all(|c| c.is_ascii_digit())
+                && (!name.contains(':') || name.ends_with(']')) =>
+        {
+            name
+        }
+        _ => host,
+    }
+}
+
+/// A permitted host as a request writes it: `münchen.de` is `xn--mnchen-3ya.de`.
+#[cfg(feature = "host")]
+fn as_requested(permitted: &str) -> String {
+    if permitted.is_ascii() {
+        return permitted.to_string();
+    }
+    let (any, name) = match permitted.strip_prefix("*.") {
+        Some(name) => ("*.", name),
+        None => ("", permitted),
+    };
+    match url::Url::parse(&format!("http://{name}")) {
+        Ok(url) => format!("{any}{}", with_port(&url, url.port())),
+        Err(_) => permitted.to_string(),
+    }
+}
+
+#[cfg(not(feature = "host"))]
+fn as_requested(permitted: &str) -> String {
+    permitted.to_string()
+}
+
+#[cfg(feature = "host")]
+fn with_port(url: &url::Url, port: Option<u16>) -> String {
+    let host = url.host_str().unwrap_or_default();
+    match port {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_string(),
+    }
+}
+
+/// Every host that using `target` reaches, with its port. The address is read by the
+/// same code that makes the request, so what a permit is compared with is always where
+/// the request goes, however the address is written.
+#[cfg(feature = "host")]
+fn hosts_of(target: &str) -> Vec<String> {
+    if crate::database::is_postgres(target) {
+        return crate::database::hosts(target);
+    }
+    match url::Url::parse(target) {
+        Ok(url) if url.has_host() => vec![with_port(&url, url.port_or_known_default())],
+        _ => vec![host_of(target).to_string()],
+    }
+}
+
+#[cfg(not(feature = "host"))]
+fn hosts_of(target: &str) -> Vec<String> {
+    vec![host_of(target).to_string()]
 }
 
 fn inside(target: &str, folder: &str) -> bool {
@@ -352,7 +422,8 @@ pub fn normal(path: &str) -> String {
 /// `https://api.stripe.com:443/v1` is `api.stripe.com:443`; a bare host stays as it is.
 pub fn host_of(target: &str) -> &str {
     let rest = target.split_once("://").map_or(target, |(_, rest)| rest);
-    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    // A web address may be written with `\\` for `/`.
+    let host = rest.split(['/', '\\', '?', '#']).next().unwrap_or(rest);
     host.rsplit_once('@').map_or(host, |(_, host)| host)
 }
 
@@ -366,11 +437,11 @@ pub fn permit_for(access: Permission, target: &str) -> String {
                 _ => path,
             }
         }
-        Permission::Net => host_of(target)
-            .split(':')
-            .next()
-            .unwrap_or(target)
-            .to_string(),
+        // The host that isn't permitted yet is the last one an address can name.
+        Permission::Net => hosts_of(target)
+            .last()
+            .map(|host| without_port(host).to_string())
+            .unwrap_or_else(|| without_port(host_of(target)).to_string()),
         Permission::Env => target.to_string(),
     };
     format!("permit {} \"{shown}\"", access.word())
@@ -421,7 +492,10 @@ pub fn begin_transaction(
                 permit_for(Permission::Write, target)
             )));
         }
-        place(permits, target).to_string_lossy().into_owned()
+        permitted_place(permits, Permission::Write, "transaction", target)
+            .map_err(mistake)?
+            .to_string_lossy()
+            .into_owned()
     };
     crate::database::begin(&path_or_url)
 }
@@ -458,7 +532,12 @@ pub fn call(
     match native.name {
         "read_file" => {
             let written = text(0)?;
-            match fs::read_to_string(place(permits, &written)) {
+            match fs::read_to_string(permitted_place(
+                permits,
+                Permission::Read,
+                native.name,
+                &written,
+            )?) {
                 Ok(contents) => Ok(Outcome::Value(Value::Text(contents))),
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                     failure("FileMissing", format!("there's no file at {written}"))
@@ -468,7 +547,7 @@ pub fn call(
         }
         "write_file" => {
             let written = text(0)?;
-            let path = place(permits, &written);
+            let path = permitted_place(permits, Permission::Write, native.name, &written)?;
             if let Some(folder) = path.parent() {
                 if !folder.as_os_str().is_empty() {
                     if let Err(err) = fs::create_dir_all(folder) {
@@ -551,12 +630,13 @@ pub fn call(
         "json" => Ok(Outcome::Value(Value::Text(crate::json::write(
             args.first().unwrap_or(&Value::Missing),
         )))),
-        "fetch" => request("GET", &text(0)?, None, Vec::new()),
+        "fetch" => request("GET", &text(0)?, None, Vec::new(), permits),
         "post" => request(
             "POST",
             &text(0)?,
             Some(text(1)?),
             vec!["Content-Type: application/json".to_string()],
+            permits,
         ),
         "send" => {
             let headers = match args.get(3) {
@@ -571,7 +651,7 @@ pub fn call(
             };
             let body = text(2)?;
             let body = (!body.is_empty()).then_some(body);
-            request(&text(0)?.to_uppercase(), &text(1)?, body, headers)
+            request(&text(0)?.to_uppercase(), &text(1)?, body, headers, permits)
         }
         "hash_password" => {
             crate::passwords::hash(&text(0)?).map(|stored| Outcome::Value(Value::Text(stored)))
@@ -639,7 +719,14 @@ pub fn call(
             let path_or_url = if crate::database::is_postgres(&target) {
                 target.clone()
             } else {
-                place(permits, &target).to_string_lossy().into_owned()
+                let access = if native.name == "query" {
+                    Permission::Read
+                } else {
+                    Permission::Write
+                };
+                permitted_place(permits, access, native.name, &target)?
+                    .to_string_lossy()
+                    .into_owned()
             };
             let done = match transaction.as_mut() {
                 Some(open) => {
@@ -674,7 +761,7 @@ pub fn call(
             }
         }
         "file_exists" => Ok(Outcome::Value(Value::Bool(
-            place(permits, &text(0)?).is_file(),
+            permitted_place(permits, Permission::Read, native.name, &text(0)?)?.is_file(),
         ))),
         "env" => Ok(Outcome::Value(match std::env::var(text(0)?) {
             Ok(value) => Value::Found(Box::new(Value::Text(value))),
@@ -691,6 +778,10 @@ pub fn call(
 #[cfg(feature = "host")]
 const WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How many times a request may be sent on to another address.
+#[cfg(feature = "host")]
+const MOST_REDIRECTS: usize = 5;
+
 /// Sends a web request. Any answer, even 404 or 500, is an answer: its status says how
 /// it went. Not reaching the host at all is the failure `NetworkDown`.
 #[cfg(not(feature = "host"))]
@@ -699,8 +790,9 @@ fn request(
     url: &str,
     body: Option<String>,
     headers: Vec<String>,
+    permits: &Permits,
 ) -> Result<Outcome, String> {
-    let _ = (method, url, body, headers);
+    let _ = (method, url, body, headers, permits);
     Err("The playground can't call other services.\n\
          Run this program with quill on your computer."
         .to_string())
@@ -714,6 +806,7 @@ fn request(
     url: &str,
     body: Option<String>,
     headers: Vec<String>,
+    permits: &Permits,
 ) -> Result<Outcome, String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err(format!(
@@ -727,8 +820,7 @@ fn request(
              Use GET, POST, PUT, PATCH, DELETE or HEAD."
         ));
     }
-    let agent = ureq::AgentBuilder::new().timeout(WAIT).build();
-    let mut request = agent.request(method, url);
+    let mut sent_headers = Vec::new();
     for header in &headers {
         let Some((name, value)) = header.split_once(':') else {
             return Err(format!(
@@ -736,23 +828,90 @@ fn request(
                  A header looks like \"Authorization: Bearer KEY\"."
             ));
         };
-        request = request.set(name.trim(), value.trim());
+        sent_headers.push((name.trim(), value.trim()));
     }
-    let sent = match body {
-        Some(body) => request.send_string(&body),
-        None => request.call(),
+    let down = |url: &str, why: String| {
+        let reason = format!("{} couldn't be reached: {why}", host_of(url));
+        Ok(Outcome::Value(Value::failure("NetworkDown", reason)))
     };
-    let answer = match sent {
-        Ok(answer) | Err(ureq::Error::Status(_, answer)) => answer,
-        Err(ureq::Error::Transport(err)) => {
-            return Ok(Outcome::Value(Value::failure(
-                "NetworkDown",
-                format!("{} couldn't be reached: {err}", host_of(url)),
-            )))
+    // Redirects are followed here and not by ureq, so each host is checked first.
+    let agent = ureq::AgentBuilder::new().redirects(0).build();
+    let started = std::time::Instant::now();
+    let mut method = method;
+    let mut url = url.to_string();
+    let mut body = body;
+    let mut redirects = 0;
+    let answer = loop {
+        let left = WAIT.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            return down(&url, "it took too long to answer".to_string());
         }
+        let mut request = agent.request(method, &url).timeout(left);
+        for (name, value) in &sent_headers {
+            request = request.set(name, value);
+        }
+        let sent = match &body {
+            Some(body) => request.send_string(body),
+            None => request.call(),
+        };
+        let answer = match sent {
+            Ok(answer) | Err(ureq::Error::Status(_, answer)) => answer,
+            Err(ureq::Error::Transport(err)) => return down(&url, err.to_string()),
+        };
+        let next_method = match answer.status() {
+            301..=303 if method == "HEAD" => "HEAD",
+            301..=303 => "GET",
+            307 | 308 if matches!(method, "GET" | "HEAD") => method,
+            _ => break answer,
+        };
+        let Some(location) = answer.header("location") else {
+            break answer;
+        };
+        let from = url::Url::parse(&url);
+        let next = match from.as_ref().map(|from| from.join(location)) {
+            Ok(Ok(next)) if matches!(next.scheme(), "http" | "https") => next,
+            _ => {
+                return down(
+                    &url,
+                    format!("it sent the request on to {location:?}, which isn't a web address"),
+                )
+            }
+        };
+        if !permits.allows(Permission::Net, next.as_str()) {
+            return Err(format!(
+                "{} sent the request on to {}, and the program has no permit for it.\n\
+                 A program touches only what its permits allow. If it should, add this at the \
+                 top of the program: {}",
+                host_of(&url),
+                host_of(next.as_str()),
+                permit_for(Permission::Net, next.as_str())
+            ));
+        }
+        redirects += 1;
+        if redirects > MOST_REDIRECTS {
+            return down(
+                &url,
+                format!("the request was sent on more than {MOST_REDIRECTS} times"),
+            );
+        }
+        // A key meant for one service isn't shown to another.
+        if from.map(|from| from.origin()) != Ok(next.origin()) {
+            sent_headers.clear();
+        }
+        method = next_method;
+        body = None;
+        sent_headers.retain(|(name, _)| !name.eq_ignore_ascii_case("content-type"));
+        url = next.to_string();
     };
     let status = answer.status();
-    let body = answer.into_string().unwrap_or_default();
+    // An answer that was cut off isn't an answer: `""` would look like one that worked.
+    let body = match answer.into_string() {
+        Ok(body) => body,
+        Err(err) => {
+            let reason = format!("the answer from {} couldn't be read: {err}", host_of(&url));
+            return Ok(Outcome::Value(Value::failure("NetworkDown", reason)));
+        }
+    };
     Ok(Outcome::Value(answer_record(status, body)))
 }
 
@@ -767,13 +926,80 @@ pub fn answer_record(status: u16, body: String) -> Value {
     ])
 }
 
-/// A path counted from the program's folder.
+/// A path counted from the program's folder, with `..` worked out as the permits do.
 fn place(permits: &Permits, path: &str) -> PathBuf {
-    let path = Path::new(path);
+    let path = normal(path);
+    let path = Path::new(&path);
     if path.is_absolute() {
         path.to_path_buf()
     } else {
         permits.folder.join(path)
+    }
+}
+
+/// The place of `path`, once a permit covers where it really is. A folder may hold a
+/// link to a file somewhere else, and the permit for the folder doesn't cover that.
+fn permitted_place(
+    permits: &Permits,
+    access: Permission,
+    name: &str,
+    path: &str,
+) -> Result<PathBuf, String> {
+    let place_of_it = place(permits, path);
+    let Some(target) = real_place(&place_of_it, MOST_LINKS) else {
+        return Err(format!(
+            "{name} can't {} {path}, because Quill can't tell where it leads.\n\
+             It goes through links that never end, or through a folder Quill can't open.",
+            verb(access)
+        ));
+    };
+    let covered = permits
+        .list
+        .iter()
+        .filter(|(kind, _)| *kind == access)
+        .filter_map(|(_, permitted)| real_place(&place(permits, permitted), MOST_LINKS))
+        .any(|permitted| target.starts_with(permitted));
+    if covered {
+        return Ok(place_of_it);
+    }
+    let target = target.display().to_string();
+    Err(format!(
+        "{name} can't {} {path}, because it is a link to {target}, and the program has no \
+         permit for that.\n\
+         A permit covers the files that are in a folder, not the ones a link leads to. If the \
+         program should touch it, add this at the top: permit {} \"{target}\"",
+        verb(access),
+        access.word(),
+    ))
+}
+
+/// How many links one path may go through.
+const MOST_LINKS: usize = 40;
+
+/// Where `path` really is, with every link followed. The end of it needn't exist yet, as
+/// when a file is about to be written. `None` when that can't be worked out.
+fn real_place(path: &Path, links: usize) -> Option<PathBuf> {
+    let path = if path.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        path
+    };
+    if let Ok(real) = fs::canonicalize(path) {
+        return Some(real);
+    }
+    let parent = path.parent()?;
+    match fs::symlink_metadata(path) {
+        // A link to a file that isn't there: writing to it would make that file.
+        Ok(found) if found.file_type().is_symlink() => {
+            let leads_to = fs::read_link(path).ok()?;
+            real_place(&parent.join(leads_to), links.checked_sub(1)?)
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            Some(real_place(parent, links)?.join(path.file_name()?))
+        }
+        // It is there, but can't be looked into. Its folder still says where it is.
+        Ok(_) => Some(real_place(parent, links)?.join(path.file_name()?)),
+        Err(_) => None,
     }
 }
 
@@ -839,5 +1065,113 @@ mod tests {
         assert_eq!(permit_for(Permission::Env, "KEY"), "permit env \"KEY\"");
         assert_eq!(normal("./a/../b/"), "b");
         assert_eq!(normal("../x"), "../x");
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_host_permit_is_compared_with_where_the_request_goes() {
+        let net = permits(&[
+            (Permission::Net, "good.com"),
+            (Permission::Net, "*.shop.com"),
+            (Permission::Net, "api.pay.com:443"),
+            (Permission::Net, "münchen.de"),
+        ]);
+        for allowed in [
+            "https://good.com/a@evil.com",
+            "https://evil.com@good.com/",
+            "https://GOOD.com:8443/?x=\\@evil.com",
+            "https://eu.shop.com/",
+            "https://api.pay.com/v1",
+            "https://münchen.de/",
+            "postgres://me:pw@good.com:5432/shop",
+        ] {
+            assert!(net.allows(Permission::Net, allowed), "{allowed}");
+        }
+        for refused in [
+            "http://evil.com\\@good.com/",
+            "http://evil.com\\.shop.com/",
+            "http://evil.com\t/@good.com",
+            "http:///evil.com/@good.com",
+            "http://evil.com#@good.com",
+            "http://good.com.evil.com/",
+            "http://api.pay.com/v1",
+            "http://[::1]/",
+            "postgres://good.com/shop?host=evil.com",
+            "postgres://good.com/shop?hostaddr=10.0.0.1",
+            "postgres://good.com,evil.com/shop",
+        ] {
+            assert!(!net.allows(Permission::Net, refused), "{refused}");
+        }
+        assert_eq!(
+            permit_for(Permission::Net, "http://evil.com\\@good.com/"),
+            "permit net \"evil.com\""
+        );
+        let six = permits(&[(Permission::Net, "[::1]")]);
+        assert!(six.allows(Permission::Net, "http://[::1]:8080/"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_a_permitted_folder_is_refused() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("quill-links-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("app/data/deep")).unwrap();
+        fs::create_dir_all(base.join("disk")).unwrap();
+        fs::write(base.join("secret.txt"), "secret").unwrap();
+        fs::write(base.join("app/data/real.txt"), "real").unwrap();
+        let link = |to: &str, from: &str| symlink(to, base.join("app").join(from)).unwrap();
+        link("../../secret.txt", "data/out.txt");
+        link("../../not-there.txt", "data/new.txt");
+        link("../..", "data/up");
+        link("real.txt", "data/in.txt");
+        link("circle.txt", "data/circle.txt");
+        // The permitted folder may be a link itself, as when a server keeps data on a disk.
+        link("../disk", "store");
+
+        let mut permits = permits(&[
+            (Permission::Read, "data"),
+            (Permission::Write, "data"),
+            (Permission::Write, "store"),
+        ]);
+        permits.folder = base.join("app");
+        let place = |access, path: &str| permitted_place(&permits, access, "read_file", path);
+        for path in [
+            "data/real.txt",
+            "data/in.txt",
+            "data/none.txt",
+            "data/a/b/c.txt",
+        ] {
+            assert!(place(Permission::Read, path).is_ok(), "{path}");
+        }
+        assert!(place(Permission::Write, "store/shop.db").is_ok());
+        for path in [
+            "data/out.txt",
+            "data/new.txt",
+            "data/up/secret.txt",
+            "data/up/x/y.txt",
+            "data/circle.txt",
+        ] {
+            assert!(place(Permission::Read, path).is_err(), "{path}");
+            assert!(place(Permission::Write, path).is_err(), "{path}");
+        }
+        let said = place(Permission::Read, "data/out.txt").unwrap_err();
+        assert!(
+            said.contains("it is a link to") && said.contains("secret.txt"),
+            "{said}"
+        );
+        // `..` is worked out before links are followed, in the permit and the file alike.
+        assert!(place(Permission::Read, "data/up/../real.txt")
+            .unwrap()
+            .ends_with("data/real.txt"));
+
+        let write = NATIVES
+            .iter()
+            .position(|native| native.name == "write_file")
+            .unwrap();
+        let args = vec![Value::Text("data/new.txt".into()), Value::Text("x".into())];
+        assert!(call(write, args, &permits, &mut None).is_err());
+        assert!(!base.join("not-there.txt").exists());
+        fs::remove_dir_all(base).unwrap();
     }
 }

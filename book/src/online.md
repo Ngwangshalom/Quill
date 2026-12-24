@@ -120,10 +120,13 @@ EnvironmentFile=/etc/shop.env
 Environment=QUILL_NO_EDITOR_SETUP=1
 ExecStart=/home/shop/.quill/bin/quill run server.quill
 Restart=on-failure
+LimitNOFILE=65536
 
 [Install]
 WantedBy=multi-user.target
 ```
+
+Every open connection counts as an open file, and Linux often allows a program only 1,024 of them. `LimitNOFILE=65536` allows more, so many visitors at once don't use them up.
 
 Then start it, and have it start after every reboot:
 
@@ -173,6 +176,8 @@ exit
 sudo systemctl restart shop
 ```
 
+The restart is gentle: Quill finishes the requests it is answering before it stops (see [Stopping the server](web.md#stopping-the-server)).
+
 `quill check` and `quill test` run before the restart, so a mistake stops the update and the old version keeps serving. Your `data` folder isn't in git, so `git pull` leaves the database alone. Copy `data/shop.db` somewhere safe now and then: that file *is* your business.
 
 Update Quill itself with `~/.quill/bin/quill update`, then restart the service.
@@ -185,6 +190,8 @@ With Docker installed on the server, build the image from the Dockerfile above a
 docker build -t shop .
 docker run -d --name shop \
   --restart unless-stopped \
+  --stop-timeout 35 \
+  --ulimit nofile=65536:65536 \
   --env-file /etc/shop.env \
   -p 127.0.0.1:8080:8080 \
   -v shop-data:/app/data \
@@ -192,11 +199,13 @@ docker run -d --name shop \
 ```
 
 - `--restart unless-stopped` starts it again after a crash or a reboot, like systemd.
+- `--stop-timeout 35` gives Quill time to finish the requests it is answering. Without it, Docker waits only 10 seconds.
+- `--ulimit nofile=65536:65536` lets many visitors be connected at once.
 - `--env-file` gives it the secrets.
 - `-p 127.0.0.1:8080:8080` lets only this server reach it, so Caddy stays the way in.
 - `-v shop-data:/app/data` keeps the `data` folder in a Docker volume, so the database outlives the container.
 
-To update: `git pull`, `docker build -t shop .`, then `docker rm -f shop` and the same `docker run` again.
+To update: `git pull`, `docker build -t shop .`, then `docker stop shop`, `docker rm shop` and the same `docker run` again.
 
 ## Common mistakes
 

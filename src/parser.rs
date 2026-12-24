@@ -1581,6 +1581,8 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         in_route: false,
         no_zone: false,
         splitting: false,
+        nested: 0,
+        height: 0,
     };
     loop {
         match parser.peek().kind {
@@ -1634,9 +1636,70 @@ struct Parser<'a> {
     no_zone: bool,
     /// `true` while reading the amount of `split`, so its `by` belongs to the `split`.
     splitting: bool,
+    /// How many values and blocks the one being read is inside.
+    nested: usize,
+    /// How many steps deep the tallest value read so far is, in the value being read.
+    /// `1 + 2 + 3` is a step deeper than `1 + 2`.
+    height: usize,
 }
 
+/// How many values or blocks may be inside each other. Every later stage follows the
+/// program down as deep as it goes, so without an end, thousands of brackets would use
+/// up the computer's stack and stop Quill itself.
+const MOST_NESTED: usize = 64;
+
+/// How many steps one value may have on top of each other, like `1 + 1 + 1 + ...`.
+const MOST_STEPS: usize = 500;
+
 impl<'a> Parser<'a> {
+    /// Reads something that can hold more of itself, one level further in.
+    fn deeper<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> Result<T, Diagnostic>,
+    ) -> Result<T, Diagnostic> {
+        if self.nested == MOST_NESTED {
+            return Err(Diagnostic::new(
+                self.peek().span(),
+                format!(
+                    "Values or blocks are more than {MOST_NESTED} deep inside each other here, which is deeper than Quill reads.\n\
+                     Give an inner part a name on its own line, or move it into a function."
+                ),
+            ));
+        }
+        self.nested += 1;
+        let outer = std::mem::take(&mut self.height);
+        let read = read(self);
+        self.nested -= 1;
+        self.height = outer.max(self.height + 1);
+        read
+    }
+
+    /// Reads a value next to others, like an item of a list, so their steps don't add up.
+    fn beside<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> Result<T, Diagnostic>,
+    ) -> Result<T, Diagnostic> {
+        let others = std::mem::take(&mut self.height);
+        let read = read(self);
+        self.height = others.max(self.height);
+        read
+    }
+
+    /// Counts one more step on a value that grows to the right, like `a + b + c`.
+    fn step(&mut self, at: Span) -> Result<(), Diagnostic> {
+        self.height += 1;
+        if self.height > MOST_STEPS {
+            return Err(Diagnostic::new(
+                at,
+                format!(
+                    "This value has more than {MOST_STEPS} steps, which is longer than Quill reads.\n\
+                     Give a part of it a name on its own line, or put the values in a list."
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     /// The current token. Past the end, keeps returning the last token (EndOfFile).
     fn peek(&self) -> &'a Token {
         self.peek_at(0)
@@ -1676,6 +1739,10 @@ impl<'a> Parser<'a> {
     }
 
     fn statement(&mut self) -> Result<Statement, Diagnostic> {
+        self.deeper(Self::statement_inside)
+    }
+
+    fn statement_inside(&mut self) -> Result<Statement, Diagnostic> {
         let token = self.peek();
         if self.peek_at(1).kind == TokenKind::Equals {
             if let Some(word) = reserved_word(&token.kind) {
@@ -3374,6 +3441,10 @@ impl<'a> Parser<'a> {
 
     /// `text`, `number`, `true/false`, or `list of` one of those.
     fn signature_kind(&mut self) -> Result<SigKind, Diagnostic> {
+        self.deeper(Self::signature_kind_inside)
+    }
+
+    fn signature_kind_inside(&mut self) -> Result<SigKind, Diagnostic> {
         let token = self.peek().clone();
         let kind = match &token.kind {
             TokenKind::Identifier(name) if name == "text" => {
@@ -4063,6 +4134,10 @@ impl<'a> Parser<'a> {
     }
 
     fn expression(&mut self) -> Result<Expr, Diagnostic> {
+        self.beside(Self::expression_inside)
+    }
+
+    fn expression_inside(&mut self) -> Result<Expr, Diagnostic> {
         let value = self.or()?;
         let value = self.changed_copy(value)?;
         self.filters(value)
@@ -4104,6 +4179,7 @@ impl<'a> Parser<'a> {
     /// `students where score >= 50`, and any further `where` or `sorted by` after it.
     fn filters(&mut self, mut list: Expr) -> Result<Expr, Diagnostic> {
         loop {
+            self.step(list.span)?;
             if is_word(self.peek(), "sorted") {
                 list = self.sorted(list)?;
                 continue;
@@ -4721,22 +4797,32 @@ impl<'a> Parser<'a> {
     }
 
     fn or(&mut self) -> Result<Expr, Diagnostic> {
+        self.beside(Self::or_inside)
+    }
+
+    fn or_inside(&mut self) -> Result<Expr, Diagnostic> {
         let mut left = self.and()?;
         while self.peek().kind == TokenKind::Or {
             let op = self.advance();
             self.expect_operand(op)?;
             let right = self.and()?;
+            self.step(op.span())?;
             left = logic(Logic::Or, left, right, op.span());
         }
         Ok(left)
     }
 
     fn and(&mut self) -> Result<Expr, Diagnostic> {
+        self.beside(Self::and_inside)
+    }
+
+    fn and_inside(&mut self) -> Result<Expr, Diagnostic> {
         let mut left = self.not()?;
         while self.peek().kind == TokenKind::And {
             let op = self.advance();
             self.expect_operand(op)?;
             let right = self.not()?;
+            self.step(op.span())?;
             left = logic(Logic::And, left, right, op.span());
         }
         Ok(left)
@@ -4748,7 +4834,7 @@ impl<'a> Parser<'a> {
         }
         let not = self.advance();
         self.expect_operand(not)?;
-        let inner = self.not()?;
+        let inner = self.deeper(Self::not)?;
         Ok(Expr {
             span: cover(not.span(), inner.span),
             kind: ExprKind::Not(Box::new(inner)),
@@ -4800,6 +4886,10 @@ impl<'a> Parser<'a> {
     }
 
     fn sum(&mut self) -> Result<Expr, Diagnostic> {
+        self.beside(Self::sum_inside)
+    }
+
+    fn sum_inside(&mut self) -> Result<Expr, Diagnostic> {
         let mut left = self.product()?;
         loop {
             let op = match self.peek().kind {
@@ -4810,11 +4900,16 @@ impl<'a> Parser<'a> {
             let op_token = self.advance();
             self.expect_operand(op_token)?;
             let right = self.product()?;
+            self.step(op_token.span())?;
             left = arithmetic(op, left, right, op_token.span());
         }
     }
 
     fn product(&mut self) -> Result<Expr, Diagnostic> {
+        self.beside(Self::product_inside)
+    }
+
+    fn product_inside(&mut self) -> Result<Expr, Diagnostic> {
         let mut left = self.unary()?;
         loop {
             if self.peek().kind == TokenKind::Percent && self.peek_at(1).kind == TokenKind::Of {
@@ -4831,6 +4926,7 @@ impl<'a> Parser<'a> {
                     .suggest(format!("{left}% of fee")));
                 }
                 let of = self.unary()?;
+                self.step(percent_token.span())?;
                 left = Expr {
                     span: cover(left.span, of.span),
                     kind: ExprKind::Percent {
@@ -4850,6 +4946,7 @@ impl<'a> Parser<'a> {
             let op_token = self.advance();
             self.expect_operand(op_token)?;
             let right = self.unary()?;
+            self.step(op_token.span())?;
             left = arithmetic(op, left, right, op_token.span());
         }
     }
@@ -4860,7 +4957,7 @@ impl<'a> Parser<'a> {
         }
         let minus = self.advance();
         self.expect_operand(minus)?;
-        let inner = self.unary()?;
+        let inner = self.deeper(Self::unary)?;
         Ok(Expr {
             span: cover(minus.span(), inner.span),
             kind: ExprKind::Negate(Box::new(inner)),
@@ -4869,6 +4966,10 @@ impl<'a> Parser<'a> {
 
     /// A value, including `.field` and `at`, but not a leading minus.
     fn unary_value(&mut self) -> Result<Expr, Diagnostic> {
+        self.deeper(Self::unary_value_inside)
+    }
+
+    fn unary_value_inside(&mut self) -> Result<Expr, Diagnostic> {
         let expr = self.primary()?;
         self.postfix(expr)
     }
@@ -4876,6 +4977,7 @@ impl<'a> Parser<'a> {
     /// `.field` and `at position` after a value.
     fn postfix(&mut self, mut expr: Expr) -> Result<Expr, Diagnostic> {
         loop {
+            self.step(expr.span)?;
             match self.peek().kind {
                 // `body as Booking` reads JSON text as a kind. It is a call that can fail
                 // with Invalid, so `on` and `try` work on it like on any call.
@@ -5007,7 +5109,7 @@ impl<'a> Parser<'a> {
         let token = self.peek();
         let kind = match &token.kind {
             TokenKind::Text(text) => ExprKind::Text(text.clone()),
-            TokenKind::Template(pieces) => ExprKind::Template(template(pieces)?),
+            TokenKind::Template(pieces) => ExprKind::Template(template(pieces, self.nested)?),
             TokenKind::Number(_) => return self.number_or_money(),
             TokenKind::Found => return self.found_expr(),
             TokenKind::Missing => {
@@ -6485,7 +6587,7 @@ fn joined_inside(keyword: &Token, items: &[Expr]) -> Option<Diagnostic> {
 }
 
 /// The parts of a text with values inside.
-fn template(pieces: &[Piece]) -> Result<Vec<Part>, Diagnostic> {
+fn template(pieces: &[Piece], nested: usize) -> Result<Vec<Part>, Diagnostic> {
     let mut parts = Vec::new();
     for piece in pieces {
         match piece {
@@ -6502,6 +6604,8 @@ fn template(pieces: &[Piece]) -> Result<Vec<Part>, Diagnostic> {
                     in_route: false,
                     no_zone: false,
                     splitting: false,
+                    nested,
+                    height: 0,
                 };
                 let value = parser.expression()?;
                 let next = parser.peek();
@@ -7929,5 +8033,94 @@ mod tests {
         };
         assert!(matches!(&value.kind, ExprKind::With { fields, .. } if fields.len() == 2));
         assert_eq!(value.to_string(), "a with x = 1, y = 2");
+    }
+
+    /// Every way to put a value or a block inside another one, `deep` times.
+    fn nested_programs(deep: usize) -> Vec<String> {
+        let mut blocks = String::new();
+        for level in 0..deep {
+            blocks.push_str(&format!("{}for i{level} in 1..1\n", "  ".repeat(level)));
+        }
+        blocks.push_str(&format!("{}say 1\n", "  ".repeat(deep)));
+        vec![
+            format!("x = {}1{}\nsay x\n", "(".repeat(deep), ")".repeat(deep)),
+            format!("x = {}true\nsay x\n", "not ".repeat(deep)),
+            format!("x = {}1\nsay x\n", "- ".repeat(deep)),
+            format!("x = {}\"a\"\nsay x\n", "trim ".repeat(deep)),
+            format!("fn f(a: {}text)\n  say 1\n", "list of ".repeat(deep)),
+            format!(
+                "fn f(n: number) -> number\n  return n\nx = {}1{}\n",
+                "f(".repeat(deep),
+                ")".repeat(deep)
+            ),
+            blocks,
+        ]
+    }
+
+    /// Long and deep at once: `(((1 + 1 + ...) + 1 + ...)`, which grows with every bracket.
+    fn long_and_deep(deep: usize, steps: usize) -> String {
+        format!(
+            "x = {}1{}\nsay x\n",
+            "(".repeat(deep),
+            format!("{})", " + 1".repeat(steps)).repeat(deep)
+        )
+    }
+
+    /// Runs `test` on a stack of `megabytes` for a release build. Without optimizing,
+    /// each level takes many times more.
+    fn on_a_stack_of(megabytes: usize, test: fn()) {
+        let size = megabytes * if cfg!(debug_assertions) { 32 } else { 1 };
+        let thread = std::thread::Builder::new().stack_size(size << 20);
+        thread.spawn(test).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn deeply_nested_programs_are_refused_not_a_crash() {
+        on_a_stack_of(1, || {
+            for source in nested_programs(5_000) {
+                let problem = crate::compile_source(&source).unwrap_err().remove(0);
+                let message = &problem.message;
+                assert!(message.contains("deep inside each other"), "{message}");
+            }
+        });
+    }
+
+    #[test]
+    fn a_value_with_too_many_steps_is_refused_not_a_crash() {
+        let long = [
+            format!("x = 1{}\n", " + 1".repeat(50_000)),
+            format!("x = 1{}\n", " * 1".repeat(50_000)),
+            format!("x = true{}\n", " and true".repeat(50_000)),
+            format!("x = true{}\n", " or true".repeat(50_000)),
+            format!("r = record a = 1\nx = r{}\n", ".a".repeat(50_000)),
+            format!("r = list 1\nx = r{}\n", " where true".repeat(5_000)),
+            long_and_deep(20, 100),
+        ];
+        for source in long {
+            let problem = crate::compile_source(&source).unwrap_err().remove(0);
+            assert!(
+                problem.message.contains("more than 500 steps"),
+                "{}",
+                problem.message
+            );
+        }
+    }
+
+    #[test]
+    fn ordinary_depth_and_length_are_accepted() {
+        // 1 MB is the smallest stack Quill runs on: the playground's.
+        on_a_stack_of(1, || {
+            let mut out = Vec::new();
+            for source in nested_programs(28) {
+                let ran = crate::run_source(&source, &mut out);
+                assert!(ran.is_ok(), "{:.40}: {ran:?}", source);
+            }
+            let ran = crate::run_source(&long_and_deep(20, 15), &mut out);
+            assert!(ran.is_ok(), "{ran:?}");
+            // Many items side by side aren't deep, however many steps they have together.
+            let items = vec!["1 + 2 + 3"; 2_000].join(", ");
+            let source = format!("x = list {items}\nsay count of x\n");
+            assert!(crate::run_source(&source, &mut out).is_ok());
+        });
     }
 }

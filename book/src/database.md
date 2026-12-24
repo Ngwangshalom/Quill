@@ -329,6 +329,8 @@ when env("DATABASE_URL")
 - You can also write the URL in the call: `query("postgres://…", …)`. Quill then checks `permit net` for that host before the program runs.
 - For a local server without TLS, put `sslmode=disable` in the URL (for example `postgres://quill@127.0.0.1:5432/quill?sslmode=disable`).
 
+Connecting to a server takes much longer than a small query, so Quill keeps connections open and uses them again. You don't have to do anything for it. At most 20 are open to one database at a time. When all of them are busy, a call waits up to 5 seconds for one, and then fails with `DatabaseFailed`. A setting you change with SQL, like `set search_path`, lasts only for that one call.
+
 SQLite stays the default for a single program and a single file. Switch to PostgreSQL when you need a shared server; you do not learn a second API.
 
 ## Common mistakes
@@ -336,6 +338,7 @@ SQLite stays the default for a single program and a single file. Switch to Postg
 - **Forgetting `bring db`.** Quill says `query is part of Quill's db module, which this program doesn't bring` and suggests the line.
 - **Forgetting a permit.** For a SQLite file, `query` needs `permit read`, and `change` needs `permit write`. For PostgreSQL, you need `permit net` for the host (and `permit env` when the URL comes from `env`).
 - **Pasting values into SQL**, like `"... where name = '{name}'"`. Write `:name` and pass `record name = name`.
+- **Opening a second SQLite file from SQL**, with `attach` or `vacuum into`. The permit is for the file the call names, so Quill stops the program. Call `query` or `change` with the other file instead.
 - **Using `?` in the SQL.** Other languages write `?` for a value; Quill fills values by name, so write `:id`.
 - **Declaring money `real`.** A `real` column turns `0.10` into a binary fraction that isn't exactly 0.10. Declare money `text`.
 - **Reading a column that isn't in the type**, or leaving out one that is. `select *` hands `as` every column. Columns the type doesn't name are ignored, but a missing one is `Invalid`.
