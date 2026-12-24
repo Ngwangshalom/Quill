@@ -151,7 +151,8 @@ PORT (8080 unless set). Many requests are answered at once: eight workers for ea
 core, from 32 to 256, or QUILL_WORKERS=400 for more. When every worker is busy and
 the line is full, a request gets 503 at once. A route that works for more than 30
 seconds is stopped (QUILL_ROUTE_SECONDS=120 allows longer; waiting for a model,
-a service or the database doesn't count). allow origin lets a
+a service or the database doesn't count). Ctrl+C finishes the requests it has
+before it stops. allow origin lets a
 site call every route. request.headers holds each header as a field (Authorization
 is request.headers.authorization); respond may send headers too:
 
@@ -368,7 +369,18 @@ const COMMANDS: [&str; 11] = [
     "version",
 ];
 
+/// Quill follows a program down as deep as it is nested, and the first thread's stack
+/// is only 1 MB on Windows. The parser's limits fit in this one with a lot to spare.
+const STACK: usize = 64 * 1024 * 1024;
+
 fn main() -> ExitCode {
+    match std::thread::Builder::new().stack_size(STACK).spawn(start) {
+        Ok(quill) => quill.join().unwrap_or(ExitCode::FAILURE),
+        Err(_) => start(),
+    }
+}
+
+fn start() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
 

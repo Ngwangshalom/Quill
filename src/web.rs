@@ -10,19 +10,46 @@
 //! waiting, the next one is answered 503 at once, so a caller learns the server is
 //! full instead of waiting. A body larger than 1 MB is refused with 413. Each
 //! request gets one log line. `allow origin` adds CORS headers on every answer.
+//!
+//! A request reaches a worker only once all of it has arrived, so a slow or silent
+//! caller never holds one. A body that takes too long is answered 408. When the
+//! server is asked to stop, it finishes the requests it has before it ends.
 
 #[cfg(feature = "host")]
-use std::io::Read;
+use std::convert::Infallible;
+#[cfg(feature = "host")]
+use std::future::Future;
 use std::io::Write;
 #[cfg(feature = "host")]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::pin::Pin;
 #[cfg(feature = "host")]
-use std::sync::mpsc::{sync_channel, TrySendError};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 #[cfg(feature = "host")]
-use std::sync::Mutex;
+use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
+#[cfg(feature = "host")]
+use std::sync::{Arc, Mutex};
+#[cfg(feature = "host")]
+use std::task::{Context, Poll};
 use std::time::Duration;
 #[cfg(feature = "host")]
 use std::time::Instant;
+
+#[cfg(feature = "host")]
+use http_body_util::{BodyExt, Full};
+#[cfg(feature = "host")]
+use hyper::body::{Body, Bytes, Incoming};
+#[cfg(feature = "host")]
+use hyper::header::{HeaderName, HeaderValue};
+#[cfg(feature = "host")]
+use hyper_util::rt::{TokioIo, TokioTimer};
+#[cfg(feature = "host")]
+use hyper_util::server::graceful::GracefulShutdown;
+#[cfg(feature = "host")]
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+#[cfg(feature = "host")]
+use tokio::net::TcpStream;
+#[cfg(feature = "host")]
+use tokio::sync::{oneshot, OwnedSemaphorePermit, Semaphore};
 
 use crate::bring::{self, File};
 use crate::compiler::Chunk;
@@ -48,6 +75,33 @@ const WORKER_LIMIT: usize = 1024;
 
 /// The largest body a request may send, in bytes.
 pub const MAX_BODY: usize = 1_048_576;
+
+/// How long the body of a request may take to arrive.
+#[cfg(feature = "host")]
+const BODY_WAIT: Duration = Duration::from_secs(30);
+/// How long a connection may stay open without sending a whole request.
+#[cfg(feature = "host")]
+const QUIET_WAIT: Duration = Duration::from_secs(75);
+/// How long the server waits for the requests it has when it is asked to stop.
+#[cfg(feature = "host")]
+const STOP_WAIT: Duration = Duration::from_secs(30);
+/// How long a caller may go without receiving any more of its answer. All of it may
+/// take this long, and a second more for each [`SLOWEST`] bytes.
+#[cfg(feature = "host")]
+const ANSWER_WAIT: Duration = Duration::from_secs(30);
+/// The slowest a caller may receive a long answer, in bytes a second.
+#[cfg(feature = "host")]
+const SLOWEST: u64 = 8 * 1024;
+/// The most connections open at once. More wait until one closes.
+#[cfg(feature = "host")]
+const MOST_CONNECTIONS: usize = 10_000;
+/// The most memory the bodies of all requests may take together, in bytes.
+#[cfg(feature = "host")]
+const ALL_BODIES: usize = 256 * 1024 * 1024;
+/// How much of a body that is too large is thrown away before the answer, so that a
+/// caller who sends first and reads after sees why.
+#[cfg(feature = "host")]
+const THROWN_AWAY: usize = 8 * MAX_BODY;
 
 /// One route: its method, the parts of its path, and the function that answers it.
 #[derive(Debug, Clone, PartialEq)]
@@ -151,18 +205,25 @@ pub fn find<'r>(routes: &'r [Route], method: &str, path: &str) -> Found<'r> {
     }
 }
 
+/// The byte that `%` and two digits, like `%20`, stand for at the start of `bytes`.
+fn escaped(bytes: &[u8]) -> Option<u8> {
+    let [b'%', high, low, ..] = bytes else {
+        return None;
+    };
+    let digit = |byte: u8| char::from(byte).to_digit(16);
+    Some((digit(*high)? * 16 + digit(*low)?) as u8)
+}
+
 /// `%20` back to a space, and so on, in one part of a path.
 fn decode(part: &str) -> String {
     let bytes = part.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(byte) = u8::from_str_radix(&part[i + 1..i + 3], 16) {
-                out.push(byte);
-                i += 3;
-                continue;
-            }
+        if let Some(byte) = escaped(&bytes[i..]) {
+            out.push(byte);
+            i += 3;
+            continue;
         }
         out.push(bytes[i]);
         i += 1;
@@ -181,12 +242,10 @@ fn decode_query(part: &str) -> String {
             i += 1;
             continue;
         }
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(byte) = u8::from_str_radix(&part[i + 1..i + 3], 16) {
-                out.push(byte);
-                i += 3;
-                continue;
-            }
+        if let Some(byte) = escaped(&bytes[i..]) {
+            out.push(byte);
+            i += 3;
+            continue;
         }
         out.push(bytes[i]);
         i += 1;
@@ -389,12 +448,16 @@ pub fn answer(
         Ok(None) => plain(500, "The route didn't give an answer.".to_string()),
         Err(problem) => {
             let _ = write!(log, "{}", bring::render(&[problem], files));
-            plain(
-                500,
-                format!("The server stopped while answering {method} {path}."),
-            )
+            stopped(method, path)
         }
     }
+}
+
+fn stopped(method: &str, path: &str) -> Answer {
+    plain(
+        500,
+        format!("The server stopped while answering {method} {path}."),
+    )
 }
 
 /// A port nothing is listening on yet, or `None` when Quill couldn't find one.
@@ -420,7 +483,7 @@ pub fn serve(chunk: &Chunk, port: u16, files: &[File]) -> Result<(), String> {
     let workers = workers()?;
     let limit = route_limit()?;
     let routes = routes(chunk);
-    let server = tiny_http::Server::http(("0.0.0.0", port)).map_err(|err| {
+    let listener = std::net::TcpListener::bind(("0.0.0.0", port)).map_err(|err| {
         let hint = match free_port() {
             Some(open) if open != port => {
                 format!("Another program is using it. Try a free one: PORT={open}.")
@@ -430,37 +493,488 @@ pub fn serve(chunk: &Chunk, port: u16, files: &[File]) -> Result<(), String> {
         };
         format!("Quill couldn't serve on port {port}: {err}.\n{hint}")
     })?;
-    println!(
-        "Serving {} {} on http://localhost:{port} with {workers} workers. Press Ctrl+C to stop.",
-        routes.len(),
-        if routes.len() == 1 { "route" } else { "routes" }
-    );
-    let _ = std::io::stdout().flush();
-    let log = Mutex::new(std::io::stdout());
-    let origins = &chunk.origins;
+    let cant_start = |err: std::io::Error| format!("Quill couldn't start the server: {err}.");
+    listener.set_nonblocking(true).map_err(cant_start)?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(NETWORK_THREADS)
+        .enable_all()
+        .build()
+        .map_err(cant_start)?;
+
     // Requests wait in a line that holds as many as there are workers. When it is
-    // full, the request is answered 503 here, without waiting for a worker.
-    let (line, waiting) = sync_channel::<tiny_http::Request>(workers);
+    // full, the request is answered 503 without waiting for a worker.
+    let (line, waiting) = sync_channel::<Job>(workers);
     let waiting = Mutex::new(waiting);
-    let warned = AtomicBool::new(false);
+    let desk = Arc::new(Desk {
+        workers,
+        origins: chunk.origins.clone(),
+        line,
+        log: Mutex::new(std::io::stdout()),
+        warned: AtomicBool::new(false),
+        answering: AtomicUsize::new(0),
+        room: Arc::new(Semaphore::new(ALL_BODIES)),
+    });
+    let log = Arc::clone(&desk);
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| loop {
                 // The lock is let go as soon as a request arrives, before it is answered.
                 let next = waiting.lock().ok().and_then(|line| line.recv().ok());
                 match next {
-                    Some(request) => handle(chunk, &routes, files, origins, limit, &log, request),
+                    Some(job) => work(chunk, &routes, files, limit, &log.log, job),
                     None => break,
                 }
             });
         }
-        while let Ok(request) = server.recv() {
-            if let Err(TrySendError::Full(request)) = line.try_send(request) {
-                busy(request, workers, origins, &log, &warned);
+        let first_line = format!(
+            "Serving {} {} on http://localhost:{port} with {workers} workers. Press Ctrl+C to stop.",
+            routes.len(),
+            if routes.len() == 1 { "route" } else { "routes" }
+        );
+        let stopped = runtime.block_on(accept(listener, desk, first_line));
+        crate::database::close();
+        // A worker may still be busy with a request nobody waits for any more, so the
+        // program ends here instead of waiting for each of them.
+        match stopped {
+            Ok(goodbye) => {
+                println!("{goodbye}");
+                let _ = std::io::stdout().flush();
+                std::process::exit(0)
+            }
+            Err(err) => {
+                eprintln!("{}", cant_start(err));
+                std::process::exit(1)
             }
         }
-    });
-    Ok(())
+    })
+}
+
+/// The threads that read requests and send answers. They never run a route.
+#[cfg(feature = "host")]
+const NETWORK_THREADS: usize = 2;
+
+/// What every connection shares.
+#[cfg(feature = "host")]
+struct Desk {
+    workers: usize,
+    origins: Vec<String>,
+    line: SyncSender<Job>,
+    log: Mutex<std::io::Stdout>,
+    /// Whether the log already said how to start more workers.
+    warned: AtomicBool,
+    /// How many requests have arrived and aren't answered yet.
+    answering: AtomicUsize,
+    /// The memory left for the bodies of requests, one permit for each byte.
+    room: Arc<Semaphore>,
+}
+
+/// A whole request, waiting for a worker.
+#[cfg(feature = "host")]
+struct Job {
+    method: String,
+    url: String,
+    headers: Vec<(String, String)>,
+    body: String,
+    started: Instant,
+    reply: oneshot::Sender<Answer>,
+    /// Gives the body's memory back when the request is answered.
+    _room: Option<OwnedSemaphorePermit>,
+}
+
+/// Counts a request as unanswered until it is dropped, also when the caller hangs up.
+#[cfg(feature = "host")]
+struct Answering<'d>(&'d AtomicUsize);
+
+#[cfg(feature = "host")]
+impl<'d> Answering<'d> {
+    fn new(count: &'d AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Answering(count)
+    }
+}
+
+#[cfg(feature = "host")]
+impl Drop for Answering<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Runs the route for one request on a worker, and hands the answer back.
+#[cfg(feature = "host")]
+fn work(
+    chunk: &Chunk,
+    routes: &[Route],
+    files: &[File],
+    limit: Duration,
+    log: &Mutex<impl Write>,
+    job: Job,
+) {
+    let headers = headers_record(
+        job.headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str())),
+    );
+    let mut notes = Vec::new();
+    // A mistake inside Quill itself costs this one request, not the worker.
+    let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        answer(
+            chunk,
+            routes,
+            &job.method,
+            &job.url,
+            job.body,
+            headers,
+            files,
+            limit,
+            &mut notes,
+        )
+    }))
+    .unwrap_or_else(|_| stopped(&job.method, path_of(&job.url)));
+    write_log(
+        log,
+        &notes,
+        &job.method,
+        path_of(&job.url),
+        answered.status,
+        job.started,
+    );
+    let _ = job.reply.send(answered);
+}
+
+#[cfg(feature = "host")]
+fn path_of(url: &str) -> &str {
+    url.split_once('?').map_or(url, |(path, _)| path)
+}
+
+/// Takes connections until the program is asked to stop, then waits for the requests
+/// that are being answered. Gives back what to say at the end.
+#[cfg(feature = "host")]
+async fn accept(
+    listener: std::net::TcpListener,
+    desk: Arc<Desk>,
+    first_line: String,
+) -> std::io::Result<String> {
+    let listener = tokio::net::TcpListener::from_std(listener)?;
+    let mut stop = Stop::new()?;
+    println!("{first_line}");
+    let _ = std::io::stdout().flush();
+
+    let connections = Arc::new(Semaphore::new(MOST_CONNECTIONS));
+    let graceful = GracefulShutdown::new();
+    let mut server = hyper::server::conn::http1::Builder::new();
+    server
+        .timer(TokioTimer::new())
+        .header_read_timeout(QUIET_WAIT)
+        .title_case_headers(true);
+    loop {
+        let next = async {
+            let place = Arc::clone(&connections).acquire_owned().await;
+            (place, listener.accept().await)
+        };
+        let (place, stream) = tokio::select! {
+            (place, accepted) = next => match accepted {
+                Ok((stream, _)) => (place, stream),
+                // The caller left already, or the computer is out of connections. Either
+                // way the server goes on, after a moment for others to close.
+                Err(_) => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    continue;
+                }
+            },
+            _ = stop.asked() => break,
+        };
+        let _ = stream.set_nodelay(true);
+        let desk = Arc::clone(&desk);
+        let service = hyper::service::service_fn(move |request| {
+            let desk = Arc::clone(&desk);
+            async move { Ok::<_, Infallible>(receive(&desk, request).await) }
+        });
+        let connection = graceful.watch(
+            server.serve_connection(TokioIo::new(Patient::new(stream, ANSWER_WAIT)), service),
+        );
+        tokio::spawn(async move {
+            let _place = place;
+            let _ = connection.await;
+        });
+    }
+    drop(listener);
+
+    let left = desk.answering.load(Ordering::SeqCst);
+    if left > 0 {
+        println!(
+            "Stopping. Finishing {left} {} first. Press Ctrl+C again to stop now.",
+            if left == 1 { "request" } else { "requests" }
+        );
+    }
+    // A connection that is open but asks nothing doesn't keep the server from stopping.
+    let answered = async {
+        while desk.answering.load(Ordering::SeqCst) > 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    };
+    tokio::select! {
+        _ = graceful.shutdown() => {}
+        _ = answered => {}
+        _ = tokio::time::sleep(STOP_WAIT) => {}
+        _ = stop.asked() => {}
+    }
+    Ok(match desk.answering.load(Ordering::SeqCst) {
+        0 => "Stopped.".to_string(),
+        1 => "Stopped before 1 request was answered.".to_string(),
+        left => format!("Stopped before {left} requests were answered."),
+    })
+}
+
+/// A connection that is closed when its caller takes too long to receive an answer.
+/// Otherwise a caller that asks and never reads would keep it, and the answer, forever.
+#[cfg(feature = "host")]
+struct Patient {
+    stream: TcpStream,
+    wait: Duration,
+    /// When the answer being sent first had to wait for the caller.
+    since: Option<tokio::time::Instant>,
+    /// How much of it was sent after that.
+    sent: u64,
+    /// When some of it was last sent.
+    moved: tokio::time::Instant,
+    alarm: Pin<Box<tokio::time::Sleep>>,
+}
+
+#[cfg(feature = "host")]
+impl Patient {
+    fn new(stream: TcpStream, wait: Duration) -> Self {
+        Patient {
+            stream,
+            wait,
+            since: None,
+            sent: 0,
+            moved: tokio::time::Instant::now(),
+            alarm: Box::pin(tokio::time::sleep(wait)),
+        }
+    }
+
+    /// Passes on what the connection said to a write, unless the caller is too slow.
+    fn watch(
+        &mut self,
+        context: &mut Context<'_>,
+        wrote: Poll<std::io::Result<usize>>,
+    ) -> Poll<std::io::Result<usize>> {
+        match wrote {
+            Poll::Ready(Ok(count)) => {
+                self.sent += count as u64;
+                self.moved = tokio::time::Instant::now();
+                wrote
+            }
+            Poll::Ready(Err(_)) => wrote,
+            Poll::Pending => {
+                let now = tokio::time::Instant::now();
+                let since = *self.since.get_or_insert_with(|| {
+                    self.sent = 0;
+                    self.moved = now;
+                    now
+                });
+                let allowed = self.wait + Duration::from_secs(self.sent / SLOWEST);
+                // What the two computers hold on the way counts as sent, so a caller that
+                // reads nothing is noticed by the answer standing still.
+                let end = (since + allowed).min(self.moved + self.wait);
+                self.alarm.as_mut().reset(end);
+                match self.alarm.as_mut().poll(context) {
+                    Poll::Ready(()) => Poll::Ready(Err(std::io::ErrorKind::TimedOut.into())),
+                    Poll::Pending => Poll::Pending,
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "host")]
+impl AsyncRead for Patient {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        into: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(context, into)
+    }
+}
+
+#[cfg(feature = "host")]
+impl AsyncWrite for Patient {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let wrote = Pin::new(&mut self.stream).poll_write(context, bytes);
+        self.watch(context, wrote)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        parts: &[std::io::IoSlice<'_>],
+    ) -> Poll<std::io::Result<usize>> {
+        let wrote = Pin::new(&mut self.stream).poll_write_vectored(context, parts);
+        self.watch(context, wrote)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
+    }
+
+    /// Called once everything so far is sent, so the next answer starts afresh.
+    fn poll_flush(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        self.since = None;
+        Pin::new(&mut self.stream).poll_flush(context)
+    }
+
+    fn poll_shutdown(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(context)
+    }
+}
+
+/// The ways a computer asks a program to stop: Ctrl+C, and the signal that systemd,
+/// Docker and hosting services send.
+#[cfg(feature = "host")]
+struct Stop {
+    #[cfg(unix)]
+    interrupt: tokio::signal::unix::Signal,
+    #[cfg(unix)]
+    terminate: tokio::signal::unix::Signal,
+}
+
+#[cfg(feature = "host")]
+impl Stop {
+    #[cfg(unix)]
+    fn new() -> std::io::Result<Stop> {
+        use tokio::signal::unix::{signal, SignalKind};
+        Ok(Stop {
+            interrupt: signal(SignalKind::interrupt())?,
+            terminate: signal(SignalKind::terminate())?,
+        })
+    }
+
+    #[cfg(unix)]
+    async fn asked(&mut self) {
+        tokio::select! {
+            _ = self.interrupt.recv() => {}
+            _ = self.terminate.recv() => {}
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn new() -> std::io::Result<Stop> {
+        Ok(Stop {})
+    }
+
+    #[cfg(not(unix))]
+    async fn asked(&mut self) {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// Reads one request, has a worker answer it, and makes the reply.
+#[cfg(feature = "host")]
+async fn receive(desk: &Desk, request: hyper::Request<Incoming>) -> hyper::Response<Full<Bytes>> {
+    let started = Instant::now();
+    let _answering = Answering::new(&desk.answering);
+    let method = request.method().as_str().to_uppercase();
+    let url = request
+        .uri()
+        .path_and_query()
+        .map_or("/", |url| url.as_str())
+        .to_string();
+    let headers = headers_of(request.headers());
+    let cors = cors_origin(&desk.origins, origin_of(&headers));
+    // An answer that didn't need a worker, with its line in the log.
+    let at_once = |answered: Answer, note: &str, preflight: bool| {
+        write_log(
+            &desk.log,
+            note.as_bytes(),
+            &method,
+            path_of(&url),
+            answered.status,
+            started,
+        );
+        reply(answered, cors.as_deref(), &headers, preflight)
+    };
+
+    if method == "OPTIONS" && !desk.origins.is_empty() {
+        return at_once(plain(204, String::new()), "", true);
+    }
+    let read = tokio::time::timeout(BODY_WAIT, read_body(request, &desk.room)).await;
+    let (body, room) = match read.unwrap_or(Err(BodyError::Slow)) {
+        Ok(read) => read,
+        Err(BodyError::NoRoom) => {
+            let text = "The server is reading too much at once.\nTry again in a moment.";
+            let mut answered = plain(503, text.to_string());
+            answered.headers.push("Retry-After: 1".to_string());
+            answered.headers.push("Connection: close".to_string());
+            return at_once(answered, "", false);
+        }
+        Err(problem) => {
+            let mut answered = match problem {
+                BodyError::TooLarge => plain(
+                    413,
+                    "The request is larger than 1 MB, so it wasn't read.\n\
+                     Send less at a time."
+                        .to_string(),
+                ),
+                BodyError::Slow => plain(
+                    408,
+                    format!(
+                        "The request didn't arrive within {} seconds, so Quill stopped waiting for it.\n\
+                         Send it again.",
+                        BODY_WAIT.as_secs()
+                    ),
+                ),
+                _ => plain(400, "Quill couldn't read the request body.".to_string()),
+            };
+            // What is left of the body can't be told from the next request.
+            answered.headers.push("Connection: close".to_string());
+            return at_once(answered, "", false);
+        }
+    };
+
+    let (answer_to, answered) = oneshot::channel();
+    let job = Job {
+        method: method.clone(),
+        url: url.clone(),
+        headers: headers.clone(),
+        body,
+        started,
+        reply: answer_to,
+        _room: room,
+    };
+    match desk.line.try_send(job) {
+        Ok(()) => {
+            let answered = answered.await;
+            let answered = answered.unwrap_or_else(|_| stopped(&method, path_of(&url)));
+            reply(answered, cors.as_deref(), &headers, false)
+        }
+        Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
+            let note = if desk.warned.swap(true, Ordering::Relaxed) {
+                String::new()
+            } else {
+                format!(
+                    "Every worker was busy, so a request was answered 503.\n\
+                     To answer more at once, start the server with more workers, like QUILL_WORKERS={}.\n",
+                    (desk.workers * 2).min(WORKER_LIMIT)
+                )
+            };
+            at_once(busy(desk.workers), &note, false)
+        }
+    }
 }
 
 /// How long a route may work: the setting `QUILL_ROUTE_SECONDS`, or 30 seconds.
@@ -508,22 +1022,9 @@ fn workers_from(setting: Option<&str>, cores: usize) -> Result<usize, String> {
     }
 }
 
-/// Answers 503 when every worker is busy and the line is full. The first time,
-/// the log also says how to answer more at once.
+/// The answer when every worker is busy and the line is full.
 #[cfg(feature = "host")]
-fn busy(
-    request: tiny_http::Request,
-    workers: usize,
-    origins: &[String],
-    log: &Mutex<impl Write>,
-    warned: &AtomicBool,
-) {
-    let started = Instant::now();
-    let method = request.method().as_str().to_uppercase();
-    let url = request.url().to_string();
-    let path = url.split_once('?').map_or(url.as_str(), |(path, _)| path);
-    let request_headers = headers_of(&request);
-    let cors = cors_origin(origins, origin_of(&request_headers));
+fn busy(workers: usize) -> Answer {
     let mut answered = plain(
         503,
         format!(
@@ -532,28 +1033,17 @@ fn busy(
         ),
     );
     answered.headers.push("Retry-After: 1".to_string());
-    reply(request, answered, cors.as_deref(), &request_headers, false);
-    let note = if warned.swap(true, Ordering::Relaxed) {
-        String::new()
-    } else {
-        format!(
-            "Every worker was busy, so a request was answered 503.\n\
-             To answer more at once, start the server with more workers, like QUILL_WORKERS={}.\n",
-            (workers * 2).min(WORKER_LIMIT)
-        )
-    };
-    write_log(log, note.as_bytes(), &method, path, 503, started);
+    answered
 }
 
 #[cfg(feature = "host")]
-fn headers_of(request: &tiny_http::Request) -> Vec<(String, String)> {
-    request
-        .headers()
+fn headers_of(headers: &hyper::HeaderMap) -> Vec<(String, String)> {
+    headers
         .iter()
-        .map(|header| {
+        .map(|(name, value)| {
             (
-                header.field.as_str().to_string(),
-                header.value.as_str().to_string(),
+                name.as_str().to_string(),
+                String::from_utf8_lossy(value.as_bytes()).into_owned(),
             )
         })
         .collect()
@@ -568,89 +1058,56 @@ fn origin_of(headers: &[(String, String)]) -> Option<&str> {
 }
 
 #[cfg(feature = "host")]
-fn handle(
-    chunk: &Chunk,
-    routes: &[Route],
-    files: &[File],
-    origins: &[String],
-    limit: Duration,
-    log: &Mutex<impl Write>,
-    mut request: tiny_http::Request,
-) {
-    let started = Instant::now();
-    let method = request.method().as_str().to_uppercase();
-    let url = request.url().to_string();
-    let (path, _) = url.split_once('?').unwrap_or((url.as_str(), ""));
-    let request_headers = headers_of(&request);
-    let cors = cors_origin(origins, origin_of(&request_headers));
-
-    if method == "OPTIONS" && !origins.is_empty() {
-        reply(
-            request,
-            plain(204, String::new()),
-            cors.as_deref(),
-            &request_headers,
-            true,
-        );
-        write_log(log, &[], "OPTIONS", path, 204, started);
-        return;
-    }
-
-    let body = match read_body(&mut request) {
-        Ok(body) => body,
-        Err(BodyError::TooLarge) => {
-            let answered = plain(
-                413,
-                "The request is larger than 1 MB, so it wasn't read.\n\
-                 Send less at a time."
-                    .to_string(),
-            );
-            let status = answered.status;
-            reply(request, answered, cors.as_deref(), &request_headers, false);
-            write_log(log, &[], &method, path, status, started);
-            return;
-        }
-        Err(BodyError::Io) => {
-            let answered = plain(400, "Quill couldn't read the request body.".to_string());
-            let status = answered.status;
-            reply(request, answered, cors.as_deref(), &request_headers, false);
-            write_log(log, &[], &method, path, status, started);
-            return;
-        }
-    };
-
-    let headers = headers_record(
-        request_headers
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str())),
-    );
-    let mut notes = Vec::new();
-    let answered = answer(
-        chunk, routes, &method, &url, body, headers, files, limit, &mut notes,
-    );
-    let status = answered.status;
-    reply(request, answered, cors.as_deref(), &request_headers, false);
-    write_log(log, &notes, &method, path, status, started);
-}
-
-#[cfg(feature = "host")]
 enum BodyError {
     TooLarge,
+    /// It didn't arrive in time.
+    Slow,
+    /// The bodies of other requests already take all the memory they may.
+    NoRoom,
     Io,
 }
 
+/// The body of a request, and the memory it holds from `room`.
 #[cfg(feature = "host")]
-fn read_body(request: &mut tiny_http::Request) -> Result<String, BodyError> {
-    if request.body_length().is_some_and(|len| len > MAX_BODY) {
+async fn read_body(
+    request: hyper::Request<Incoming>,
+    room: &Arc<Semaphore>,
+) -> Result<(String, Option<OwnedSemaphorePermit>), BodyError> {
+    let too_large = request.body().size_hint().lower() > MAX_BODY as u64;
+    // A caller that asks first, with `Expect: 100-continue`, hasn't sent anything yet.
+    if too_large && request.headers().contains_key("expect") {
         return Err(BodyError::TooLarge);
     }
-    let mut limited = request.as_reader().take((MAX_BODY as u64) + 1);
+    let mut body = request.into_body();
     let mut bytes = Vec::new();
-    limited.read_to_end(&mut bytes).map_err(|_| BodyError::Io)?;
-    if bytes.len() > MAX_BODY {
+    let mut held: Option<OwnedSemaphorePermit> = None;
+    let mut seen = 0;
+    while let Some(frame) = body.frame().await {
+        let Ok(data) = frame.map_err(|_| BodyError::Io)?.into_data() else {
+            continue;
+        };
+        seen += data.len();
+        if seen > THROWN_AWAY {
+            return Err(BodyError::TooLarge);
+        }
+        if too_large || seen > MAX_BODY {
+            bytes = Vec::new();
+            held = None;
+            continue;
+        }
+        let more = Arc::clone(room)
+            .try_acquire_many_owned(data.len() as u32)
+            .map_err(|_| BodyError::NoRoom)?;
+        match &mut held {
+            Some(held) => held.merge(more),
+            None => held = Some(more),
+        }
+        bytes.extend_from_slice(&data);
+    }
+    if too_large || seen > MAX_BODY {
         return Err(BodyError::TooLarge);
     }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok((String::from_utf8_lossy(&bytes).into_owned(), held))
 }
 
 /// Which `Access-Control-Allow-Origin` value to send, if any.
@@ -662,57 +1119,67 @@ pub fn cors_origin(allowed: &[String], origin: Option<&str>) -> Option<String> {
     allowed.iter().find(|item| item.as_str() == origin).cloned()
 }
 
+/// Headers that say how an answer is sent. The server writes them itself.
+#[cfg(feature = "host")]
+const SENT_BY_THE_SERVER: [&str; 5] = [
+    "content-length",
+    "keep-alive",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+];
+
 #[cfg(feature = "host")]
 fn reply(
-    request: tiny_http::Request,
     answer: Answer,
     cors: Option<&str>,
     request_headers: &[(String, String)],
     preflight: bool,
-) {
-    let mut response =
-        tiny_http::Response::from_string(answer.body).with_status_code(answer.status);
-    if let Ok(header) = tiny_http::Header::from_bytes(b"Content-Type", answer.kind.as_bytes()) {
-        response = response.with_header(header);
+) -> hyper::Response<Full<Bytes>> {
+    let mut response = hyper::Response::new(Full::new(Bytes::from(answer.body)));
+    if let Ok(status) = hyper::StatusCode::from_u16(answer.status) {
+        *response.status_mut() = status;
     }
+    let headers = response.headers_mut();
+    let mut add = |name: &str, value: &str| {
+        let name = HeaderName::from_bytes(name.trim().as_bytes());
+        let value = HeaderValue::from_bytes(value.trim().as_bytes());
+        let (Ok(name), Ok(value)) = (name, value) else {
+            return;
+        };
+        if SENT_BY_THE_SERVER.contains(&name.as_str()) {
+            return;
+        }
+        // An answer has one type, and can have many of the others, like `Set-Cookie`.
+        if name == "content-type" {
+            headers.insert(name, value);
+        } else {
+            headers.append(name, value);
+        }
+    };
+    add("Content-Type", &answer.kind);
     for header in &answer.headers {
         if let Some((name, value)) = header.split_once(':') {
-            if let Ok(header) =
-                tiny_http::Header::from_bytes(name.trim().as_bytes(), value.trim().as_bytes())
-            {
-                response = response.with_header(header);
-            }
+            add(name, value);
         }
     }
     if let Some(origin) = cors {
-        if let Ok(header) =
-            tiny_http::Header::from_bytes(b"Access-Control-Allow-Origin", origin.as_bytes())
-        {
-            response = response.with_header(header);
-        }
+        add("Access-Control-Allow-Origin", origin);
         if preflight {
-            if let Ok(header) = tiny_http::Header::from_bytes(
-                b"Access-Control-Allow-Methods",
-                b"GET, POST, PUT, PATCH, DELETE, OPTIONS",
-            ) {
-                response = response.with_header(header);
-            }
+            add(
+                "Access-Control-Allow-Methods",
+                "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+            );
             let asked = request_headers
                 .iter()
                 .find(|(name, _)| name.eq_ignore_ascii_case("access-control-request-headers"))
                 .map(|(_, value)| value.as_str())
                 .unwrap_or("authorization, content-type");
-            if let Ok(header) =
-                tiny_http::Header::from_bytes(b"Access-Control-Allow-Headers", asked.as_bytes())
-            {
-                response = response.with_header(header);
-            }
-            if let Ok(header) = tiny_http::Header::from_bytes(b"Access-Control-Max-Age", b"86400") {
-                response = response.with_header(header);
-            }
+            add("Access-Control-Allow-Headers", asked);
+            add("Access-Control-Max-Age", "86400");
         }
     }
-    let _ = request.respond(response);
+    response
 }
 
 #[cfg(feature = "host")]
@@ -1032,5 +1499,76 @@ route GET \"/items\"
         );
         assert_eq!(sent.status, 200);
         assert_eq!(sent.body, "default");
+    }
+
+    #[test]
+    fn a_broken_escape_in_an_address_stays_as_it_is() {
+        assert_eq!(decode("a%20b"), "a b");
+        assert_eq!(decode_query("a+b%C3%A9"), "a bé");
+        for broken in ["%", "%a", "%zz", "%aé", "%é", "%+5"] {
+            assert_eq!(decode(broken), broken);
+        }
+        assert_eq!(decode_query("%aé"), "%aé");
+    }
+
+    /// Serves one answer of `size` bytes, waiting at most `wait` for its caller, who does
+    /// what `caller` says. Gives back whether all of it was sent, and how long that took.
+    #[cfg(feature = "host")]
+    fn sends_all(size: usize, wait: Duration, caller: fn(std::net::TcpStream)) -> (bool, Duration) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let calling = std::thread::spawn(move || {
+                let mut stream = std::net::TcpStream::connect(address).unwrap();
+                let asked = b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+                stream.write_all(asked).unwrap();
+                caller(stream);
+            });
+            let (stream, _) = listener.accept().await.unwrap();
+            let started = Instant::now();
+            let service = hyper::service::service_fn(move |_| async move {
+                let body = Full::new(Bytes::from(vec![b'x'; size]));
+                Ok::<_, Infallible>(hyper::Response::new(body))
+            });
+            let sent = hyper::server::conn::http1::Builder::new()
+                .serve_connection(TokioIo::new(Patient::new(stream, wait)), service);
+            let sent = tokio::time::timeout(Duration::from_secs(20), sent).await;
+            let sent = sent.expect("the connection was never closed").is_ok();
+            let took = started.elapsed();
+            calling.join().unwrap();
+            (sent, took)
+        })
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_caller_that_never_reads_its_answer_is_let_go() {
+        // It stays connected for much longer than the wait, so only the server can end this.
+        let never_reads = |stream| {
+            std::thread::sleep(Duration::from_secs(4));
+            drop(stream);
+        };
+        let (sent, took) = sends_all(30_000_000, Duration::from_millis(200), never_reads);
+        assert!(!sent);
+        assert!(took < Duration::from_secs(3), "let go after {took:?}");
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_slow_caller_that_keeps_reading_gets_the_whole_answer() {
+        // Reading takes about a second, five times the wait, but never stops.
+        let reads_slowly = |mut stream: std::net::TcpStream| {
+            use std::io::Read;
+            let mut part = vec![0; 300_000];
+            while stream.read(&mut part).unwrap() > 0 {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let (sent, _) = sends_all(30_000_000, Duration::from_millis(200), reads_slowly);
+        assert!(sent);
     }
 }

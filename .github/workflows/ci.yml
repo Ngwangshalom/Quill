@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+# A newer push replaces the run before it, so quick pushes don't each wait for a Mac.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Test on ${{ matrix.os }}
@@ -24,3 +29,28 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test
+
+  # The tests that need a PostgreSQL server. Without one they do nothing.
+  postgres:
+    name: Test with PostgreSQL
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: quill
+          POSTGRES_PASSWORD: quill
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test
+        run: cargo test --lib postgres
+        env:
+          QUILL_TEST_DATABASE_URL: postgres://quill:quill@127.0.0.1:5432/quill?sslmode=disable

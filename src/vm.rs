@@ -265,6 +265,21 @@ fn too_long(span: Span, limit: Duration) -> Diagnostic {
     )
 }
 
+/// How many calls may be inside each other. A function that calls itself without an end
+/// would otherwise take all of the computer's memory.
+const MOST_CALLS: usize = 10_000;
+
+fn too_many_calls(span: Span, name: &str) -> Diagnostic {
+    Diagnostic::new(
+        span,
+        format!(
+            "{name} was called while {MOST_CALLS} calls were still waiting for their answers, so Quill stopped it.\n\
+             A function that calls itself needs a case that gives back a value without calling itself again. \
+             To repeat something many times, use for."
+        ),
+    )
+}
+
 /// Runs `frames` until the first of them gives back, and gives back what is left on
 /// the stack.
 fn execute(
@@ -838,6 +853,9 @@ fn execute(
                     .functions
                     .get(fn_index)
                     .ok_or_else(|| internal(span, "a call to a function that wasn't compiled"))?;
+                if frames.len() > MOST_CALLS {
+                    return Err(too_many_calls(span, &function.name));
+                }
                 let mut slots = vec![None; function.slot_count];
                 for slot in (0..function.arity).rev() {
                     slots[slot] = Some(pop(&mut stack, span)?);
@@ -3264,5 +3282,28 @@ say split sum fee of orders by list 1, 1\n";
             run_source(source).unwrap(),
             "Oslo 380 USD\nLagos 120 USD\nOslo 1\nLagos 1\n0\n250 USD, 250 USD\n"
         );
+    }
+
+    #[test]
+    fn a_function_that_never_stops_calling_itself_is_stopped() {
+        let mut out = Vec::new();
+        let source = "fn f(n: number) -> number\n  return f(n + 1) + 1\n\nsay f(1)\n";
+        let problem = crate::run_source(source, &mut out).unwrap_err().remove(0);
+        assert_eq!(problem.line, 2);
+        assert!(
+            problem
+                .message
+                .starts_with("f was called while 10000 calls were still waiting"),
+            "{}",
+            problem.message
+        );
+    }
+
+    #[test]
+    fn a_function_may_call_itself_thousands_of_times() {
+        let mut out = Vec::new();
+        let source = "fn down(n: number) -> number\n  when\n    n == 0 -> return 0\n    else -> return down(n - 1) + 1\n\nsay down(9000)\n";
+        crate::run_source(source, &mut out).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "9000\n");
     }
 }

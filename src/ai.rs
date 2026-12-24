@@ -124,7 +124,11 @@ pub fn ask(question: &str, shape: Option<&Shape>, permits: &Permits) -> Result<V
     }
     let schema = shape.map(schema_for);
     let failed = |reason: String| Ok(Value::failure("ModelFailed", reason));
-    let agent = ureq::AgentBuilder::new().timeout(WAIT).build();
+    let agent = ureq::AgentBuilder::new()
+        .timeout(WAIT)
+        // The key and the question go only to the host that was permitted.
+        .redirects(0)
+        .build();
     let (request, body) = match &provider {
         Provider::Claude { key, model, .. } => {
             let mut body = json!({
@@ -167,6 +171,12 @@ pub fn ask(question: &str, shape: Option<&Shape>, permits: &Permits) -> Result<V
         }
     };
     let answer = match request.send_string(&body.to_string()) {
+        Ok(answer) if (300..400).contains(&answer.status()) => {
+            return failed(format!(
+                "the model's service sent the question on to {}, and ask doesn't follow it",
+                answer.header("location").unwrap_or("another address")
+            ))
+        }
         Ok(answer) => answer,
         Err(ureq::Error::Status(code, answer)) => {
             let said = answer.into_string().unwrap_or_default();

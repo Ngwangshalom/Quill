@@ -97,6 +97,8 @@ If the line has a problem, `quill explain` shows it too. A broken [contract](con
 | `sya "hi"` | Quill doesn't know what to do with sya here. | `say "hi"` |
 | `x = 1 < y < 10` | Quill compares two values at a time. | `1 < y and y < 10` |
 
+A program can also be too deep or too long for Quill to read: more than 64 brackets or blocks inside each other, or more than 500 steps in one value, like `1 + 1 + 1 + ...`. Programs people write don't come near that, but a program written by another program might. Quill says where it stopped reading. Give a part of the value its own name, and go on from there.
+
 ## If Quill ever crashes
 
 Quill should never crash, whatever you type. If it does, that's a bug in Quill, not in your program. Please [report it](https://github.com/Ngwangshalom/Quill/issues) with the program that caused it.

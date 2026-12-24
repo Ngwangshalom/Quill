@@ -59,6 +59,30 @@ pub fn is_postgres(target: &str) -> bool {
     lower.starts_with("postgres://") || lower.starts_with("postgresql://")
 }
 
+/// Every host a PostgreSQL URL may connect to, with its port. An address can name more
+/// than one, also after `?`: `postgres://one/shop?host=two`.
+#[cfg(feature = "host")]
+pub fn hosts(target: &str) -> Vec<String> {
+    use ::postgres::config::Host;
+    let Ok(config) = target.trim().parse::<::postgres::Config>() else {
+        return vec![crate::native::host_of(target.trim()).to_string()];
+    };
+    let ports = config.get_ports();
+    let port = |index: usize| ports.get(index).or(ports.first()).copied().unwrap_or(5432);
+    let named = config.get_hosts().iter().map(|host| match host {
+        Host::Tcp(name) => name.clone(),
+        #[cfg(unix)]
+        Host::Unix(folder) => folder.display().to_string(),
+    });
+    let mut hosts: Vec<String> = named
+        .enumerate()
+        .map(|(index, host)| format!("{host}:{}", port(index)))
+        .collect();
+    let addresses = config.get_hostaddrs().iter().enumerate();
+    hosts.extend(addresses.map(|(index, address)| format!("{address}:{}", port(index))));
+    hosts
+}
+
 /// Reads rows as JSON text: a list with one object per row, a field per column.
 #[cfg(not(feature = "host"))]
 pub fn query(target: &str, sql: &str, values: &Value) -> Result<String, Trouble> {
@@ -105,7 +129,7 @@ pub struct Transaction {
 #[cfg(feature = "host")]
 enum Link {
     Sqlite(rusqlite::Connection),
-    Postgres(Box<::postgres::Client>),
+    Postgres(Box<pg::Held>),
 }
 
 /// Opens `target` and begins a transaction on it.
@@ -113,8 +137,9 @@ enum Link {
 pub fn begin(target: &str) -> Result<Transaction, Trouble> {
     if is_postgres(target) {
         let target = target.trim().to_string();
-        let mut client = pg::connect(&target)?;
+        let mut client = pg::take(&target)?;
         client
+            .client()
             .batch_execute("BEGIN")
             .map_err(|err| Trouble::Failed(err.to_string()))?;
         Ok(Transaction {
@@ -133,6 +158,12 @@ pub fn begin(target: &str) -> Result<Transaction, Trouble> {
     }
 }
 
+/// Closes the connections kept for the next call, as a program ends.
+#[cfg(feature = "host")]
+pub fn close() {
+    pg::close();
+}
+
 /// Keeps the changes made inside the transaction.
 #[cfg(feature = "host")]
 pub fn commit(transaction: Transaction) -> Result<(), Trouble> {
@@ -140,9 +171,14 @@ pub fn commit(transaction: Transaction) -> Result<(), Trouble> {
         Link::Sqlite(connection) => connection
             .execute_batch("COMMIT")
             .map_err(|err| Trouble::Failed(err.to_string())),
-        Link::Postgres(mut client) => client
-            .batch_execute("COMMIT")
-            .map_err(|err| Trouble::Failed(err.to_string())),
+        Link::Postgres(mut client) => {
+            client
+                .client()
+                .batch_execute("COMMIT")
+                .map_err(|err| Trouble::Failed(err.to_string()))?;
+            client.give_back();
+            Ok(())
+        }
     }
 }
 
@@ -155,7 +191,9 @@ pub fn rollback(transaction: Transaction) {
             let _ = connection.execute_batch("ROLLBACK");
         }
         Link::Postgres(mut client) => {
-            let _ = client.batch_execute("ROLLBACK");
+            if client.client().batch_execute("ROLLBACK").is_ok() {
+                client.give_back();
+            }
         }
     }
 }
@@ -171,7 +209,8 @@ pub fn query_in(
         Link::Sqlite(connection) => sqlite::query_on(connection, sql, values),
         Link::Postgres(client) => {
             let prepared = pg::prepare_query(sql, values)?;
-            pg::query_on(client, sql, prepared)
+            client.used_for(sql);
+            pg::query_on(client.client(), sql, prepared)
         }
     }
 }
@@ -187,7 +226,8 @@ pub fn change_in(
         Link::Sqlite(connection) => sqlite::change_on(connection, sql, values),
         Link::Postgres(client) => {
             let prepared = pg::prepare_change(sql, values)?;
-            pg::change_on(client, sql, prepared)
+            client.used_for(sql);
+            pg::change_on(client.client(), sql, prepared)
         }
     }
 }
@@ -324,6 +364,11 @@ mod shared {
                         )));
                     }
                     out.push(ch);
+                }
+                // PostgreSQL's `fee::text` turns one kind into another. It isn't a value.
+                ':' if chars.peek() == Some(&':') => {
+                    chars.next();
+                    out.push_str("::");
                 }
                 ':' => {
                     let mut name = String::new();
@@ -508,8 +553,10 @@ mod shared {
 mod sqlite {
     use super::shared::{self, Bound};
     use super::*;
+    use rusqlite::fallible_iterator::FallibleIterator;
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
     use rusqlite::types::Value as Sql;
-    use rusqlite::{Batch, Connection, ErrorCode, OpenFlags, Statement};
+    use rusqlite::{ffi, Batch, Connection, ErrorCode, OpenFlags, Statement};
 
     pub fn query(file: &Path, sql: &str, values: &Value) -> Result<String, Trouble> {
         if !file.is_file() {
@@ -518,12 +565,30 @@ mod sqlite {
                 file.display()
             )));
         }
-        let connection = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        let mut connection = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|err| Trouble::Failed(err.to_string()))?;
         connection
             .busy_timeout(WAIT)
             .map_err(|err| Trouble::Failed(err.to_string()))?;
+        only_this_file(&mut connection)?;
         query_on(&connection, sql, values)
+    }
+
+    /// Keeps SQL inside the file the permit is for. `attach` opens another file, and
+    /// `vacuum into` writes one. A plain `vacuum` attaches a temporary file, named "".
+    fn only_this_file(connection: &mut Connection) -> Result<(), Trouble> {
+        connection
+            .authorizer(Some(|asked: AuthContext<'_>| match asked.action {
+                AuthAction::Attach { filename: "" } => Authorization::Allow,
+                AuthAction::Attach { .. } => Authorization::Deny,
+                // A name that is worked out later, like `attach :file`.
+                AuthAction::Unknown {
+                    code: ffi::SQLITE_ATTACH,
+                    ..
+                } => Authorization::Deny,
+                _ => Authorization::Allow,
+            }))
+            .map_err(|err| Trouble::Failed(err.to_string()))
     }
 
     /// Runs a read-only statement on a connection that is already open.
@@ -538,7 +603,6 @@ mod sqlite {
         bind(&mut statement, sql, values)?;
         let columns: Vec<(String, bool)> = statement
             .columns()
-            .iter()
             .map(|column| {
                 let yes_no = column
                     .decl_type()
@@ -582,10 +646,12 @@ mod sqlite {
                 }
             }
         }
-        let connection = Connection::open(file).map_err(|err| Trouble::Failed(err.to_string()))?;
+        let mut connection =
+            Connection::open(file).map_err(|err| Trouble::Failed(err.to_string()))?;
         connection
             .busy_timeout(WAIT)
             .map_err(|err| Trouble::Failed(err.to_string()))?;
+        only_this_file(&mut connection)?;
         Ok(connection)
     }
 
@@ -714,6 +780,13 @@ mod sqlite {
                 return Trouble::Failed(error.to_string());
             }
         }
+        if error.sqlite_error_code() == Some(ErrorCode::AuthorizationForStatementDenied) {
+            return Trouble::Mistake(format!(
+                "This SQL opens another database file: {sql}\n\
+                 A call works on the one file it names, because that is the file the program \
+                 has a permit for. Call query or change with the other file instead."
+            ));
+        }
         let said = match &error {
             rusqlite::Error::SqliteFailure(_, Some(message)) => message.clone(),
             rusqlite::Error::SqlInputError { msg, .. } => msg.clone(),
@@ -736,14 +809,23 @@ mod pg {
     use ::postgres::{Client, Config, NoTls, Row};
     use bytes::BytesMut;
     use rust_decimal::Decimal as PgDecimal;
+    use std::collections::BTreeMap;
+    use std::sync::{Condvar, Mutex, MutexGuard};
+    use std::time::Instant;
 
     /// SQL checked and ready to send: the SQL with `$1`, `$2`, … and the values to bind.
     pub type Prepared = (String, Vec<(String, Bound)>);
 
     pub fn query(url: &str, sql: &str, values: &Value) -> Result<String, Trouble> {
         let prepared = prepare_query(sql, values)?;
-        let mut client = connect(url)?;
-        query_on(&mut client, sql, prepared)
+        let mut held = take(url)?;
+        held.used_for(sql);
+        let done = query_on(held.client(), sql, prepared);
+        // After a mistake in the SQL the connection still works. After a lost one it doesn't.
+        if done.is_ok() || held.client().is_valid(CHECK_WAIT).is_ok() {
+            held.give_back();
+        }
+        done
     }
 
     /// Checks a read before connecting, so a mistake stops the program without a server.
@@ -792,8 +874,14 @@ mod pg {
 
     pub fn change(url: &str, sql: &str, values: &Value) -> Result<usize, Trouble> {
         let prepared = prepare_change(sql, values)?;
-        let mut client = connect(url)?;
-        change_on(&mut client, sql, prepared)
+        let mut held = take(url)?;
+        held.used_for(sql);
+        let done = change_on(held.client(), sql, prepared);
+        // After a mistake in the SQL the connection still works. After a lost one it doesn't.
+        if done.is_ok() || held.client().is_valid(CHECK_WAIT).is_ok() {
+            held.give_back();
+        }
+        done
     }
 
     /// Checks a change before connecting, so a mistake stops the program without a server.
@@ -826,13 +914,156 @@ mod pg {
         Ok(changed as usize)
     }
 
-    pub fn connect(url: &str) -> Result<Client, Trouble> {
-        let config: Config = url.parse().map_err(|error| {
+    /// The most connections to one database. More calls wait for one to come free.
+    const MOST: usize = 20;
+    /// A connection nobody used for this long is closed.
+    const KEPT: Duration = Duration::from_secs(300);
+    /// A connection used more recently than this is taken to work still.
+    const FRESH: Duration = Duration::from_secs(1);
+    /// How long an old connection may take to say that it still works.
+    const CHECK_WAIT: Duration = Duration::from_secs(2);
+    /// How long the server may take to accept a new connection.
+    const CONNECT_WAIT: Duration = Duration::from_secs(10);
+
+    /// The connections to one database.
+    #[derive(Default)]
+    struct Line {
+        /// Open and not in use, the last one used at the end.
+        idle: Vec<(Client, Instant)>,
+        /// How many are in use, or being opened.
+        used: usize,
+    }
+
+    /// Connecting takes many times longer than a small query, so connections are kept
+    /// for the next call.
+    static LINES: Mutex<BTreeMap<String, Line>> = Mutex::new(BTreeMap::new());
+    static FREED: Condvar = Condvar::new();
+
+    fn lines() -> MutexGuard<'static, BTreeMap<String, Line>> {
+        LINES.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+
+    /// A connection in use. It is closed when dropped, unless it was given back first, so
+    /// a call that stops half-way never leaves its state to the next one.
+    pub struct Held {
+        client: Option<Client>,
+        url: String,
+        /// Whether nothing done on it can be noticed by the next call.
+        clean: bool,
+    }
+
+    impl Held {
+        pub fn client(&mut self) -> &mut Client {
+            self.client
+                .as_mut()
+                .expect("a held connection is there until it is dropped")
+        }
+
+        /// Notes what the connection is used for. A setting, a lock or a temporary table
+        /// lasts as long as its connection, and must not reach another request.
+        pub fn used_for(&mut self, sql: &str) {
+            let plain = matches!(
+                shared::first_word(sql).to_ascii_lowercase().as_str(),
+                "select" | "with" | "insert" | "update" | "delete" | "values"
+            );
+            let sql = sql.to_ascii_lowercase();
+            let lasting = ["set_config", "advisory", "temp", "dblink"];
+            if !plain || lasting.iter().any(|word| sql.contains(word)) {
+                self.clean = false;
+            }
+        }
+
+        /// Keeps the connection for the next call.
+        pub fn give_back(mut self) {
+            if !self.clean {
+                return;
+            }
+            if let Some(client) = self.client.take() {
+                if let Some(line) = lines().get_mut(&self.url) {
+                    line.idle.push((client, Instant::now()));
+                }
+            }
+        }
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            // Closed before its place is free, so there are never more than MOST.
+            drop(self.client.take());
+            if let Some(line) = lines().get_mut(&self.url) {
+                line.used -= 1;
+            }
+            FREED.notify_all();
+        }
+    }
+
+    /// A connection to `url`: one that was kept, or a new one.
+    pub fn take(url: &str) -> Result<Held, Trouble> {
+        let started = Instant::now();
+        let mut old = Vec::new();
+        let mut all = lines();
+        let kept = loop {
+            let line = all.entry(url.to_string()).or_default();
+            while line
+                .idle
+                .first()
+                .is_some_and(|(_, used)| used.elapsed() > KEPT)
+            {
+                old.push(line.idle.remove(0));
+            }
+            if line.used < MOST {
+                line.used += 1;
+                break line.idle.pop();
+            }
+            let left = WAIT.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                return Err(Trouble::Failed(format!(
+                    "all {MOST} connections to the database were busy for {} seconds",
+                    WAIT.as_secs()
+                )));
+            }
+            all = FREED
+                .wait_timeout(all, left)
+                .map_or_else(|broken| broken.into_inner().0, |(all, _)| all);
+        };
+        drop(all);
+        drop(old);
+        // From here on, dropping `held` frees its place.
+        let mut held = Held {
+            client: None,
+            url: url.to_string(),
+            clean: true,
+        };
+        if let Some((mut client, used)) = kept {
+            // The server may have closed it while nobody used it.
+            if used.elapsed() < FRESH || client.is_valid(CHECK_WAIT).is_ok() {
+                held.client = Some(client);
+                return Ok(held);
+            }
+        }
+        held.client = Some(connect(url)?);
+        Ok(held)
+    }
+
+    /// Closes the connections nobody is using, as a program ends.
+    pub fn close() {
+        let kept: Vec<_> = lines()
+            .values_mut()
+            .flat_map(|line| std::mem::take(&mut line.idle))
+            .collect();
+        drop(kept);
+    }
+
+    fn connect(url: &str) -> Result<Client, Trouble> {
+        let mut config: Config = url.parse().map_err(|error| {
             Trouble::Mistake(format!(
                 "That PostgreSQL address isn't valid: {error}.\n\
                  Use a URL like postgres://user:password@host:5432/dbname, or set sslmode=disable for a local server without TLS."
             ))
         })?;
+        if config.get_connect_timeout().is_none() {
+            config.connect_timeout(CONNECT_WAIT);
+        }
         match config.get_ssl_mode() {
             SslMode::Disable => config
                 .connect(NoTls)
@@ -844,9 +1075,7 @@ mod pg {
                 match config.connect(connector) {
                     Ok(client) => Ok(client),
                     Err(_) if matches!(mode, SslMode::Prefer) => {
-                        let mut fallback: Config = url
-                            .parse()
-                            .map_err(|err: postgres::Error| Trouble::Failed(err.to_string()))?;
+                        let mut fallback = config.clone();
                         fallback.ssl_mode(SslMode::Disable);
                         fallback
                             .connect(NoTls)
@@ -1187,5 +1416,146 @@ mod tests {
             r#"[{"name":"Amina","fee":"12.50","paid":false,"note":null}]"#
         );
         let _ = change(&url, &format!("drop table {table}"), &none());
+    }
+
+    #[test]
+    fn sql_stays_inside_the_file_the_permit_is_for() {
+        let folder = folder("fence");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("a.db").to_string_lossy().into_owned();
+        let other = folder.join("b.db");
+        change(&path, "create table t (n integer)", &none()).unwrap();
+        let named = record(&[("other", Value::Text(other.display().to_string()))]);
+        let tries = [
+            (
+                format!("attach database '{}' as b", other.display()),
+                none(),
+            ),
+            ("attach database :other as b".to_string(), named.clone()),
+            (format!("vacuum into '{}'", other.display()), none()),
+            ("vacuum into :other".to_string(), named),
+        ];
+        for (sql, values) in &tries {
+            for done in [
+                change(&path, sql, values).map(|_| ()),
+                query(&path, sql, values).map(|_| ()),
+            ] {
+                assert!(matches!(done, Err(Trouble::Mistake(_))), "{sql}: {done:?}");
+            }
+            assert!(!other.exists(), "{sql} made a file");
+        }
+        change(&path, "vacuum", &none()).unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// The server that `QUILL_TEST_DATABASE_URL` names, told apart by `name`, so that
+    /// each test has connections of its own.
+    fn postgres_for(name: &str) -> Option<String> {
+        let url = std::env::var("QUILL_TEST_DATABASE_URL").ok()?;
+        let more = if url.contains('?') { '&' } else { '?' };
+        Some(format!("{url}{more}application_name={name}"))
+    }
+
+    fn connection_id(url: &str) -> String {
+        query(url, "select pg_backend_pid() as id", &none()).unwrap()
+    }
+
+    #[test]
+    fn postgres_connections_are_used_again() {
+        let Some(url) = postgres_for("quill_again") else {
+            return;
+        };
+        let first = connection_id(&url);
+        assert_eq!(connection_id(&url), first);
+        // A mistake in the SQL and a finished transaction leave it as good as new.
+        assert!(query(&url, "select nothing_like_it", &none()).is_err());
+        assert_eq!(connection_id(&url), first);
+        let mut open = begin(&url).unwrap();
+        query_in(&mut open, "select 1 as one", &none()).unwrap();
+        commit(open).unwrap();
+        assert_eq!(connection_id(&url), first);
+    }
+
+    #[test]
+    fn postgres_settings_locks_and_open_work_never_reach_the_next_call() {
+        let Some(url) = postgres_for("quill_clean") else {
+            return;
+        };
+        let path = || query(&url, "select current_setting('search_path') as p", &none()).unwrap();
+        let usual = path();
+        change(&url, "set search_path to nowhere", &none()).unwrap();
+        assert_eq!(path(), usual);
+        query(
+            &url,
+            "select set_config('search_path', 'nowhere', false) as p",
+            &none(),
+        )
+        .unwrap();
+        assert_eq!(path(), usual);
+        // `begin` as SQL of its own isn't a transaction block, so it ends with its call.
+        change(&url, "begin", &none()).unwrap();
+        change(&url, "create temp table quill_gone (n integer)", &none()).unwrap();
+        assert!(query(&url, "select n from quill_gone", &none()).is_err());
+        // A transaction that is dropped, as when the program stops inside it.
+        let table = format!("quill_dropped_{}", std::process::id());
+        change(&url, &format!("create table {table} (n integer)"), &none()).unwrap();
+        let mut open = begin(&url).unwrap();
+        change_in(
+            &mut open,
+            &format!("insert into {table} values (1)"),
+            &none(),
+        )
+        .unwrap();
+        drop(open);
+        let left = query(&url, &format!("select n from {table}"), &none()).unwrap();
+        change(&url, &format!("drop table {table}"), &none()).unwrap();
+        assert_eq!(left, "[]");
+    }
+
+    #[test]
+    fn a_postgres_connection_the_server_closed_is_replaced() {
+        let Some(url) = postgres_for("quill_closed") else {
+            return;
+        };
+        let first = connection_id(&url);
+        let Some(other) = postgres_for("quill_closer") else {
+            return;
+        };
+        let ends = "select pg_terminate_backend(pid) as ended from pg_stat_activity \
+                    where application_name = 'quill_closed'";
+        query(&other, ends, &none()).unwrap();
+        std::thread::sleep(Duration::from_millis(1_200));
+        assert_ne!(connection_id(&url), first);
+    }
+
+    #[test]
+    fn many_postgres_calls_at_once_share_twenty_connections() {
+        let Some(url) = postgres_for("quill_many") else {
+            return;
+        };
+        let count = "select count(*) as open, pg_sleep(0.05)::text as slept \
+                     from pg_stat_activity where application_name = 'quill_many'";
+        std::thread::scope(|scope| {
+            for _ in 0..60 {
+                scope.spawn(|| query(&url, count, &none()).unwrap());
+            }
+        });
+        let open = query(
+            &url,
+            "select count(*) as open from pg_stat_activity where application_name = 'quill_many'",
+            &none(),
+        )
+        .unwrap();
+        let rows: Json = serde_json::from_str(&open).unwrap();
+        let open = rows[0]["open"].as_i64().unwrap();
+        assert!((2..=20).contains(&open), "{open} connections");
+    }
+
+    #[test]
+    fn a_postgres_cast_is_not_a_value() {
+        let values = record(&[("fee", Value::Text("2.50".into()))]);
+        let (sql, bound) = shared::rewrite("select :fee::text, n::text", &values, true).unwrap();
+        assert_eq!(sql, "select $1::text, n::text");
+        assert_eq!(bound.len(), 1);
     }
 }
