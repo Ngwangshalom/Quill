@@ -40,6 +40,7 @@ He chose a short name that would be easy to remember: Quill. The feather in the 
 | 12 December 2026 | **v0.7.0** adds passwords and sessions (`bring passwords`, `bring sessions`), PostgreSQL behind the same `query` / `change` words, workers that fit the computer with `503` when full, a 30-second route budget, and a playground that runs Quill in the browser. |
 | 22 December 2026 | **v0.8.0** adds choices (`type Status is one of pending, paid`), failures with reasons, growing lists with `add`, transactions, a copy with changes (`hall with paid = true`), `first of`, totals for each group (`sum fee of orders by status`), `== missing`, more than one line in a `when` case, and query parameters and cookies on routes. |
 | 24 December 2026 | **v0.8.1** makes services safer to run: slow callers can't hold up a server, stopping finishes the requests in progress, permits check where a request or a file really is, and PostgreSQL connections are used again. It also adds whole numbers, `check ... fails`, names inside a loop, a `when` on a choice that gives a value, and broken contracts found before running. |
+| 24 December 2026 | **v0.8.2** corrects wrong answers found by fuzzing, which feeds Quill millions of random inputs: `split ... by` counts every share in full, and long decimals keep their digits when they are divided and compared. |
 
 ## Where Quill is going
 
