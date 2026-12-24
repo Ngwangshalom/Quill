@@ -42,6 +42,7 @@ What works now:
 - **Dates and times that know where they are.** `today`, `now in "Asia/Dubai"`, `time "2026-12-05 20:00" in "Asia/Dubai"`, `show - 2 hours`, `today + 1 month`, and `days between today and show.date`. Every time zone is built in, and `QUILL_NOW` fixes the clock for tests.
 - **Passwords kept safe.** `bring passwords` adds `hash_password`, which stores Argon2id with a fresh salt instead of the password, and `check_password` for signing in.
 - **Sign-in that lasts.** `bring sessions` adds `issue_token()` and `bearer of request`, so a route can give a token once and read `Authorization: Bearer …` later. Store `hash token`, never the raw token.
+- **Payments you can believe.** `signed_by(request, "stripe", secret)` tells whether Stripe really sent a request, so nobody can make up a "this was paid" message.
 - **Square roots and angles.** `bring math` adds `sqrt`, `sin`, `cos`, `atan2` and `radians`, for things like the kilometres between two map pins.
 - **Ask a model, and trust the answer.** `ask "Rate this review: {text}" as Review` asks Claude, or any OpenAI-compatible model, and checks the answer against every rule of `Review`. A model that fails or breaks the rules is a failure the program handles.
 - **Call other services.** `bring http`, then `fetch(url)` or `post(url, json(order))`. The host needs a `permit net`, and `NetworkDown` has to be handled.
@@ -461,6 +462,7 @@ Quill is for backend engineering, financial software, automation, reliable busin
 **Ecosystem**
 - [x] Permissions (`permit`), files, and settings
 - [x] `web` module: HTTP server and routing (`bring web`, `route`, `respond`, `allow origin`)
+- [x] Signed messages from Stripe and GitHub (`signed_by`)
 - [x] Services split into folders, with routes in brought files
 - [x] `db` module: SQLite, built in (`bring db`, `query`, `change`)
 - [x] `db` module: PostgreSQL (same `query` / `change`, URL target + `permit net`)

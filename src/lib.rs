@@ -21,6 +21,7 @@ pub mod parser;
 pub mod passwords;
 pub mod playground;
 pub mod sessions;
+pub mod signatures;
 pub mod value;
 pub mod vm;
 pub mod web;

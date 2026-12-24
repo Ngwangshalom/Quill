@@ -1222,6 +1222,34 @@ fn a_service_stores_a_password_hash_and_checks_a_login() {
 }
 
 #[test]
+fn a_route_accepts_only_what_stripe_signed() {
+    let source = "bring web\npermit env \"PAYMENT_SECRET\"\n\
+        route POST \"/paid\"\n  when env(\"PAYMENT_SECRET\")\n    missing -> respond 500, \"not set\"\n    found secret ->\n      when\n        not signed_by(request, \"stripe\", secret) -> respond 400, \"not from Stripe\"\n      respond 200, \"thank you\"\n";
+    let settings = [
+        ("PAYMENT_SECRET", "whsec_test"),
+        ("QUILL_NOW", "2026-12-04T10:01:00Z"),
+    ];
+    with_web_server_env(source, &settings, |port, _| {
+        let paid = |header: &str, body: &str| {
+            http_exchange(
+                port,
+                &format!(
+                    "POST /paid HTTP/1.1\r\nHost: localhost\r\n{header}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                ),
+            )
+        };
+        let signed = "Stripe-Signature: t=1796378400,v1=0ea53517d825a3927d1f6d91b9a4983f393784fdacc06fe780da2e35dd7293e9\r\n";
+        let right = paid(signed, "{\"id\":\"evt_1\",\"paid\":true}");
+        assert!(right.starts_with("HTTP/1.1 200"), "{right}");
+        let changed = paid(signed, "{\"id\":\"evt_2\",\"paid\":true}");
+        assert!(changed.starts_with("HTTP/1.1 400"), "{changed}");
+        let unsigned = paid("", "{\"id\":\"evt_1\",\"paid\":true}");
+        assert!(unsigned.starts_with("HTTP/1.1 400"), "{unsigned}");
+    });
+}
+
+#[test]
 fn each_request_gets_a_log_line_without_the_query() {
     with_web_server(
         "bring web\nroute GET \"/hello\"\n  respond 200, \"hi\"\n",

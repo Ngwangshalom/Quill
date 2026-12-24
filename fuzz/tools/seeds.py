@@ -35,5 +35,6 @@ for text in ["1", "-0.10", "1e5", '"2.5"', "null", '"Open"', "Open", "2026-12-04
 for text in ["+1.5,-2.25,2", " 100,/3,4", " 0.0001,!99999999999999999999,9", " 12345678901234567890.12345,+7.0,1"]:
     save("numbers", text)
 for text in ["GET\n/hello/Amina%20K\n\n", "GET\n/items/a/b?page=2&x=%41+b\n\n", "GET\n/me\nsession=\"abc\"; a=b\n",
-             'POST\n/orders\n\n{"item": "Pen", "quantity": 3, "price": "2.50"}', "PUT\n/\n\n"]:
+             'POST\n/orders\n\n{"item": "Pen", "quantity": 3, "price": "2.50"}', "PUT\n/\n\n",
+             "POST\n/paid\nt=1796378400,v1=0ea53517d825a3927d1f6d91b9a4983f393784fdacc06fe780da2e35dd7293e9\n{}", "POST\n/paid\nsha256=757107ea\n{}"]:
     save("web", text)

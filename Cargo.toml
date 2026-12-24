@@ -35,6 +35,7 @@ argon2 = { version = "0.5", features = ["std"] }
 bytes = { version = "1", optional = true }
 dialoguer = { version = "0.12.0", default-features = false }
 http-body-util = { version = "0.1.5", optional = true }
+hmac = "0.13"
 hyper = { version = "1.13", features = ["http1", "server"], optional = true }
 hyper-util = { version = "0.1.21", features = ["http1", "server-graceful", "tokio"], optional = true }
 jiff = { version = "1.1.0", default-features = false, features = ["std", "tzdb-bundle-always", "tz-system"] }
@@ -45,7 +46,7 @@ rand = "0.8"
 rusqlite = { version = "0.44", features = ["bundled", "column_decltype", "hooks"], optional = true }
 rust_decimal = { version = "1", default-features = false, features = ["std", "db-postgres"], optional = true }
 serde_json = { version = "1.0.154", features = ["arbitrary_precision", "preserve_order"] }
-sha2 = "0.10"
+sha2 = "0.11"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"], optional = true }
 url = { version = "2.5.9", optional = true }
 ureq = { version = "2.12", default-features = false, features = ["tls"], optional = true }
