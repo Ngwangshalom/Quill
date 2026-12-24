@@ -6,6 +6,8 @@ What changed in each version of Quill. The newest version is at the top.
 
 Changes that are finished but not yet in a release.
 
+- **Is this message really from Stripe?** `signed_by(request, "stripe", secret)` is `true` only when Stripe signed the request with your secret in the last 5 minutes, so a made-up "this was paid" is refused. `"github"` works too. It comes with `bring web`, so a program that brings `web` can't have its own function named `signed_by`. See [Is it really from Stripe?](web.md#is-it-really-from-stripe-signed_by).
+
 ## v0.8.2 (24 December 2026)
 
 This release corrects wrong answers. If your program uses `split`, or calculates with long decimals, update it: some results change, because they were wrong before. A `split` into more than 1,000,000 parts now stops with a problem.

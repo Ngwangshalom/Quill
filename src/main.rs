@@ -251,6 +251,12 @@ once; store hash token. bearer of request is the Bearer token, or missing:
     found key -> say key
     missing -> respond 401, \"Send Authorization: Bearer …\"
 
+signed_by says whether Stripe or GitHub really sent a request. It comes with
+bring web, and secret is the one the service gave you:
+
+  when
+    not signed_by(request, \"stripe\", secret) -> respond 400, \"Not from Stripe.\"
+
 bring math adds sqrt, sin, cos, tan, asin, acos, atan2 and radians:
 
   bring math

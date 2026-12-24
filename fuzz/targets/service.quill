@@ -28,3 +28,9 @@ route POST "/orders"
   order = request.body as Order
     on Invalid why -> respond 400, why
   respond 201, record item = order.item, quantity = order.quantity, total = total(order)
+
+route POST "/paid"
+  when
+    signed_by(request, "stripe", "whsec_test") -> respond 200, "stripe"
+    signed_by(request, "github", "whsec_test") -> respond 200, "github"
+    else -> respond 400, "not signed"

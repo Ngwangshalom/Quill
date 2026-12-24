@@ -25,7 +25,13 @@ fuzz_target!(|data: &[u8]| {
     let url = parts.next().unwrap_or("");
     let cookie = parts.next().unwrap_or("");
     let body = parts.next().unwrap_or("").to_string();
-    let headers = web::headers_record([("Cookie", cookie), ("cookie", url), ("X-Name", method)]);
+    let headers = web::headers_record([
+        ("Cookie", cookie),
+        ("cookie", url),
+        ("X-Name", method),
+        ("Stripe-Signature", cookie),
+        ("X-Hub-Signature-256", cookie),
+    ]);
     let mut log = Vec::new();
     let answer = web::answer(
         chunk,

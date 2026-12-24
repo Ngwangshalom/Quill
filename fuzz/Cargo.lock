@@ -1115,7 +1115,7 @@ dependencies = [
  "md-5",
  "memchr",
  "rand 0.10.5",
- "sha2 0.11.3",
+ "sha2",
  "stringprep",
 ]
 
@@ -1168,12 +1168,13 @@ dependencies = [
 
 [[package]]
 name = "quill"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "argon2",
  "bytes",
  "dialoguer",
  "getrandom 0.2.17",
+ "hmac",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -1185,7 +1186,7 @@ dependencies = [
  "rusqlite",
  "rust_decimal",
  "serde_json",
- "sha2 0.10.9",
+ "sha2",
  "tokio",
  "ureq",
  "url",
@@ -1496,17 +1497,6 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
-]
-
-[[package]]
-name = "sha2"
-version = "0.10.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
-dependencies = [
- "cfg-if",
- "cpufeatures 0.2.17",
- "digest 0.10.7",
 ]
 
 [[package]]

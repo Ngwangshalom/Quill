@@ -120,6 +120,44 @@ route GET "/secret"
   respond 200, "ok", list "X-Token: secret"
 ```
 
+## Is it really from Stripe? `signed_by`
+
+A payment service tells you that someone paid by sending a request to one of your routes. Anyone can send a request to that address, so check who it is from before you believe it.
+
+Such a service signs each message with a secret that only it and you know. `signed_by(request, service, secret)` is `true` when the signature is right:
+
+```quill,ignore
+bring web
+permit env "STRIPE_SECRET"
+
+type Event
+  id: text
+
+route POST "/stripe"
+  when env("STRIPE_SECRET")
+    missing -> respond 500, "STRIPE_SECRET isn't set."
+    found secret ->
+      when
+        not signed_by(request, "stripe", secret) -> respond 400, "This isn't from Stripe."
+      event = request.body as Event
+        on Invalid why -> respond 400, why
+      say "Stripe sent {event.id}"
+      respond 200, "Thank you."
+```
+
+Stripe shows the secret, which starts with `whsec_`, when you add your route's address as a webhook endpoint. It isn't your API key.
+
+`signed_by` is `false` when the signature is missing, when the message was changed on the way, or when it was signed with another secret. For Stripe it is also `false` when the message was signed more than 5 minutes ago, so a copied message can't be used again later.
+
+| Service | Reads the header | Time limit |
+|---|---|---|
+| `"stripe"` | `Stripe-Signature` | 5 minutes |
+| `"github"` | `X-Hub-Signature-256` | none, because GitHub doesn't sign the time |
+
+You always name the service. The sender chooses the headers, so they can't decide which rules apply.
+
+**The same message can come twice.** Stripe sends a message again when your answer is late or lost. Save the `id` of each one in your [database](database.md), and do nothing the second time.
+
 ## Who may call: `allow origin`
 
 A website in a browser may only call your service when you say so. `allow origin` names that site, next to the permits, and covers every route:
@@ -413,6 +451,30 @@ QUILL_WORKERS is "lots", which isn't a number of workers Quill can start.
 Use a whole number from 1 to 1024, like QUILL_WORKERS=200.
 ```
 
+A service that `signed_by` doesn't know is found before the program runs:
+
+```quill,error
+bring web
+
+route POST "/paid"
+  when
+    signed_by(request, "strip", "whsec_test") -> respond 200, "Thank you."
+    else -> respond 400, "This isn't from Stripe."
+```
+
+```output
+Problem on line 5 of example.quill:
+
+        signed_by(request, "strip", "whsec_test") -> respond 200, "Thank you."
+                           ^^^^^^^
+signed_by doesn't know the service "strip".
+It checks messages from "stripe" and "github", like signed_by(request, "stripe", secret).
+
+Did you mean:  "stripe"
+```
+
+Don't write the real secret in the program, as this example does. Keep it in a [setting](permits.md).
+
 A route's method is written in capitals:
 
 ```quill,error
@@ -440,4 +502,5 @@ Did you mean:  POST
 4. Respond with a list of records, and see the JSON your browser shows.
 5. Add `GET "/draw"` with `random` and `pick from`, hit it twice, and check the answers change. Then add `GET "/code/{secret}"` with `hash` and check the same secret always gives the same letters.
 6. Start your service with `QUILL_WORKERS=2` and read the first line. Then start it without the setting and see how many workers your computer gets.
-7. Write a route with a loop from 1 to 1000000000000, start the service with `QUILL_ROUTE_SECONDS=2`, and call the route. Read the log.
+7. Run the `signed_by` example with `STRIPE_SECRET=whsec_test`, and send it `curl -X POST localhost:8080/stripe -d '{"id": "evt_1"}'`. It has no signature, so the answer is `400`.
+8. Write a route with a loop from 1 to 1000000000000, start the service with `QUILL_ROUTE_SECONDS=2`, and call the route. Read the log.

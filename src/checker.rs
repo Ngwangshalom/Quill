@@ -3186,6 +3186,23 @@ impl<'a> Checker<'a> {
             }
             return;
         }
+        if name == "signed_by" {
+            if let Some(Expr {
+                kind: ExprKind::Text(service),
+                span,
+            }) = args.get(1)
+            {
+                if !crate::signatures::SERVICES.contains(&service.as_str()) {
+                    let mut problem = Diagnostic::new(*span, crate::signatures::unknown(service));
+                    let lower = service.trim().to_lowercase();
+                    if let Some(meant) = closest_match(&lower, crate::signatures::SERVICES) {
+                        problem = problem.suggest(format!("\"{meant}\""));
+                    }
+                    self.problems.push(problem);
+                }
+            }
+            return;
+        }
         if name == "query" || name == "change" {
             let access = if name == "query" {
                 Permission::Read

@@ -130,6 +130,18 @@ pub const NATIVES: &[Native] = &[
         module: Some("web"),
     },
     Native {
+        name: "signed_by",
+        params: &[
+            ("request", Kind::Request),
+            ("service", Kind::Text),
+            ("secret", Kind::Text),
+        ],
+        result: Some(Kind::Bool),
+        fails: &[],
+        guard: None,
+        module: Some("web"),
+    },
+    Native {
         name: "sqrt",
         params: &[("n", Kind::Number)],
         result: Some(Kind::Number),
@@ -666,6 +678,12 @@ pub fn call(
         "cookie" => {
             let request = args.first().unwrap_or(&Value::Missing);
             crate::web::cookie(request, &text(1)?).map(Outcome::Value)
+        }
+        "signed_by" => {
+            let request = args.first().unwrap_or(&Value::Missing);
+            let now = crate::clock::now()?.as_second();
+            crate::signatures::signed_by(request, &text(1)?, &text(2)?, now)
+                .map(|signed| Outcome::Value(Value::Bool(signed)))
         }
         "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan2" | "radians" => {
             let number = |at: usize| match args.get(at) {
