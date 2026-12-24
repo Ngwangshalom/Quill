@@ -1,0 +1,54 @@
+[package]
+name = "quill-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+num-bigint = "0.4"
+num-rational = "0.4"
+num-traits = "0.2"
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+quill = { path = ".." }
+
+# Its own workspace, so building Quill never builds this.
+[workspace]
+
+# Fast code that still stops on overflow and broken assertions.
+[profile.release]
+debug = 1
+debug-assertions = true
+overflow-checks = true
+codegen-units = 1
+
+[[bin]]
+name = "program"
+path = "targets/program.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json"
+path = "targets/json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "numbers"
+path = "targets/numbers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "web"
+path = "targets/web.rs"
+test = false
+doc = false
+bench = false

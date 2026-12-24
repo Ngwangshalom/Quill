@@ -181,6 +181,18 @@ GitHub runs these automatically on every pull request.
 
 **Changing the language itself** (new syntax, changed behaviour)? Open a Discussion or an issue first, so we agree on the design before you write code. That saves you from rewriting work.
 
+## Fuzzing
+
+Fuzzing feeds Quill endless broken input to find mistakes nobody thought of. Run it after changing the lexer, the parser, the VM, numbers, JSON or the web server:
+
+```sh
+fuzz/run.sh program 60
+```
+
+That runs one target for 60 seconds. The targets are `program` (any text through every stage), `json`, `numbers` (checked against exact fractions) and `web`. It works with stable Rust and needs a C++ compiler. When it finds something, it stops and saves the input in `fuzz/artifacts`. Turn that input into an ordinary test with the fix.
+
+`python3 fuzz/tools/outside.py target/release/quill /tmp/quill-outside` sends broken requests and editor messages to a real Quill.
+
 ## Rebuilding the playground
 
 The browser playground runs a copy of Quill in `playground/pkg`. Rebuild it when the language changes, so it matches the book:

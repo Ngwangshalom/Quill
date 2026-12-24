@@ -1,0 +1,30 @@
+bring web
+
+type Order
+  item: text
+  quantity: number where 1..100
+  price: USD
+
+fn total(o: Order) -> USD
+  return o.price * o.quantity
+
+route GET "/"
+  respond 200, "ok"
+
+route GET "/hello/{name}"
+  respond 200, "Hello, {name}!"
+
+route GET "/items/{shop}/{item}"
+  when query_param(request, "page")
+    found page -> respond 200, "{shop} {item} {page}"
+    missing -> respond 200, record shop = shop, item = item
+
+route GET "/me"
+  when cookie(request, "session")
+    found session -> respond 200, session
+    missing -> respond 401, "Sign in."
+
+route POST "/orders"
+  order = request.body as Order
+    on Invalid why -> respond 400, why
+  respond 201, record item = order.item, quantity = order.quantity, total = total(order)
