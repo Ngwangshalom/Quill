@@ -6,6 +6,15 @@ What changed in each version of Quill. The newest version is at the top.
 
 Changes that are finished but not yet in a release.
 
+## v0.8.1 (24 December 2026)
+
+This release makes Quill safer to run on the internet. If you run a service, update it. Two changes may stop a program that ran before, and Quill's message names the permit to add:
+
+- a service that sends a request on to another host needs a `permit net` for that host
+- a link that leads out of a permitted folder needs a permit for the place it leads to
+
+What changed:
+
 - **Slow callers can't hold up a server.** A request reaches a worker only once all of it has arrived. Before, a few callers that opened a request and sent nothing could keep every worker busy. A body that takes more than 30 seconds gets `408`, and a caller that doesn't receive its answer is disconnected. See [Slow callers](web.md#slow-callers).
 - **An answer that can't be read is `NetworkDown`.** When a service's answer is cut off or larger than 10 MB, `fetch`, `post` and `send` now fail with the reason. Before, the program got empty text, as if the service had sent nothing. See [When a request goes wrong](http.md#when-a-request-goes-wrong).
 - **A server stops carefully.** After Ctrl+C, or when systemd or Docker stops it, the server finishes the requests it has, for up to 30 seconds, and says `Stopped.` Before, they were cut off. See [Stopping the server](web.md#stopping-the-server).
