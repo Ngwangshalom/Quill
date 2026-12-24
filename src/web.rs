@@ -210,7 +210,7 @@ pub fn find<'r>(routes: &'r [Route], method: &str, path: &str) -> Found<'r> {
 }
 
 /// The byte that `%` and two digits, like `%20`, stand for at the start of `bytes`.
-fn escaped(bytes: &[u8]) -> Option<u8> {
+pub fn escaped(bytes: &[u8]) -> Option<u8> {
     let [b'%', high, low, ..] = bytes else {
         return None;
     };

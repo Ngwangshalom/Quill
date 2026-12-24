@@ -147,6 +147,8 @@ say split 100 USD by list 1, 1, 1
 33.34 USD, 33.33 USD, 33.33 USD
 ```
 
+`split` makes at most 1,000,000 parts. If the number of parts comes from outside, such as a request, check it first: a range like `where 1..100` does that.
+
 ## Part of an amount: %
 
 `20% of fee` is a fifth of the fee. It works on money and on plain numbers:

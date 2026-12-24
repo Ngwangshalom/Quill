@@ -6,6 +6,13 @@ What changed in each version of Quill. The newest version is at the top.
 
 Changes that are finished but not yet in a release.
 
+- **Dividing long numbers keeps its digits.** `8.8889 / 777.45412545634156757777777702` is `0.01143334340760297612`. Before, a division whose two numbers had many digits together could keep far fewer than 20 digits after the point, here only 7, without saying so. See [Dividing](numbers.md#dividing).
+- **`split ... by` counts every share in full.** A share with more than 20 digits after the point, as `1 / 3 * 0.1` has, or a very large one, was taken for zero, so the money went to the others or the program crashed. If your program splits money by calculated shares, update it. See [Sharing an amount](money.md#sharing-an-amount-split).
+- **`split ... into` makes at most 1,000,000 parts.** Before, a huge number, for example from a request, could use up the computer's memory and stop a server.
+- Two numbers with nearly 38 digits that differ only after the point are no longer equal: `1.8 == 1.70141183460469231731687303715884105727` is `false`.
+- Zeros at the end of a number, as in `1.00000000000000000000`, no longer make a sum too large when the answer fits.
+- Editor support no longer stops on a file whose folder has a `%` in its name followed by certain letters.
+
 ## v0.8.1 (24 December 2026)
 
 This release makes Quill safer to run on the internet. If you run a service, update it. Two changes may stop a program that ran before, and Quill's message names the permit to add:

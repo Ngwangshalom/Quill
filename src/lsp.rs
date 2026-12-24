@@ -162,12 +162,10 @@ fn path_of(uri: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(byte) = u8::from_str_radix(&path[i + 1..i + 3], 16) {
-                out.push(byte);
-                i += 3;
-                continue;
-            }
+        if let Some(byte) = quill::web::escaped(&bytes[i..]) {
+            out.push(byte);
+            i += 3;
+            continue;
         }
         out.push(bytes[i]);
         i += 1;
@@ -259,6 +257,14 @@ fn read_message(input: &mut impl BufRead) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn a_percent_sign_in_a_folder_name_is_kept() {
+        assert_eq!(path_of("file:///a%20b/x.quill"), "/a b/x.quill");
+        // The two bytes after % end in the middle of a letter. This stopped the server.
+        assert_eq!(path_of("file:///50%aé/x.quill"), "/50%aé/x.quill");
+        assert_eq!(path_of("file:///50%"), "/50%");
+    }
 
     fn frame(value: Value) -> Vec<u8> {
         let body = serde_json::to_vec(&value).unwrap();

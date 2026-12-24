@@ -1044,6 +1044,9 @@ fn round_value(
     }
 }
 
+/// The most parts `split ... into` makes.
+const MOST_PARTS: usize = 1_000_000;
+
 /// `split 100 USD into 3` or `split fee by list 70, 30`. Each part is whole cents, and
 /// the parts add up to the amount: a cent left over goes to the first parts.
 fn split_money(
@@ -1101,11 +1104,9 @@ fn split_money(
             ));
         }
         // Count every share in the same small unit, so the sums stay whole numbers.
-        let scale = 20;
-        let units: Vec<i128> = shares
-            .iter()
-            .map(|share| share.count_of(scale).unwrap_or(0))
-            .collect();
+        let units: Vec<i128> = (0..=38)
+            .find_map(|places| shares.iter().map(|share| share.count_of(places)).collect())
+            .ok_or_else(too_large)?;
         let whole: i128 = units
             .iter()
             .try_fold(0i128, |sum, units| sum.checked_add(*units))
@@ -1136,11 +1137,25 @@ fn split_money(
                 ))
             }
         };
-        let size = usize::try_from(count).map_err(|_| too_large())?;
+        let size = match usize::try_from(count) {
+            Ok(size) if size <= MOST_PARTS => size,
+            _ => {
+                return Err(Diagnostic::new(
+                    span,
+                    format!(
+                        "split makes at most 1,000,000 parts, but this asks for {count}.\n\
+                         Every part is kept in memory, so more could stop the program.\n\
+                         If the number comes from outside, check it before the split."
+                    ),
+                ))
+            }
+        };
         counts = vec![total.div_euclid(count); size];
     }
-    let given: i128 = counts.iter().sum();
-    let mut left = total - given;
+    let mut left = counts
+        .iter()
+        .try_fold(total, |left, part| left.checked_sub(*part))
+        .ok_or_else(too_large)?;
     for part in counts.iter_mut() {
         if left <= 0 {
             break;
@@ -2934,6 +2949,29 @@ fn withdraw(balance: USD, amount: USD) -> USD
         assert!(problem
             .message
             .starts_with("seats takes b.guests from 1 through 500, but b.guests is 9000."));
+    }
+
+    #[test]
+    fn a_share_with_many_digits_counts_in_full() {
+        // These shares have more digits than split had room for, so they counted as zero
+        // and the money went to the others.
+        let source = "a = 1 / 3 * 0.1\nb = 2 / 3 * 0.1\nsay split 1000 USD by list a, b, 0.1\nsay split 1000 USD by list 3000000000000000000, 10\n";
+        assert_eq!(
+            run_source(source).unwrap(),
+            "166.67 USD, 333.33 USD, 500 USD\n1000 USD, 0 USD\n"
+        );
+        // Only shares that counted as zero used to divide by zero, and crash.
+        let source = "say split 1000 USD by list 1000000000000000000000000, 0\n";
+        assert_eq!(run_source(source).unwrap(), "1000 USD, 0 USD\n");
+    }
+
+    #[test]
+    fn split_refuses_more_parts_than_fit_in_memory() {
+        let problem = run_source("say split 100 USD into 20368547758083\n").unwrap_err();
+        assert!(problem
+            .message
+            .starts_with("split makes at most 1,000,000 parts, but this asks for 20368547758083."));
+        run_source("parts = split 100 USD into 1000000\n").unwrap();
     }
 
     #[test]
