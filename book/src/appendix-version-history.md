@@ -6,6 +6,12 @@ What changed in each version of Quill. The newest version is at the top.
 
 Changes that are finished but not yet in a release.
 
+- **A field can have any name.** `type: text`, `event.type` and `events where type == "paid"` work, also for `list`, `for`, `in`, `check` and Quill's other words, so a program can read JSON whose names someone else chose. A value, a parameter or a function still can't have such a name. See [Fields with any name](json.md#fields-with-any-name).
+- **`try` in a function that calls itself passes the failure on.** Before, when the inner call failed, the function carried on with a value that wasn't there, so it could give a wrong answer without saying so. If your program has a function that calls itself with `try`, update it. See [Failures](failures.md).
+- The [playground](https://ngwangshalom.github.io/Quill/play/) has 17 more examples, from choices and JSON to a small bank, a loan, a calculator and a Sudoku solver.
+- One of Quill's own words as a parameter, like `fn show(type: text)`, now gets a problem that says so.
+- The Sublime Text colors load again. A line in the file was out of place.
+
 ## v0.8.2 (24 December 2026)
 
 This release corrects wrong answers. If your program uses `split`, or calculates with long decimals, update it: some results change, because they were wrong before. A `split` into more than 1,000,000 parts now stops with a problem.

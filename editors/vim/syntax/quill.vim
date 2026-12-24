@@ -46,8 +46,12 @@ syn match quillExample "---\s\+example:"
 syn region quillString start='"' skip='\\.' end='"' contains=quillEscape,quillInterpolation
 syn region quillString start='"""' end='"""' contains=quillEscape,quillInterpolation
 syn match quillEscape "\\." contained
-syn region quillInterpolation start="{" end="}" contained contains=quillSay,quillWhen,quillBind,quillCheck,quillLogic,quillLoop,quillList,quillRecord,quillOf,quillAt,quillAsk,quillText,quillFn,quillMaybe,quillFail,quillContract,quillRule,quillMoney,quillChance,quillClock,quillModule,quillPermit,quillAskModel,quillTruth,quillNumber,quillOperator
+syn region quillInterpolation start="{" end="}" contained contains=quillField,quillSay,quillWhen,quillBind,quillCheck,quillLogic,quillLoop,quillList,quillRecord,quillOf,quillAt,quillAsk,quillText,quillFn,quillMaybe,quillFail,quillContract,quillRule,quillMoney,quillChance,quillClock,quillModule,quillPermit,quillAskModel,quillTruth,quillNumber,quillOperator
 syn match quillNumber "\<\d\+\(\.\d\+\)\?"
+" A field may have any name: event.type, type: text, type = "paid". A keyword wins over a
+" match that starts at the same place, so these start one character earlier.
+syn match quillField "[A-Za-z0-9_)]\@1<=\.\h\w*"
+syn match quillField "[ \t]\h\w*\ze[ \t]*\(:\|==\@!\)"
 syn match quillOperator "->\|==\|!=\|<=\|>=\|[=+\-*/%<>]"
 
 if &background == "light"
@@ -146,5 +150,6 @@ hi def link quillEscape QuillEscape
 hi def link quillInterpolation QuillOperator
 hi def link quillComment QuillComment
 hi def link quillOperator QuillOperator
+hi def link quillField QuillName
 
 let b:current_syntax = "quill"

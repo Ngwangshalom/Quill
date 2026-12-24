@@ -82,11 +82,13 @@ A name can't start with a digit: `2x` is a mistake.
 
 ### 3.2 Reserved words
 
-These words have a meaning in Quill and can't be used as names:
+These words have a meaning in Quill and can't name a value, a parameter, a function, a type, a choice or a failure:
 
 ```
 say  check  var  set  when  else  for  in  list  record  of  at  get  sum  with  fn  return  maybe  found  missing  fails  fail  on  try  require  ensure  where  type  round  split  convert  today  now  bring  permit  allow  as  ask  route  respond  true  false  and  or  not
 ```
+
+A **field** may have the name of a reserved word: `type: text` in a type, `type = "paid"` in a record, `event.type`, `set event.type = "paid"`, `get type of events`, `sum fee of events by type`, `events sorted by type`. After `where`, a reserved word where a value has to start is the field of that name: `events where type == "paid"`. `today`, `now`, `true`, `false`, `missing` and `not` keep their meaning there, and a word that starts a value (`list`, `record`, `get`, `sum`, `found`, `try`, `round`, `split`, `convert`, `ask`) is the field only when a comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) follows it. In `sorted by highest` and `sorted by lowest`, a following `where`, `with`, `at`, `and`, `or`, `in` or `as` isn't the field.
 
 ## 4. Kinds of values
 
@@ -1242,12 +1244,12 @@ program     = { statement | NEWLINE } ;
 statement   = say | create | change | check | when | match | for | function | type | bring | permit | allow | seed | route | return | call | fail | transaction ;
 transaction = "transaction" value NEWLINE INDENT { fn_body NEWLINE } DEDENT [ "on" "DatabaseFailed" "->" statement NEWLINE ] ;
 seed        = "seed" value ;
-type        = "type" NAME ( NEWLINE INDENT parameter NEWLINE { parameter NEWLINE } DEDENT
+type        = "type" NAME ( NEWLINE INDENT field_kind NEWLINE { field_kind NEWLINE } DEDENT
                           | "is" "one" "of" NAME { "," NAME } ) ;
 say         = "say" value ;
 create      = [ "var" ] NAME "=" value ;
-change      = "set" NAME { "." NAME | "at" sum } "=" value
-            | "add" value "to" NAME { "." NAME | "at" sum } ;
+change      = "set" NAME { "." FIELD | "at" sum } "=" value
+            | "add" value "to" NAME { "." FIELD | "at" sum } ;
 check       = ( "check" | "--- example:" ) ( sum COMPARE sum | call "fails" NAME [ sum ] ) ;
 when        = "when" NEWLINE INDENT case { case } DEDENT ;
 case        = ( value | "else" ) "->" ( case_body NEWLINE | block ) ;
@@ -1264,6 +1266,7 @@ for_body    = fn_body ;   (values created here last for one pass)
 function    = "fn" NAME "(" [ parameter { "," parameter } ] ")" [ "->" kind ] NEWLINE INDENT { header } { fn_body } DEDENT ;
 header      = ( "fails" NAME { "," NAME } | "require" value | "ensure" value ) NEWLINE ;
 parameter   = NAME ":" kind [ "where" bound ".." bound ] ;
+field_kind  = FIELD ":" kind [ "where" bound ".." bound ] ;
 bound       = [ "-" ] NUMBER [ CURRENCY ] ;
 kind        = "text" | "number" | "whole" "number" | "true/false" | "date" | "time" | CURRENCY | TYPE | "maybe" kind | "list" "of" kind ;
 match       = "when" value NEWLINE INDENT catch { catch } DEDENT ;
@@ -1275,14 +1278,14 @@ return      = "return" [ value ] ;
 call        = NAME "(" [ value { "," value } ] ")" ;
 
 value       = or [ "with" field { "," field } ] { shaping } ;
-shaping     = "where" or | "sorted" "by" [ "highest" | "lowest" ] NAME ;
+shaping     = "where" or | "sorted" "by" [ "highest" | "lowest" ] FIELD ;
 or          = and { "or" and } ;
 and         = not { "and" not } ;
 not         = "not" not | comparison ;
 comparison  = sum [ COMPARE sum | ( "contains" | "starts" "with" | "ends" "with" ) sum ] ;
 sum         = product { ( "+" | "-" ) product } ;
 product     = negative { ( "*" | "/" | "%" ) negative | "%" "of" negative } ;
-negative    = "-" negative | atom { "." NAME | "at" sum | UNIT | "in" atom } ;
+negative    = "-" negative | atom { "." FIELD | "at" sum | UNIT | "in" atom } ;
 atom        = TEXT | NUMBER | "true" | "false" | NAME | call | "(" value ")" | list | record | typed | ask | total | count | first | average | text_tool | chance_tool | clock | when_value | money ;
 money       = "round" [ "up" | "down" | "half" "up" ] sum [ "to" ( "cents" | negative "places" ) ]
             | "split" sum ( "into" | "by" ) sum
@@ -1295,18 +1298,18 @@ chance_tool = "random" sum ".." sum
             | "pick" "from" sum
             | "hash" sum ;
 typed       = TYPE ( field { "," field } | NEWLINE INDENT field { field } DEDENT ) ;
-ask         = "get" NAME { "," NAME } "of" negative { shaping } | "get" NAME "with" NAME "in" negative ;
-total       = "sum" NAME "of" negative { shaping } [ "by" NAME ] ;
-count       = "count" "of" negative { shaping } [ "by" NAME ] ;
+ask         = "get" FIELD { "," FIELD } "of" negative { shaping } | "get" FIELD "with" FIELD "in" negative ;
+total       = "sum" FIELD "of" negative { shaping } [ "by" FIELD ] ;
+count       = "count" "of" negative { shaping } [ "by" FIELD ] ;
 first       = "first" "of" negative { shaping } ;
-average     = "average" NAME "of" negative { shaping } [ "by" NAME ] ;
+average     = "average" FIELD "of" negative { shaping } [ "by" FIELD ] ;
 text_tool   = ( "trim" | "uppercase" | "lowercase" ) negative
             | "length" "of" negative
             | "join" negative "with" negative
             | "replace" negative "with" negative "in" negative ;
 list        = "list" ( "of" ( "text" | "number" | "true/false" ) | sum { "," sum } ) ;
 record      = "record" ( NEWLINE INDENT field { field } DEDENT | field { "," field } ) ;
-field       = NAME "=" value ;
+field       = FIELD "=" value ;
 
 COMPARE     = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
 UNIT        = "second" | "seconds" | "minute" | "minutes" | "hour" | "hours" | "day" | "days"
@@ -1315,4 +1318,5 @@ TEXT        = '"' { character | escape | "{" value "}" } '"'
             | '"""' { character | escape | "{" value "}" } '"""' ;
 NUMBER      = digit { digit } [ "." digit { digit } ] ;
 NAME        = ( letter | "_" ) { letter | digit | "_" } ;   (not a reserved word)
+FIELD       = NAME | any reserved word (§3.2) ;
 ```

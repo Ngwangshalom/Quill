@@ -117,6 +117,9 @@
 (defvar quill-font-lock
   '(("--.*" . 'quill-comment)
     ("---[ \t]+example:" . 'quill-check)
+    ;; A field may have any name: event.type, type: text, type = "paid".
+    ("[[:alnum:]_)]\\.\\([[:alpha:]_][[:alnum:]_]*\\)" 1 'default)
+    ("\\b\\([[:alpha:]_][[:alnum:]_]*\\)[ \t]*\\(?::\\|=\\(?:[^=]\\|$\\)\\)" 1 'default)
     ("\\b\\(say\\)\\b" . 'quill-say)
     ("\\b\\(when\\|else\\)\\b" . 'quill-when)
     ("\\b\\(var\\|set\\)\\b" . 'quill-bind)

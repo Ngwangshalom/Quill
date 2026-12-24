@@ -312,6 +312,7 @@ pub fn compile(program: &Program) -> Result<Chunk, Diagnostic> {
         slots: HashMap::new(),
         slot_count: 0,
         functions: HashMap::new(),
+        failures: HashMap::new(),
         fn_returns: None,
         whole_result: None,
         fn_name: String::new(),
@@ -353,6 +354,9 @@ struct Compiler {
     slot_count: usize,
     /// Function name to its index in `chunk.functions`.
     functions: HashMap<String, usize>,
+    /// The failures each function can leave with, known before its body is compiled, so
+    /// a function that calls itself with `try` passes them on.
+    failures: HashMap<String, Vec<String>>,
     /// `Some` while compiling a function: whether that function gives a value back.
     fn_returns: Option<bool>,
     /// The kind a function gives back, when its numbers have to be whole.
@@ -1083,6 +1087,8 @@ impl Compiler {
         let (name, returns, span) = (name.as_str(), result.is_some(), *span);
         let index = self.chunk.functions.len();
         self.functions.insert(name.to_string(), index);
+        let fails: Vec<String> = fails.iter().map(|(name, _)| name.clone()).collect();
+        self.failures.insert(name.to_string(), fails.clone());
         let saved_code = std::mem::take(&mut self.code);
         let saved_spans = std::mem::take(&mut self.spans);
         let saved_made = std::mem::take(&mut self.made);
@@ -1163,7 +1169,7 @@ impl Compiler {
             name: name.to_string(),
             arity: params.len(),
             returns,
-            fails: fails.iter().map(|(name, _)| name.clone()).collect(),
+            fails,
             slot_count: self.slot_count,
             code: std::mem::take(&mut self.code),
             spans: std::mem::take(&mut self.spans),
@@ -1912,13 +1918,8 @@ impl Compiler {
 
     /// The failures a call of `name` can leave with.
     fn fails_of(&self, name: &str) -> Vec<String> {
-        match self.functions.get(name) {
-            Some(&index) => self
-                .chunk
-                .functions
-                .get(index)
-                .map(|function| function.fails.clone())
-                .unwrap_or_default(),
+        match self.failures.get(name) {
+            Some(fails) => fails.clone(),
             None if crate::parser::kind_read_as(name).is_some() => vec!["Invalid".to_string()],
             None if crate::parser::kind_asked(name).is_some() => {
                 vec!["ModelFailed".to_string(), "Invalid".to_string()]

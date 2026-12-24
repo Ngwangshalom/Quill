@@ -176,6 +176,45 @@ mod tests {
             .contains("100,000 characters"));
     }
 
+    /// The programs in the gallery of `playground/index.html`, each with its id.
+    fn gallery() -> Vec<(String, String)> {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/playground/index.html");
+        // Windows may check the page out with its own line ends.
+        let page = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+        let start = page.find("const EXAMPLES = [").unwrap();
+        let end = start + page[start..].find("\n    ];").unwrap();
+        page[start..end]
+            .split("\n        id: \"")
+            .skip(1)
+            .map(|entry| {
+                let id = entry.split('"').next().unwrap().to_string();
+                let code = entry.split_once("\n        code: ").unwrap().1;
+                let code = if let Some(raw) = code.strip_prefix("String.raw`") {
+                    raw.split('`').next().unwrap().to_string()
+                } else {
+                    // A short program between single quotes. Between double quotes, it is JSON.
+                    let line = code.lines().next().unwrap();
+                    let inside = line.trim_matches('\'').replace('"', "\\\"");
+                    serde_json::from_str(&format!("\"{inside}\"")).unwrap()
+                };
+                (id, code)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_example_in_the_gallery_runs() {
+        let gallery = gallery();
+        assert!(gallery.len() >= 31, "only {} were found", gallery.len());
+        for (id, code) in gallery {
+            let value = parsed(&code);
+            let problems = value["problems"].as_str().unwrap();
+            // One example breaks on purpose, to show what a problem looks like.
+            assert_eq!(id == "problem", !problems.is_empty(), "{id}:\n{problems}");
+            assert_eq!(id == "problem", value["output"] == "", "{id} says nothing");
+        }
+    }
+
     #[test]
     fn the_step_limit_is_two_million() {
         assert_eq!(MAX_STEPS, 2_000_000);

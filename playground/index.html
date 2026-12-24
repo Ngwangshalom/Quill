@@ -738,6 +738,43 @@
         code: 'type Booking\n  venue: text\n  guests: number where 1..500\n  fee: USD\n\nhall = Booking venue = "Town Hall", guests = 120, fee = 500 USD\ngarden = Booking venue = "Garden", guests = 40, fee = 200 USD\nbookings = list hall, garden\n\nsay get venue of bookings where guests > 100\nsay sum fee of bookings\n'
       },
       {
+        id: "choices", group: "Building blocks", title: "Choices", word: "one of", kind: "rule",
+        blurb: "A value that can only be one of a few names. Quill makes you handle every one.",
+        tip: "Add a fourth choice, shipped, and see Quill ask what to do with it.",
+        code: String.raw`type Status is one of pending, paid, refunded
+
+fn next_step(status: Status) -> text
+  when status
+    pending -> return "send a reminder"
+    paid -> return "pack the box"
+    refunded -> return "close the order"
+
+for status in list Status.pending, Status.paid, Status.refunded
+  say "{status}: {next_step(status)}"
+`
+      },
+      {
+        id: "growing", group: "Building blocks", title: "A guest list that grows", word: "add", kind: "list",
+        blurb: "Add records to a list, change one of them, and ask who has arrived.",
+        tip: "Add yourself with 7 seats, then with 3.",
+        code: String.raw`type Guest
+  name: text
+  seats: whole number where 1..6
+  arrived: true/false
+
+var guests = list (Guest name = "Amina", seats = 2, arrived = false)
+add (Guest name = "Omar", seats = 4, arrived = false) to guests
+add (Guest name = "Sola", seats = 1, arrived = false) to guests
+
+-- Omar is at the door.
+set guests at 2 = guests at 2 with arrived = true
+
+say "{count of guests} bookings, {sum seats of guests} seats"
+say "Here now: {get name of guests where arrived}"
+say "Still to come: {get name of guests where not arrived}"
+`
+      },
+      {
         id: "maybe", group: "Correctness", title: "Maybe", word: "maybe", kind: "maybe",
         blurb: "A value that might not be there. Quill makes you handle both cases.",
         tip: "Give milk a price too.",
@@ -754,6 +791,32 @@
         blurb: "Promises a function checks every time: what it needs, and what it gives back.",
         tip: "Withdraw 300 USD instead.",
         code: 'fn withdraw(balance: USD, amount: USD) -> USD\n  require amount > 0 USD\n  ensure result >= 0 USD\n  fails InsufficientFunds\n  when\n    amount > balance -> fail InsufficientFunds\n  return balance - amount\n\nleft = withdraw(100 USD, 30 USD)\n  on InsufficientFunds -> say "Not enough money"\nsay left\n'
+      },
+      {
+        id: "checks", group: "Correctness", title: "Tests in the code", word: "example", kind: "check",
+        blurb: "Examples above a function and checks below it are tests that run with the program.",
+        tip: "Change 150 USD in the first example to 140 USD.",
+        code: String.raw`--- The price after a discount, never below zero.
+--- example: discounted(200 USD, 25) == 150 USD
+--- example: discounted(9.99 USD, 10) == 8.99 USD
+fn discounted(price: USD, percent: number where 0..100) -> USD
+  ensure result <= price
+  return round price - percent% of price to cents
+
+fn reserve(left: whole number, wanted: whole number) -> number
+  fails SoldOut
+  when
+    wanted > left -> fail SoldOut "only {left} left"
+  return left - wanted
+
+check discounted(100 USD, 0) == 100 USD
+check discounted(100 USD, 100) == 0 USD
+check reserve(1, 2) fails SoldOut "only 1 left"
+
+left = reserve(5, 2)
+  on SoldOut why -> say why
+say "Every check passed, and {left} are left."
+`
       },
       {
         id: "problem", group: "Correctness", title: "Reading a problem", word: "check", kind: "check",
@@ -778,6 +841,746 @@
         blurb: "Times with a time zone, and sums like 2 hours earlier or 1 month later.",
         tip: "Move the show to another day.",
         code: 'show = time "2026-12-05 20:00" in "Asia/Dubai"\nsay show.weekday\nsay "Doors open at {show.hour}:00 on {show.weekday}."\nsay show - 2 hours\nsay date "2026-01-31" + 1 month\n'
+      },
+      {
+        id: "report", group: "Working with data", title: "A sales report", word: "sum by", kind: "list",
+        blurb: "Totals for each city, how often each item sold, and the best sale, with no counters.",
+        tip: "Add a sale of 900 AED in Dubai and see the order change.",
+        code: String.raw`type Sale
+  city: text
+  item: text
+  amount: AED
+
+var sales = list (Sale city = "Dubai", item = "Lamp", amount = 240 AED)
+add (Sale city = "Sharjah", item = "Rug", amount = 910 AED) to sales
+add (Sale city = "Dubai", item = "Chair", amount = 455.50 AED) to sales
+add (Sale city = "Ajman", item = "Lamp", amount = 240 AED) to sales
+add (Sale city = "Sharjah", item = "Chair", amount = 455.50 AED) to sales
+
+say "Sales by city, best first"
+totals = sum amount of sales by city
+for row in totals sorted by highest amount
+  say "  {row.city}: {row.amount}"
+
+say "How often each item sold"
+for row in count of sales by item
+  say "  {row.item}: {row.count}"
+
+say "Average sale: {average amount of sales}"
+
+when first of sales sorted by highest amount
+  found best -> say "Biggest sale: {best.item} in {best.city}, {best.amount}"
+  missing -> say "No sales yet."
+`
+      },
+      {
+        id: "json", group: "Working with data", title: "Reading JSON", word: "as", kind: "rule",
+        blurb: "Read JSON as a type. What doesn't fit is refused, with the reason.",
+        tip: "Take the total out of the first order.",
+        code: String.raw`type Order
+  id: whole number
+  type: text
+  total: USD where 0 USD..10000 USD
+  note: maybe text
+
+fn describe(body: text) -> text
+  order = body as Order
+    on Invalid why -> return "Refused: {why}"
+  note = when order.note
+    found words -> words
+    missing -> "no note"
+  return "Order {order.id} ({order.type}) for {order.total}, {note}"
+
+say describe("""\{"id": 1, "type": "gift", "total": 49.90, "note": "Wrap it"\}""")
+say describe("""\{"id": 2, "type": "pickup", "total": "120.00"\}""")
+say describe("""\{"id": 3, "type": "gift", "total": 99999\}""")
+say describe("""\{"id": "four"\}""")
+
+say json(record id = 5, type = "gift", total = 12.50 USD)
+`
+      },
+      {
+        id: "reading", group: "Working with data", title: "A file with mistakes in it", word: "split", kind: "text",
+        blurb: "Read lines of text as records. A bad line is skipped and explained, and the rest still counts.",
+        tip: "Give Kofi a rate of 30.",
+        code: String.raw`type Row
+  name: text
+  hours: number where 0..80
+  rate: USD
+
+--- One line of a file, like "Amina, 38, 25.00", read as a Row.
+fn read_row(line: text) -> Row
+  fails BadRow
+  parts = split line by ", "
+  when
+    count of parts != 3 -> fail BadRow "it has {count of parts} parts, not 3"
+  hours = (parts at 2) as number
+    on Invalid -> fail BadRow "{parts at 2} isn't a number of hours"
+  rate = (parts at 3) as USD
+    on Invalid -> fail BadRow "{parts at 3} isn't an hourly rate"
+  return Row name = parts at 1, hours = hours, rate = rate
+
+fn show(line: text)
+  row = read_row(line)
+    on BadRow why -> say "Skipped [{line}]: {why}"
+  say "{row.name} earned {row.hours * row.rate}"
+
+file = "Amina, 38, 25.00\nOmar, forty, 30\nSola, 12.5, 41.20\nKofi, 20"
+
+for line in split file by "\n"
+  show(line)
+`
+      },
+      {
+        id: "events", group: "Working with data", title: "Payment messages", word: "type", kind: "rule",
+        blurb: "Messages from a payment service: one comes twice and one is broken. Each payment counts once.",
+        tip: "Change the amount of e4 from -5 to 5.",
+        code: String.raw`type Event
+  id: text
+  type: text
+  amount: USD where 0 USD..50000 USD
+
+type Outcome
+  note: text
+  event: maybe Event
+
+-- What a payment service might send. e1 comes twice, and e4 is broken.
+var inbox = list """\{"id": "e1", "type": "paid", "amount": "120.00"\}"""
+add """\{"id": "e2", "type": "paid", "amount": "75.50"\}""" to inbox
+add """\{"id": "e1", "type": "paid", "amount": "120.00"\}""" to inbox
+add """\{"id": "e3", "type": "refunded", "amount": "20.00"\}""" to inbox
+add """\{"id": "e4", "type": "paid", "amount": -5\}""" to inbox
+
+--- Reads one message. An event that was handled before isn't handled again.
+fn accept(handled: list of Event, message: text) -> Outcome
+  event = message as Event
+    on Invalid why -> return Outcome note = "refused, {why}", event = missing
+  when
+    get id of handled contains event.id -> return Outcome note = "{event.id} came before, skipped", event = missing
+    else -> return Outcome note = "{event.id} {event.type} {event.amount}", event = found event
+
+var handled = list of Event
+for message in inbox
+  outcome = accept(handled, message)
+  say outcome.note
+  when outcome.event
+    found event -> add event to handled
+    missing -> say "  (nothing changed)"
+
+say ""
+for row in sum amount of handled by type
+  say "{row.type}: {row.amount}"
+
+paid = sum amount of handled where type == "paid"
+refunded = sum amount of handled where type == "refunded"
+say "Kept: {paid - refunded}"
+`
+      },
+      {
+        id: "payroll", group: "Whole programs", title: "Payroll with tax bands", word: "rate", kind: "money",
+        blurb: "Each tax rate applies only to its own part of the salary, and the checks prove it.",
+        tip: "Add a band of 45 over 80000 USD.",
+        code: String.raw`type Band
+  over: USD
+  rate: number where 0..100
+
+type Person
+  name: text
+  salary: USD where 0 USD..10000000 USD
+
+var bands = list (Band over = 0 USD, rate = 0)
+add (Band over = 12000 USD, rate = 20) to bands
+add (Band over = 50000 USD, rate = 40) to bands
+
+--- Each rate applies only to the part of the salary above its band's line.
+fn tax_on(salary: USD, bands: list of Band) -> USD
+  ensure result >= 0 USD and result <= salary
+  var tax = 0 USD
+  var above = salary
+  for band in bands sorted by highest over
+    when
+      above > band.over ->
+        set tax = tax + band.rate% of (above - band.over)
+        set above = band.over
+  return round tax to cents
+
+check tax_on(12000 USD, bands) == 0 USD
+check tax_on(60000 USD, bands) == 11600 USD
+
+var staff = list (Person name = "Amina", salary = 84500 USD)
+add (Person name = "Omar", salary = 41250.75 USD) to staff
+add (Person name = "Sola", salary = 9800 USD) to staff
+
+var bill = 0 USD
+for person in staff
+  tax = tax_on(person.salary, bands)
+  set bill = bill + tax
+  months = split person.salary - tax into 12
+  say "{person.name}: tax {tax}, takes home {months at 1} a month"
+
+say "Tax in all: {bill}"
+`
+      },
+      {
+        id: "loan", group: "Whole programs", title: "A loan, month by month", word: "plan", kind: "clock",
+        blurb: "Interest on what is still owed, due dates that know how long a month is, and nothing left at the end.",
+        tip: "Pay the loan back in 12 months.",
+        code: String.raw`type Payment
+  number: whole number
+  due: date
+  interest: USD
+  principal: USD
+  left: USD
+
+--- A loan paid back in equal parts, with interest on what is still owed.
+fn schedule(amount: USD, yearly: number, months: whole number, start: date) -> list of Payment
+  require amount > 0 USD and months > 0
+  parts = split amount into months
+  var left = amount
+  var plan = list of Payment
+  for n in 1..months
+    interest = round yearly% of left / 12 to cents
+    set left = left - parts at n
+    add (Payment number = n, due = start + n months, interest = interest, principal = parts at n, left = left) to plan
+  return plan
+
+plan = schedule(10000 USD, 6, 7, date "2026-08-31")
+
+for row in plan
+  say "{row.number}. {row.due}  pay {row.principal + row.interest}  (interest {row.interest}, left {row.left})"
+
+say "Interest in all: {sum interest of plan}"
+
+-- To the cent: the parts add up to the loan, and nothing is left.
+check sum principal of plan == 10000 USD
+check (plan at count of plan).left == 0 USD
+`
+      },
+      {
+        id: "settle", group: "Whole programs", title: "Who owes whom?", word: "settle", kind: "money",
+        blurb: "Friends paid different bills on a trip. Work out the fewest payments that make it even, to the cent.",
+        tip: "Add Kofi to the friends.",
+        code: String.raw`type Bill
+  payer: text
+  amount: USD
+
+type Person
+  name: text
+  balance: USD
+
+friends = list "Amina", "Omar", "Sola"
+var bills = list (Bill payer = "Amina", amount = 240 USD)
+add (Bill payer = "Omar", amount = 45.50 USD) to bills
+add (Bill payer = "Amina", amount = 18.20 USD) to bills
+
+total = sum amount of bills
+shares = split total into count of friends
+say "The trip cost {total}. Each pays about {shares at count of shares}."
+
+-- What each paid, less their share. Above zero means the others owe them.
+var people = list of Person
+for i in 1..count of friends
+  name = friends at i
+  var paid = 0 USD
+  for bill in bills
+    when
+      bill.payer == name -> set paid = paid + bill.amount
+  add (Person name = name, balance = paid - shares at i) to people
+
+check sum balance of people == 0 USD
+
+-- The one who owes most pays the one who is owed most, until everyone is even.
+for step in 1..count of friends - 1
+  inorder = people sorted by balance
+  debtor = inorder at 1
+  creditor = inorder at count of inorder
+  owes = 0 USD - debtor.balance
+  amount = when
+    owes < creditor.balance -> owes
+    else -> creditor.balance
+  when
+    amount > 0 USD ->
+      say "{debtor.name} pays {creditor.name} {amount}"
+      for i in 1..count of people
+        person = people at i
+        when
+          person.name == debtor.name -> set people at i = person with balance = person.balance + amount
+          person.name == creditor.name -> set people at i = person with balance = person.balance - amount
+
+for person in people
+  check person.balance == 0 USD
+say "Everyone is even."
+`
+      },
+      {
+        id: "checkout", group: "Whole programs", title: "A shop's checkout", word: "try", kind: "failure",
+        blurb: "Stock, a discount code and delivery. Every way it can go wrong has a name and an answer.",
+        tip: "Order 2 mugs instead of 3, then try your own code.",
+        code: String.raw`type Product
+  name: text
+  price: USD
+  stock: whole number where 0..1000
+
+type Line
+  item: text
+  quantity: whole number where 1..100
+
+type Receipt
+  goods: USD
+  discount: USD
+  delivery: USD
+  total: USD
+
+fn cost(shelf: list of Product, line: Line) -> USD
+  fails NotSold, OutOfStock
+  when first of shelf where name == line.item
+    missing -> fail NotSold "we don't sell {line.item}"
+    found product ->
+      when
+        product.stock < line.quantity -> fail OutOfStock "{product.stock} {line.item} left, not {line.quantity}"
+      return product.price * line.quantity
+
+fn checkout(shelf: list of Product, basket: list of Line, code: maybe text) -> Receipt
+  require count of basket > 0
+  ensure result.total == result.goods - result.discount + result.delivery
+  fails NotSold, OutOfStock, BadCode
+  var goods = 0 USD
+  for line in basket
+    set goods = goods + try cost(shelf, line)
+  word = when code
+    found typed -> uppercase typed
+    missing -> "NONE"
+  percent = when
+    word == "WINTER10" -> 10
+    else -> 0
+  when
+    percent == 0 and word != "NONE" -> fail BadCode "{word} isn't a code we know"
+  discount = round percent% of goods to cents
+  delivery = when
+    goods - discount >= 100 USD -> 0 USD
+    else -> 7.50 USD
+  return Receipt goods = goods, discount = discount, delivery = delivery, total = goods - discount + delivery
+
+fn show(shelf: list of Product, basket: list of Line, code: maybe text)
+  receipt = checkout(shelf, basket, code)
+    on NotSold why -> say "Sorry, {why}."
+    on OutOfStock why -> say "Sorry, {why}."
+    on BadCode why -> say "Sorry, {why}."
+  say "Pay {receipt.total}: goods {receipt.goods}, discount {receipt.discount}, delivery {receipt.delivery}"
+
+var shelf = list (Product name = "mugs", price = 12.95 USD, stock = 40)
+add (Product name = "lamps", price = 89 USD, stock = 2) to shelf
+mugs = Line item = "mugs", quantity = 3
+lamps = Line item = "lamps", quantity = 1
+
+fair = list mugs, lamps
+greedy = list (lamps with quantity = 5)
+unknown = list (mugs with item = "sofas")
+
+show(shelf, fair, found "winter10")
+show(shelf, fair, missing)
+show(shelf, greedy, missing)
+show(shelf, unknown, missing)
+show(shelf, fair, found "SUMMER")
+`
+      },
+      {
+        id: "bank", group: "Whole programs", title: "A small bank", word: "ensure", kind: "contract",
+        blurb: "Move money between accounts. The function promises that no cent is made or lost.",
+        tip: "Delete the line that starts with set after at taker, and see the promise catch it.",
+        code: String.raw`type Account
+  owner: text
+  balance: USD where 0 USD..1000000 USD
+
+fn place_of(accounts: list of Account, name: text) -> number
+  fails NoAccount
+  for i in 1..count of accounts
+    account = accounts at i
+    when
+      account.owner == name -> return i
+  fail NoAccount "{name} has no account"
+
+--- Moves money, or changes nothing. The bank's total stays the same to the cent.
+fn move(accounts: list of Account, payer: text, payee: text, amount: USD) -> list of Account
+  require amount > 0 USD
+  ensure sum balance of result == sum balance of accounts
+  fails NoAccount, NotEnough
+  giver = try place_of(accounts, payer)
+  taker = try place_of(accounts, payee)
+  held = (accounts at giver).balance
+  when
+    held < amount -> fail NotEnough "{payer} has {held}, not {amount}"
+  var after = accounts
+  set after at giver = after at giver with balance = held - amount
+  set after at taker = after at taker with balance = (after at taker).balance + amount
+  return after
+
+--- Says why, and gives the accounts back as they were.
+fn refuse(accounts: list of Account, why: text) -> list of Account
+  say "Refused: {why}"
+  return accounts
+
+fn attempt(accounts: list of Account, payer: text, payee: text, amount: USD) -> list of Account
+  after = move(accounts, payer, payee, amount)
+    on NoAccount why -> return refuse(accounts, why)
+    on NotEnough why -> return refuse(accounts, why)
+  say "{payer} paid {payee} {amount}"
+  return after
+
+var accounts = list (Account owner = "Amina", balance = 500 USD)
+add (Account owner = "Omar", balance = 80 USD) to accounts
+add (Account owner = "Sola", balance = 0 USD) to accounts
+before = sum balance of accounts
+
+set accounts = attempt(accounts, "Amina", "Sola", 120.75 USD)
+set accounts = attempt(accounts, "Omar", "Amina", 200 USD)
+set accounts = attempt(accounts, "Omar", "Kofi", 10 USD)
+set accounts = attempt(accounts, "Sola", "Omar", 20.75 USD)
+
+say ""
+for account in accounts
+  say "{account.owner}: {account.balance}"
+
+check sum balance of accounts == before
+say "In all: {sum balance of accounts}, the same as before."
+`
+      },
+      {
+        id: "distance", group: "Hard ones", title: "Distances on the earth", word: "math", kind: "module",
+        blurb: "The haversine formula, with sines and square roots, sorts cities by how far they are.",
+        tip: "Add your own city.",
+        code: String.raw`bring math
+
+type City
+  name: text
+  latitude: number where -90..90
+  longitude: number where -180..180
+
+--- The distance over the earth's surface, with the haversine formula.
+fn distance_km(a: City, b: City) -> number
+  up = sin(radians(b.latitude - a.latitude) / 2)
+  across = sin(radians(b.longitude - a.longitude) / 2)
+  h = up * up + cos(radians(a.latitude)) * cos(radians(b.latitude)) * across * across
+  return round 2 * 6371 * asin(sqrt(h)) to 1 places
+
+dubai = City name = "Dubai", latitude = 25.2048, longitude = 55.2708
+var cities = list (City name = "Bamenda", latitude = 5.9631, longitude = 10.1591)
+add (City name = "Lagos", latitude = 6.5244, longitude = 3.3792) to cities
+add (City name = "London", latitude = 51.5072, longitude = -0.1276) to cities
+
+type Trip
+  name: text
+  km: number
+
+var trips = list of Trip
+for city in cities
+  add (Trip name = city.name, km = distance_km(dubai, city)) to trips
+
+say "From Dubai, nearest first"
+for trip in trips sorted by km
+  say "  {trip.name}: {trip.km} km"
+`
+      },
+      {
+        id: "life", group: "Hard ones", title: "The Game of Life", word: "cells", kind: "loop",
+        blurb: "Conway's famous world: from three small rules, a shape that walks.",
+        tip: "Change step % 4 to step % 2 to see the steps in between.",
+        code: String.raw`-- Conway's Game of Life: a cell lives on with 2 or 3 neighbours, and an empty
+-- one comes alive with exactly 3. The world wraps around at its edges.
+size = 10
+
+fn cell(world: list of true/false, size: number, row: number, column: number) -> true/false
+  r = (row + size) % size
+  c = (column + size) % size
+  return world at (r * size + c + 1)
+
+fn neighbours(world: list of true/false, size: number, row: number, column: number) -> number
+  var alive = 0
+  for r in row - 1..row + 1
+    for c in column - 1..column + 1
+      itself = r == row and c == column
+      when
+        cell(world, size, r, c) and not itself -> set alive = alive + 1
+  return alive
+
+fn next(world: list of true/false, size: number) -> list of true/false
+  var after = world
+  for row in 0..size - 1
+    for column in 0..size - 1
+      around = neighbours(world, size, row, column)
+      lives = around == 3 or around == 2 and cell(world, size, row, column)
+      set after at (row * size + column + 1) = lives
+  return after
+
+fn draw(world: list of true/false, size: number)
+  for row in 0..size - 1
+    var line = ""
+    for column in 0..size - 1
+      mark = when
+        cell(world, size, row, column) -> " ■"
+        else -> " ·"
+      set line = "{line}{mark}"
+    say line
+
+-- A glider: five cells that walk across the world.
+var world = list of true/false
+for i in 1..size * size
+  add list 2, 13, 21, 22, 23 contains i to world
+
+for step in 0..8
+  when
+    step % 4 == 0 ->
+      say "Step {step}"
+      draw(world, size)
+  set world = next(world, size)
+`
+      },
+      {
+        id: "calculator", group: "Hard ones", title: "A calculator", word: "read", kind: "fn",
+        blurb: "Reads a sum as text, brackets included, and works it out. A small language inside a language.",
+        tip: "Add a sum of your own to the last list.",
+        code: String.raw`-- A calculator that reads sums as text and knows that * goes before +.
+type Step
+  value: number
+  next: number
+
+--- Cuts "2*(3+4)" into the pieces 2 * ( 3 + 4 ) and marks the end.
+fn pieces_of(typed: text) -> list of text
+  var spaced = typed
+  for sign in list "+", "-", "*", "/", "(", ")"
+    set spaced = replace sign with " {sign} " in spaced
+  var pieces = list of text
+  for piece in split spaced by " "
+    when
+      piece != "" -> add piece to pieces
+  return pieces + list "end"
+
+--- Level 1 reads + and -, level 2 reads * and /, and level 3 one number or a bracket.
+fn read(pieces: list of text, start: number, level: number) -> Step
+  fails BadSum
+  first_piece = pieces at start
+  when
+    level == 3 and first_piece == "(" ->
+      inside = try read(pieces, start + 1, 1)
+      when
+        pieces at inside.next != ")" -> fail BadSum "a bracket isn't closed"
+      return inside with next = inside.next + 1
+    level == 3 ->
+      value = first_piece as number
+        on Invalid -> fail BadSum "a number is missing before {first_piece}"
+      return Step value = value, next = start + 1
+  signs = when
+    level == 1 -> list "+", "-"
+    else -> list "*", "/"
+  var left = try read(pieces, start, level + 1)
+  for turn in 1..count of pieces
+    sign = pieces at left.next
+    when
+      not (signs contains sign) -> return left
+    right = try read(pieces, left.next + 1, level + 1)
+    when
+      sign == "/" and right.value == 0 -> fail BadSum "nothing can be divided by zero"
+    value = when
+      sign == "+" -> left.value + right.value
+      sign == "-" -> left.value - right.value
+      sign == "*" -> left.value * right.value
+      else -> left.value / right.value
+    set left = right with value = value
+  return left
+
+--- example: work_out("(1 + 2") fails BadSum
+fn work_out(typed: text) -> number
+  fails BadSum
+  pieces = pieces_of(typed)
+  answer = try read(pieces, 1, 1)
+  when
+    answer.next < count of pieces -> fail BadSum "{pieces at answer.next} doesn't belong there"
+  return answer.value
+
+fn show(typed: text)
+  answer = work_out(typed)
+    on BadSum why -> say "{typed}  ->  {why}"
+  say "{typed}  =  {answer}"
+
+for typed in list "2 + 3 * 4", "(2 + 3) * 4", "0.1 + 0.2", "100 / 8 - 2.5 * (1 + 1)", "10 - 4 - 3", "(1 + 2", "7 / (3 - 3)", "2 + * 5", "4 4"
+  show(typed)
+`
+      },
+      {
+        id: "route", group: "Hard ones", title: "The shortest way", word: "path", kind: "logic",
+        blurb: "Dijkstra's method finds the best route through a town, and says when there is none.",
+        tip: "Add a road from Stadium to Lighthouse.",
+        code: String.raw`-- The shortest way between two places, found with Dijkstra's method.
+type Road
+  a: text
+  b: text
+  km: number where 1..5000
+
+type Stop
+  town: text
+  km: number
+  path: text
+
+--- Goes to the nearest town not yet visited, again and again, until it is the goal.
+fn shortest(roads: list of Road, start: text, goal: text) -> maybe Stop
+  var visited = list of text
+  var waiting = list (Stop town = start, km = 0, path = start)
+  for step in 1..2 * count of roads + 1
+    when first of waiting where not (visited contains town) sorted by km
+      missing -> return missing
+      found here ->
+        when
+          here.town == goal -> return found here
+        add here.town to visited
+        for road in roads where a == here.town or b == here.town
+          next = when
+            road.a == here.town -> road.b
+            else -> road.a
+          add (Stop town = next, km = here.km + road.km, path = "{here.path} > {next}") to waiting
+  return missing
+
+fn show(roads: list of Road, start: text, goal: text)
+  when shortest(roads, start, goal)
+    found trip -> say "{start} to {goal}: {trip.km} km, {trip.path}"
+    missing -> say "{start} to {goal}: no road goes there"
+
+var roads = list (Road a = "Harbour", b = "Market", km = 7)
+add (Road a = "Harbour", b = "Old Town", km = 9) to roads
+add (Road a = "Harbour", b = "Station", km = 14) to roads
+add (Road a = "Market", b = "Old Town", km = 10) to roads
+add (Road a = "Market", b = "Airport", km = 15) to roads
+add (Road a = "Old Town", b = "Station", km = 2) to roads
+add (Road a = "Old Town", b = "Airport", km = 11) to roads
+add (Road a = "Station", b = "Stadium", km = 9) to roads
+add (Road a = "Airport", b = "Stadium", km = 6) to roads
+add (Road a = "Island", b = "Lighthouse", km = 3) to roads
+
+show(roads, "Harbour", "Stadium")
+show(roads, "Market", "Station")
+show(roads, "Harbour", "Lighthouse")
+`
+      },
+      {
+        id: "queens", group: "Hard ones", title: "Eight queens", word: "found", kind: "maybe",
+        blurb: "Eight queens on a chess board and none can take another. The function calls itself and steps back when stuck.",
+        tip: "Try 6 queens instead of 8.",
+        code: String.raw`-- Eight queens on a chess board, none able to take another.
+-- If the third number is 5, the queen in row 3 stands in column 5.
+
+fn safe(queens: list of number, column: number) -> true/false
+  for row in 1..count of queens
+    there = queens at row
+    away = count of queens + 1 - row
+    when
+      there == column or there == column + away or there == column - away -> return false
+  return true
+
+--- Tries each column in the next row, and steps back when none leads to an answer.
+fn place(queens: list of number, size: number) -> maybe list of number
+  when
+    count of queens == size -> return found queens
+  for column in 1..size
+    when
+      safe(queens, column) ->
+        answer = place(queens + (list column), size)
+        when
+          answer != missing -> return answer
+  return missing
+
+fn draw(queens: list of number)
+  for queen in queens
+    var line = ""
+    for column in 1..count of queens
+      mark = when
+        column == queen -> " Q"
+        else -> " ·"
+      set line = "{line}{mark}"
+    say line
+
+for size in list 3, 8
+  when place(list of number, size)
+    missing -> say "{size} queens: there is no way to do it."
+    found queens ->
+      say "{size} queens: {queens}"
+      draw(queens)
+`
+      },
+      {
+        id: "sudoku", group: "Hard ones", title: "A Sudoku solver", word: "solve", kind: "maybe",
+        blurb: "Fills in the 51 empty squares by trying what fits.",
+        tip: "Put in a Sudoku of your own. 0 is an empty square.",
+        code: String.raw`-- Solves a Sudoku by trying the numbers that fit, and stepping back when stuck.
+-- The 81 squares are one list, row after row. 0 is an empty square.
+
+fn read_board(rows: list of text) -> list of number
+  fails Invalid
+  var board = list of number
+  for row in rows
+    for square in split row by " "
+      add try square as number to board
+  return board
+
+--- The numbers that can still go in an empty square.
+fn open_for(board: list of number, place: number) -> list of number
+  row = round down (place - 1) / 9
+  column = (place - 1) % 9
+  corner = (row - row % 3) * 9 + column - column % 3
+  var used = list of number
+  for i in 0..8
+    add board at (row * 9 + i + 1) to used
+    add board at (i * 9 + column + 1) to used
+    add board at (corner + i % 3 + 9 * (round down i / 3) + 1) to used
+  var free = list of number
+  for digit in 1..9
+    when
+      not (used contains digit) -> add digit to free
+  return free
+
+--- Fills the square with the fewest numbers to try, then calls itself for the rest.
+fn solve(board: list of number) -> maybe list of number
+  var square = 0
+  var tries = list 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+  for place in 1..81
+    when
+      board at place == 0 ->
+        free = open_for(board, place)
+        when
+          count of free < count of tries ->
+            set square = place
+            set tries = free
+  when
+    square == 0 -> return found board
+  for digit in tries
+    var attempt = board
+    set attempt at square = digit
+    answer = solve(attempt)
+    when
+      answer != missing -> return answer
+  return missing
+
+fn draw(board: list of number)
+  for row in 0..8
+    var line = ""
+    for column in 1..9
+      gap = when
+        column % 3 == 0 -> "  "
+        else -> " "
+      set line = "{line}{board at (row * 9 + column)}{gap}"
+    say line
+    when
+      row % 3 == 2 -> say ""
+
+top = list "5 3 0 0 7 0 0 0 0", "6 0 0 1 9 5 0 0 0", "0 9 8 0 0 0 0 6 0"
+middle = list "8 0 0 0 6 0 0 0 3", "4 0 0 8 0 3 0 0 1", "7 0 0 0 2 0 0 0 6"
+bottom = list "0 6 0 0 0 0 2 8 0", "0 0 0 4 1 9 0 0 5", "0 0 0 0 8 0 0 7 9"
+
+board = read_board(top + middle + bottom)
+  on Invalid why -> say "That isn't a board: {why}"
+
+when solve(board)
+  found answer -> draw(answer)
+  missing -> say "This Sudoku has no answer."
+`
       }
     ];
     const examples = Object.fromEntries(EXAMPLES.map((e) => [e.id, e.code]));

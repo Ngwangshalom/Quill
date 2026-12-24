@@ -15,6 +15,11 @@ contexts:
       push: triple
     - match: '"'
       push: string
+    # A field may have any name: event.type, type: text, type = "paid"
+    - match: '(?<=[\w)]\.)[A-Za-z_]\w*'
+      scope: variable.other.quill
+    - match: '\b[A-Za-z_]\w*(?=[ \t]*(?::|=(?!=)))'
+      scope: variable.other.quill
     - match: '\b(say)\b'
       scope: keyword.other.say.quill
     - match: '\b(when|else)\b'
@@ -60,7 +65,7 @@ contexts:
       scope: keyword.other.function.quill
     - match: '\b(maybe|found|missing)\b'
       scope: keyword.other.maybe.quill
-        - match: '\b(fails|fail|on|try|transaction)\b'
+    - match: '\b(fails|fail|on|try|transaction)\b'
       scope: keyword.other.failure.quill
     - match: '\b(ensure)\b'
       scope: keyword.other.contract.quill

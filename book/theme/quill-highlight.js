@@ -47,6 +47,9 @@
                 relevance: 0
             },
             word("number", /\b\d+(?:\.\d+)?/),
+            // A field may have any name: event.type, type: text, type = "paid".
+            word("name", /(?<=[\w)]\.)[A-Za-z_]\w*/),
+            word("name", /\b[A-Za-z_]\w*(?=[ \t]*(?::|=(?!=)))/),
             word("say", /\bsay\b/),
             word("when", /\b(?:when|else)\b/),
             word("bind", /\b(?:var|set)\b/),
