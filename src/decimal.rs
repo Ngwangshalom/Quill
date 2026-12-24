@@ -68,15 +68,11 @@ impl Decimal {
     }
 
     pub fn checked_add(self, other: Decimal) -> Result<Decimal, MathError> {
-        let (a, b, scale) = align(self, other)?;
-        let units = a.checked_add(b).ok_or(MathError::TooLarge)?;
-        Ok(Decimal { units, scale })
+        summed(self, other, i128::checked_add)
     }
 
     pub fn checked_sub(self, other: Decimal) -> Result<Decimal, MathError> {
-        let (a, b, scale) = align(self, other)?;
-        let units = a.checked_sub(b).ok_or(MathError::TooLarge)?;
-        Ok(Decimal { units, scale })
+        summed(self, other, i128::checked_sub)
     }
 
     /// Exact when the answer fits in 38 digits. When it doesn't, but has more than
@@ -98,18 +94,12 @@ impl Decimal {
             return Err(MathError::DivideByZero);
         }
         let (a, b) = (self.trimmed(), other.trimmed());
-        // a / b = (a.units / 10^a.scale) / (b.units / 10^b.scale)
-        //       = a.units * 10^(b.scale + digits) / (b.units * 10^a.scale) / 10^digits
+        // a / b = (a.units / b.units) * 10^(b.scale - a.scale)
         // Use as many result digits as fit, up to DIVISION_DIGITS.
         for digits in (0..=DIVISION_DIGITS).rev() {
-            let Some(numerator) = pow10(b.scale + digits).and_then(|p| a.units.checked_mul(p))
-            else {
+            let Some(units) = divide_to(a, b, digits) else {
                 continue;
             };
-            let Some(denominator) = pow10(a.scale).and_then(|p| b.units.checked_mul(p)) else {
-                return Err(MathError::TooLarge);
-            };
-            let units = divide_rounding(numerator, denominator);
             let result = Decimal {
                 units,
                 scale: digits,
@@ -270,18 +260,30 @@ impl Ord for Decimal {
         let (a, b) = (self.trimmed(), other.trimmed());
         match align(a, b) {
             Ok((a, b, _)) => a.cmp(&b),
-            // Only possible for numbers near the size limit: compare signs, then
-            // whole parts, which can't overflow.
+            // Only possible for numbers near the size limit: compare signs, then sizes.
             Err(_) => {
-                let whole_a = a.units / pow10(a.scale).unwrap_or(1);
-                let whole_b = b.units / pow10(b.scale).unwrap_or(1);
-                a.units
-                    .signum()
-                    .cmp(&b.units.signum())
-                    .then(whole_a.cmp(&whole_b))
+                let sign = a.units.signum();
+                let sizes = compare_sizes(a, b);
+                sign.cmp(&b.units.signum())
+                    .then(if sign < 0 { sizes.reverse() } else { sizes })
             }
         }
     }
+}
+
+/// Which of two numbers is larger without its sign, whatever number of digits they have.
+fn compare_sizes(a: Decimal, b: Decimal) -> Ordering {
+    // The digits after the point order like words: "5" comes after "49".
+    let parts = |d: Decimal| {
+        let digits = d.units.unsigned_abs().to_string();
+        let padded = format!("{digits:0>width$}", width = d.scale as usize + 1);
+        let (whole, fraction) = padded.split_at(padded.len() - d.scale as usize);
+        (
+            whole.parse::<u128>().unwrap_or(u128::MAX),
+            fraction.trim_end_matches('0').to_string(),
+        )
+    };
+    parts(a).cmp(&parts(b))
 }
 
 /// Shows the number with the digits it has: 0.30, 42, -1.5.
@@ -299,15 +301,80 @@ impl fmt::Display for Decimal {
     }
 }
 
-/// Both numbers as units with the same scale.
-fn align(a: Decimal, b: Decimal) -> Result<(i128, i128, u32), MathError> {
-    let scale = a.scale.max(b.scale);
-    let widen = |d: Decimal| {
-        pow10(scale - d.scale)
-            .and_then(|p| d.units.checked_mul(p))
-            .ok_or(MathError::TooLarge)
+/// The sum or the difference. It is worked out again without zeros at the end when they
+/// are what makes it too large.
+fn summed(
+    a: Decimal,
+    b: Decimal,
+    step: fn(i128, i128) -> Option<i128>,
+) -> Result<Decimal, MathError> {
+    let once = |a, b| {
+        let (a, b, scale) = align(a, b).ok()?;
+        step(a, b).map(|units| Decimal { units, scale })
     };
-    Ok((widen(a)?, widen(b)?, scale))
+    once(a, b)
+        .or_else(|| once(a.trimmed(), b.trimmed()))
+        .ok_or(MathError::TooLarge)
+}
+
+/// Both numbers as units with the same scale. Zeros at the end are dropped only when
+/// there is no room for them.
+fn align(a: Decimal, b: Decimal) -> Result<(i128, i128, u32), MathError> {
+    let widened = |a: Decimal, b: Decimal| {
+        let scale = a.scale.max(b.scale);
+        let widen = |d: Decimal| pow10(scale - d.scale).and_then(|p| d.units.checked_mul(p));
+        Some((widen(a)?, widen(b)?, scale))
+    };
+    widened(a, b)
+        .or_else(|| widened(a.trimmed(), b.trimmed()))
+        .ok_or(MathError::TooLarge)
+}
+
+/// `a / b` as a count of `10^-digits`, rounded half to even. `None` when it doesn't fit.
+fn divide_to(a: Decimal, b: Decimal, digits: u32) -> Option<i128> {
+    let numerator = pow10(b.scale + digits).and_then(|p| a.units.checked_mul(p));
+    let denominator = pow10(a.scale).and_then(|p| b.units.checked_mul(p));
+    if let (Some(numerator), Some(denominator)) = (numerator, denominator) {
+        return Some(divide_rounding(numerator, denominator));
+    }
+    // Long numbers don't fit side by side, so divide one digit at a time, as on paper.
+    let (top, bottom) = (a.units.unsigned_abs(), b.units.unsigned_abs());
+    let (mut units, mut rest) = (top / bottom, top % bottom);
+    let shift = i64::from(b.scale) + i64::from(digits) - i64::from(a.scale);
+    for _ in 0..shift {
+        // `rest * 10` may not fit, so add it ten times and count what goes over.
+        let (mut digit, mut sum) = (0, 0);
+        for _ in 0..10 {
+            sum += rest;
+            if sum >= bottom {
+                sum -= bottom;
+                digit += 1;
+            }
+        }
+        units = units.checked_mul(10)?.checked_add(digit)?;
+        rest = sum;
+    }
+    let up = if shift >= 0 {
+        match (rest * 2).cmp(&bottom) {
+            Ordering::Greater => true,
+            Ordering::Less => false,
+            Ordering::Equal => units % 2 == 1,
+        }
+    } else {
+        let (mut last, mut sticky) = (0, rest != 0);
+        for _ in shift..0 {
+            sticky |= last != 0;
+            last = units % 10;
+            units /= 10;
+        }
+        last > 5 || (last == 5 && (sticky || units % 2 == 1))
+    };
+    let units = i128::try_from(units.checked_add(u128::from(up))?).ok()?;
+    Some(if (a.units < 0) != (b.units < 0) {
+        -units
+    } else {
+        units
+    })
 }
 
 /// `left * right / 10^scale`, worked out in 256 bits and rounded half to even to the
@@ -409,6 +476,48 @@ mod tests {
             return Decimal::parse(positive).unwrap().checked_neg().unwrap();
         }
         Decimal::parse(written).unwrap()
+    }
+
+    #[test]
+    fn dividing_long_numbers_keeps_twenty_places() {
+        let divided = |a: &str, b: &str| d(a).checked_div(d(b)).unwrap().to_string();
+        // These kept only 7 digits, because the numbers didn't fit side by side.
+        assert_eq!(
+            divided("8.8889", "777.45412545634156757777777702"),
+            "0.01143334340760297612"
+        );
+        assert_eq!(
+            divided("-8.8889", "777.45412545634156757777777702"),
+            "-0.01143334340760297612"
+        );
+        assert_eq!(
+            divided(
+                "0.00000000000000000000000000000000000005",
+                "0.0000000000000000000000000000000000001"
+            ),
+            "0.50000000000000000000"
+        );
+        assert_eq!(divided("1", "170141183460469231731687303715884105727"), "0");
+    }
+
+    #[test]
+    fn zeros_at_the_end_never_stop_an_exact_sum() {
+        let sum = d("1.00000000000000000000")
+            .checked_add(d("12345678901234567890"))
+            .unwrap();
+        assert_eq!(sum.to_string(), "12345678901234567891");
+        let sum = d("7").checked_add(d("10.1430000000000000000000000000000000000"));
+        assert_eq!(sum.unwrap().to_string(), "17.143");
+    }
+
+    #[test]
+    fn long_numbers_that_differ_after_the_point_are_not_equal() {
+        let long = "1.70141183460469231731687303715884105727";
+        assert!(d("1.8") > d(long));
+        assert!(d(long) < d("1.8"));
+        assert!(d("-1.8") < d(&format!("-{long}")));
+        assert!(d("1.8") > d(&format!("-{long}")));
+        assert!(d("1.8") != d(long));
     }
 
     #[test]

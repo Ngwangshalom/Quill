@@ -1,0 +1,7 @@
+(version 1)
+; Generated programs may ask for anything, so they get no network and may write
+; only inside the folder of the run.
+(allow default)
+(deny network*)
+(deny file-write*)
+(allow file-write* (subpath (param "WORK")) (literal "/dev/null") (literal "/dev/dtracehelper") (regex #"^/dev/tty"))

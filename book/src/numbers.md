@@ -105,6 +105,8 @@ say 1 / 3
 0.33333333333333333333
 ```
 
+It keeps fewer only when the whole answer would otherwise need more than 38 digits, the most a number can hold.
+
 ### How big?
 
 A Quill number can hold up to 38 digits in total, before and after the point. That's more than enough for any amount of money. If a calculation grows bigger than that, Quill stops and tells you, rather than quietly giving a wrong answer.

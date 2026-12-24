@@ -118,7 +118,7 @@ say 100 * 1.05     -- 105.00
 
 - A number holds up to **38 digits** in total, before and after the point. A number written with more digits is a mistake, and a calculation whose result would need more stops the program with an error (§10.2).
 - **Adding and subtracting are always exact. Multiplying is exact** whenever the exact answer fits in 38 digits. When it doesn't, and it has more than 20 digits after the point, it keeps as many of those as fit, up to 20, and the last is rounded half to even, as in dividing. An answer whose whole part needs more than 38 digits stops the program.
-- **Dividing** keeps up to **20 digits** after the point. When the answer needs more, the last digit is rounded half to even: `1 / 3` is `0.33333333333333333333`, and `2 / 3` is `0.66666666666666666667`.
+- **Dividing** keeps up to **20 digits** after the point, and fewer only when the answer would otherwise need more than 38 digits in total. When the answer needs more, the last digit is rounded half to even: `1 / 3` is `0.33333333333333333333`, and `2 / 3` is `0.66666666666666666667`.
 - **The remainder** `a % b` has the sign of `a`: `7 % 3` is `1` and `-7 % 3` is `-1`. It works on decimals too: `7.5 % 2` is `1.5`.
 
 ### 4.2 How numbers are shown
@@ -738,7 +738,7 @@ convert VALUE "to" CURRENCY "at" VALUE
 ```
 
 - `round VALUE` rounds a number or money to a whole number. `to N places` keeps `N` digits after the point, with `N` a whole number from 0 to 20; the result has exactly `N` digits. `to cents` is for money and keeps the currency's smallest unit. Plain `round` goes to the nearest value, and exactly half goes to the even digit (`10.125` → `10.12`, `10.135` → `10.14`). `round up` goes to the next larger value, and `round down` to the next smaller one (`round up -2.1` is `-2`). `round half up` goes to the nearest value, and exactly half goes to the larger value, as JavaScript's `Math.round` does (`12.345` → `12.35`, `10.124` → `10.12`, `-2.5` → `-2`).
-- `split AMOUNT into COUNT` gives a list of `COUNT` amounts in whole cents that add up to `AMOUNT`. `COUNT` is a whole number, at least 1. Each part is `AMOUNT / COUNT` rounded down to cents, and the cents left over go one each to the first parts: `split 100 USD into 3` is `33.34 USD, 33.33 USD, 33.33 USD`.
+- `split AMOUNT into COUNT` gives a list of `COUNT` amounts in whole cents that add up to `AMOUNT`. `COUNT` is a whole number, from 1 to 1,000,000; otherwise the program stops. Each part is `AMOUNT / COUNT` rounded down to cents, and the cents left over go one each to the first parts: `split 100 USD into 3` is `33.34 USD, 33.33 USD, 33.33 USD`.
 - `split AMOUNT by SHARES` gives one amount for each number in the list `SHARES`, in proportion to it. Shares are zero or more, and at least one is above zero. Each part is rounded down to cents, and the cents left over go one each to the first parts.
 - `split` needs an amount with no part smaller than a cent; otherwise the program stops. Round it first.
 - When the value after `split` is text, `split TEXT by SEPARATOR` cuts it into a list of text instead (§5.2.1).
