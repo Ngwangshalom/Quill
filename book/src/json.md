@@ -90,6 +90,28 @@ say prices
 1.10, 2.25, 0.10
 ```
 
+## Fields with any name
+
+The other side chooses the names in its JSON, and sometimes picks one of Quill's own words, like `type`. That's fine. A field can have any name:
+
+```quill
+type Event
+  id: text
+  type: text
+
+event = "\{\"id\": \"evt_1\", \"type\": \"payment.paid\"\}" as Event
+  on Invalid -> Event id = "", type = "unknown"
+say event.type
+```
+
+```output
+payment.paid
+```
+
+A value, a parameter or a function still can't: `type = "paid"` on a line of its own is a mistake, because there `type` starts a new type. Call it `event_type`.
+
+The name has to match the JSON exactly. It has letters, digits and `_`, so a JSON name like `first-name` can't be a field.
+
 ## Writing JSON
 
 `json` turns any value into JSON text: a record becomes an object, a list an array, money an exact number, and `missing` becomes `null`:

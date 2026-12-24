@@ -7,6 +7,7 @@
     { "include": "#triple-string" },
     { "include": "#string" },
     { "include": "#number" },
+    { "include": "#field" },
     { "include": "#say" },
     { "include": "#when" },
     { "include": "#bind" },
@@ -92,6 +93,18 @@
     "number": {
       "match": "(?:(?<![\\w.])|(?<=\\.\\.))\\d+(?:\\.\\d+)?",
       "name": "constant.numeric.quill"
+    },
+    "field": {
+      "patterns": [
+        {
+          "match": "(?<=[\\w)]\\.)[A-Za-z_]\\w*",
+          "name": "variable.other.quill"
+        },
+        {
+          "match": "\\b[A-Za-z_]\\w*(?=[ \\t]*(?::|=(?!=)))",
+          "name": "variable.other.quill"
+        }
+      ]
     },
     "say": {
       "match": "\\b(say)\\b",

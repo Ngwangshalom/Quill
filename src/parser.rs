@@ -1577,6 +1577,7 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         tokens,
         pos: 0,
         in_function: false,
+        in_where: false,
         asking: false,
         in_route: false,
         no_zone: false,
@@ -1627,6 +1628,8 @@ struct Parser<'a> {
     pos: usize,
     /// `true` while reading the lines under a `fn`.
     in_function: bool,
+    /// Whether a condition after `where` is being read, where bare names are fields.
+    in_where: bool,
     /// `true` while reading the question after `ask`, so its `as` belongs to the `ask`.
     asking: bool,
     /// `true` while reading the lines under a `route`.
@@ -2106,7 +2109,7 @@ impl<'a> Parser<'a> {
                 TokenKind::Dot => {
                     let dot = self.advance().clone();
                     let field = self.peek().clone();
-                    let TokenKind::Identifier(name) = field.kind.clone() else {
+                    let Some(name) = field_name(&field.kind) else {
                         return Err(Diagnostic::new(
                             dot.span(),
                             format!(
@@ -3116,7 +3119,7 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::EndOfFile => break,
                 _ => {
-                    let field = self.parameter()?;
+                    let field = self.type_field()?;
                     if let Some(first) = fields.iter().find(|known| known.name == field.name) {
                         return Err(Diagnostic::new(
                             field.name_span,
@@ -3330,10 +3333,37 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// `venue: text` inside a type. A field is always written after a dot or before = or :,
+    /// so it may have the name of one of Quill's own words, like `type: text`.
+    fn type_field(&mut self) -> Result<Param, Diagnostic> {
+        let name_token = self.peek().clone();
+        let Some(name) = field_name(&name_token.kind) else {
+            return Err(Diagnostic::new(
+                name_token.span(),
+                format!(
+                    "A type's field starts with its name, but found {}.\n\
+                     Each field is a name, then :, then its kind.",
+                    describe(&name_token.kind)
+                ),
+            )
+            .suggest("venue: text"));
+        };
+        self.named_kind(name, name_token)
+    }
+
     /// `n: number` inside a function's parentheses.
     fn parameter(&mut self) -> Result<Param, Diagnostic> {
         let name_token = self.peek().clone();
         let TokenKind::Identifier(name) = name_token.kind.clone() else {
+            if let Some(word) = reserved_word(&name_token.kind) {
+                return Err(Diagnostic::new(
+                    name_token.span(),
+                    format!(
+                        "{word} is one of Quill's own words, so it can't name a parameter.\n\
+                         Give the parameter a name that says what it holds, like {word}_given."
+                    ),
+                ));
+            }
             return Err(Diagnostic::new(
                 name_token.span(),
                 "A parameter is a name, then :, then its kind.\n\
@@ -3341,6 +3371,11 @@ impl<'a> Parser<'a> {
             )
             .suggest("n: number"));
         };
+        self.named_kind(name, name_token)
+    }
+
+    /// The kind after a parameter's or a field's name, and its range.
+    fn named_kind(&mut self, name: String, name_token: Token) -> Result<Param, Diagnostic> {
         self.advance();
         if self.peek().kind != TokenKind::Colon {
             return Err(Diagnostic::new(
@@ -4146,9 +4181,7 @@ impl<'a> Parser<'a> {
     /// `booking with paid = true, fee = 0 USD`, after the record. Anything else is left
     /// as it is.
     fn changed_copy(&mut self, record: Expr) -> Result<Expr, Diagnostic> {
-        let changes = self.peek().kind == TokenKind::With
-            && matches!(self.peek_at(1).kind, TokenKind::Identifier(_))
-            && self.peek_at(2).kind == TokenKind::Equals;
+        let changes = self.peek().kind == TokenKind::With && self.field_after_comma();
         if !changes {
             return Ok(record);
         }
@@ -4156,7 +4189,7 @@ impl<'a> Parser<'a> {
         let mut fields = vec![self.record_field()?];
         while self.peek().kind == TokenKind::Comma {
             let comma = self.advance().clone();
-            if !matches!(self.peek().kind, TokenKind::Identifier(_)) {
+            if !self.field_ahead(0) {
                 return Err(Diagnostic::new(
                     comma.span(),
                     "This comma has no field after it.\n\
@@ -4188,7 +4221,8 @@ impl<'a> Parser<'a> {
                 return Ok(list);
             }
             let keyword = self.advance().clone();
-            if !starts_value(&self.peek().kind) {
+            let outside = std::mem::replace(&mut self.in_where, true);
+            if !self.operand_ahead() {
                 return Err(Diagnostic::new(
                     keyword.span(),
                     format!(
@@ -4198,7 +4232,9 @@ impl<'a> Parser<'a> {
                 )
                 .suggest(format!("{list} where score >= 50")));
             }
-            let condition = self.or()?;
+            let condition = self.or();
+            self.in_where = outside;
+            let condition = condition?;
             list = Expr {
                 span: cover(list.span, condition.span),
                 kind: ExprKind::Where {
@@ -4224,7 +4260,17 @@ impl<'a> Parser<'a> {
             .suggest(format!("{list} sorted by fee")));
         }
         self.advance();
-        let order_word = matches!(self.peek_at(1).kind, TokenKind::Identifier(_));
+        // In `sorted by highest where ...` highest is the field, and where goes on.
+        let order_word = match &self.peek_at(1).kind {
+            TokenKind::Where
+            | TokenKind::With
+            | TokenKind::At
+            | TokenKind::And
+            | TokenKind::Or
+            | TokenKind::In
+            | TokenKind::As => false,
+            kind => field_name(kind).is_some(),
+        };
         let highest = if order_word && is_word(self.peek(), "highest") {
             self.advance();
             true
@@ -4235,7 +4281,7 @@ impl<'a> Parser<'a> {
             false
         };
         let field_token = self.peek().clone();
-        let TokenKind::Identifier(field) = field_token.kind.clone() else {
+        let Some(field) = field_name(&field_token.kind) else {
             return Err(Diagnostic::new(
                 field_token.span(),
                 format!(
@@ -4470,7 +4516,7 @@ impl<'a> Parser<'a> {
         }
         let by = self.advance().clone();
         let field_token = self.peek().clone();
-        let TokenKind::Identifier(field) = field_token.kind.clone() else {
+        let Some(field) = field_name(&field_token.kind) else {
             return Err(Diagnostic::new(
                 by.span(),
                 format!(
@@ -4740,7 +4786,7 @@ impl<'a> Parser<'a> {
     fn average_expr(&mut self) -> Result<Expr, Diagnostic> {
         let keyword = self.advance().clone();
         let field_token = self.advance().clone();
-        let TokenKind::Identifier(field) = field_token.kind.clone() else {
+        let Some(field) = field_name(&field_token.kind) else {
             return Err(Diagnostic::new(
                 field_token.span(),
                 "average needs the name of the amount.\n\
@@ -5053,7 +5099,7 @@ impl<'a> Parser<'a> {
                 TokenKind::Dot => {
                     let dot = self.advance().clone();
                     let field = self.peek().clone();
-                    let TokenKind::Identifier(name) = field.kind.clone() else {
+                    let Some(name) = field_name(&field.kind) else {
                         return Err(Diagnostic::new(
                             dot.span(),
                             format!(
@@ -5106,6 +5152,13 @@ impl<'a> Parser<'a> {
         if let Some(tool) = self.text_tool_at() {
             return self.text_tool_expr(tool);
         }
+        if let Some(name) = self.bare_field() {
+            let span = self.advance().span();
+            return Ok(Expr {
+                kind: ExprKind::Name(name),
+                span,
+            });
+        }
         let token = self.peek();
         let kind = match &token.kind {
             TokenKind::Text(text) => ExprKind::Text(text.clone()),
@@ -5143,7 +5196,13 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Identifier(name)
                 if name == "average"
-                    && matches!(&self.peek_at(1).kind, TokenKind::Identifier(next) if next != "sorted") =>
+                    && match &self.peek_at(1).kind {
+                        TokenKind::Identifier(next) => next != "sorted",
+                        kind => {
+                            field_name(kind).is_some()
+                                && self.peek_at(2).kind == TokenKind::Of
+                        }
+                    } =>
             {
                 return self.average_expr();
             }
@@ -5251,7 +5310,7 @@ impl<'a> Parser<'a> {
         let keyword = self.advance().clone();
         let summing = keyword.kind == TokenKind::Sum;
         let field_token = self.peek().clone();
-        let TokenKind::Identifier(field) = field_token.kind.clone() else {
+        let Some(field) = field_name(&field_token.kind) else {
             let message = if summing {
                 "sum needs the name of the amount.\n\
                  sum fee of roster adds the fee of each record."
@@ -5283,7 +5342,7 @@ impl<'a> Parser<'a> {
                 .suggest(format!("sum {field} of roster")));
             }
             let next = self.peek().clone();
-            let TokenKind::Identifier(name) = next.kind.clone() else {
+            let Some(name) = field_name(&next.kind) else {
                 return Err(Diagnostic::new(
                     comma.span(),
                     format!(
@@ -5379,7 +5438,7 @@ impl<'a> Parser<'a> {
                 }
                 self.advance();
                 let nested_token = self.peek().clone();
-                let TokenKind::Identifier(nested) = nested_token.kind.clone() else {
+                let Some(nested) = field_name(&nested_token.kind) else {
                     return Err(Diagnostic::new(
                         nested_token.span(),
                         "with needs the name of the embedded data.\n\
@@ -5750,8 +5809,16 @@ impl<'a> Parser<'a> {
 
     /// Whether the comma ahead is followed by `NAME =`, the start of another field.
     fn field_after_comma(&self) -> bool {
-        matches!(self.peek_at(1).kind, TokenKind::Identifier(_))
-            && self.peek_at(2).kind == TokenKind::Equals
+        field_name(&self.peek_at(1).kind).is_some() && self.peek_at(2).kind == TokenKind::Equals
+    }
+
+    /// Whether a record's field starts `ahead` tokens from here: a name, or one of Quill's
+    /// own words with = after it.
+    fn field_ahead(&self, ahead: usize) -> bool {
+        match &self.peek_at(ahead).kind {
+            TokenKind::Identifier(_) => true,
+            kind => field_name(kind).is_some() && self.peek_at(ahead + 1).kind == TokenKind::Equals,
+        }
     }
 
     /// An indented record, or `record city = "Anytown", street = "123 Main St"`.
@@ -5763,8 +5830,7 @@ impl<'a> Parser<'a> {
     /// After a type's name: `Booking venue = "Town Hall"`, or `Booking` with the fields
     /// indented below.
     fn starts_typed_record(&self) -> bool {
-        let field_follows = matches!(self.peek_at(1).kind, TokenKind::Identifier(_))
-            && self.peek_at(2).kind == TokenKind::Equals;
+        let field_follows = self.field_after_comma();
         let block_follows =
             self.peek_at(1).kind == TokenKind::Newline && self.peek_at(2).kind == TokenKind::Indent;
         field_follows || block_follows
@@ -5791,7 +5857,7 @@ impl<'a> Parser<'a> {
         let mut fields = vec![self.record_field()?];
         while self.peek().kind == TokenKind::Comma {
             let comma = self.advance().clone();
-            if !matches!(self.peek().kind, TokenKind::Identifier(_)) {
+            if !self.field_ahead(0) {
                 return Err(Diagnostic::new(
                     comma.span(),
                     "This comma has no field after it.\n\
@@ -5831,7 +5897,7 @@ impl<'a> Parser<'a> {
                     break;
                 }
                 TokenKind::EndOfFile => break,
-                TokenKind::Identifier(_) => fields.push(self.record_field()?),
+                _ if self.field_ahead(0) => fields.push(self.record_field()?),
                 _ => {
                     return Err(Diagnostic::new(
                         self.peek().span(),
@@ -5862,7 +5928,7 @@ impl<'a> Parser<'a> {
 
     fn record_field(&mut self) -> Result<Field, Diagnostic> {
         let name_token = self.peek().clone();
-        let TokenKind::Identifier(name) = name_token.kind.clone() else {
+        let Some(name) = field_name(&name_token.kind) else {
             return Err(Diagnostic::new(
                 name_token.span(),
                 "A field starts with its name, then =, then a value.",
@@ -5949,10 +6015,44 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// Whether a value starts here.
+    fn operand_ahead(&self) -> bool {
+        starts_value(&self.peek().kind) || self.bare_field().is_some()
+    }
+
+    /// In `events where type == "paid"`, the field `type` of each event. A word that starts
+    /// a value, like `list`, is a field only when it is compared at once: `list == 3`.
+    fn bare_field(&self) -> Option<String> {
+        let kind = &self.peek().kind;
+        if !self.in_where {
+            return None;
+        }
+        let word = reserved_word(kind).filter(|_| *kind != TokenKind::Example)?;
+        let compared = matches!(
+            self.peek_at(1).kind,
+            TokenKind::EqualEqual
+                | TokenKind::NotEqual
+                | TokenKind::Less
+                | TokenKind::LessEqual
+                | TokenKind::Greater
+                | TokenKind::GreaterEqual
+        );
+        let own_value = matches!(
+            kind,
+            TokenKind::Today
+                | TokenKind::Now
+                | TokenKind::True
+                | TokenKind::False
+                | TokenKind::Missing
+                | TokenKind::Not
+        );
+        (!starts_value(kind) || (compared && !own_value)).then_some(word)
+    }
+
     /// After an operator, makes sure a value follows it.
     fn expect_operand(&self, op: &Token) -> Result<(), Diagnostic> {
         let next = self.peek();
-        if starts_value(&next.kind) {
+        if self.operand_ahead() {
             return Ok(());
         }
         let what = match op.kind {
@@ -6219,7 +6319,7 @@ impl<'a> Parser<'a> {
                 while self.peek().kind == TokenKind::Comma {
                     self.advance();
                     let next = self.peek().clone();
-                    let TokenKind::Identifier(name) = next.kind.clone() else {
+                    let Some(name) = field_name(&next.kind) else {
                         return Err(Diagnostic::new(
                             next.span(),
                             "A comma here needs the name of another choice after it.\n\
@@ -6600,6 +6700,7 @@ fn template(pieces: &[Piece], nested: usize) -> Result<Vec<Part>, Diagnostic> {
                     tokens,
                     pos: 0,
                     in_function: false,
+                    in_where: false,
                     asking: false,
                     in_route: false,
                     no_zone: false,
@@ -6664,6 +6765,18 @@ fn reserved_word(kind: &TokenKind) -> Option<String> {
     }
     let word = kind.to_string();
     (!word.is_empty() && word.chars().all(|c| c.is_ascii_lowercase())).then_some(word)
+}
+
+/// The name of a field: any name, and also one of Quill's own words, like `type`. Where a
+/// field stands no other word can, so `event.type` has only one meaning. The names in
+/// JSON and databases are often chosen by someone else.
+fn field_name(kind: &TokenKind) -> Option<String> {
+    match kind {
+        TokenKind::Identifier(name) => Some(name.clone()),
+        // The mark `--- example:`, not a word.
+        TokenKind::Example => None,
+        kind => reserved_word(kind),
+    }
 }
 
 /// `today = 3`: one of Quill's own words used as a name.
@@ -8022,6 +8135,57 @@ mod tests {
         .unwrap();
         assert_eq!(program.statements.len(), 2);
         assert!(parse_source("p = record tags = (list 1, 2), note = \"x\"\n").is_ok());
+    }
+
+    #[test]
+    fn a_field_can_have_the_name_of_any_word_of_quill() {
+        let words = "say check var set when else for in list record of at get sum with fn return maybe found missing fails fail on try require ensure where type round split convert today now bring permit allow as ask route respond transaction true false and or not";
+        for word in words.split(' ') {
+            for source in [
+                format!("type Event\n  {word}: text\n  id: text\n"),
+                format!("x = record {word} = 1, id = 2\n"),
+                format!("x = record id = 2, {word} = 1\n"),
+                format!("x = record\n  {word} = 1\n  id = 2\n"),
+                format!("x = Event {word} = 1\n"),
+                format!("x = event with {word} = 1\n"),
+                format!("x = event.{word}\n"),
+                format!("say \"{{event.{word}}}\"\n"),
+                format!("set event.{word} = 1\n"),
+                format!("x = get {word} of events\n"),
+                format!("x = get id, {word} of events\n"),
+                format!("x = sum {word} of events by {word}\n"),
+                format!("x = average {word} of events\n"),
+                format!("x = events sorted by {word}\n"),
+            ] {
+                let parsed = parse_source(&source);
+                assert!(parsed.is_ok(), "{source}{parsed:?}");
+            }
+            // A value still can't.
+            assert!(parse_source(&format!("{word} = 1\n")).is_err(), "{word}");
+            assert!(
+                parse_source(&format!("var {word} = 1\n")).is_err(),
+                "{word}"
+            );
+            let parameter = parse_source(&format!("fn f({word}: text)\n  say 1\n")).unwrap_err();
+            assert!(
+                parameter.message.contains("so it can't name a parameter"),
+                "{parameter:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_word_after_highest_that_goes_on_is_not_the_field() {
+        for (source, field) in [
+            ("x = events sorted by highest where fee > 1\n", "highest"),
+            ("x = events sorted by highest type where fee > 1\n", "type"),
+        ] {
+            let program = parse_source(source).unwrap();
+            assert!(
+                format!("{program:?}").contains(&format!("field: \"{field}\"")),
+                "{program:?}"
+            );
+        }
     }
 
     #[test]
