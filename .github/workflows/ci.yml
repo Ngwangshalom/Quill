@@ -28,7 +28,7 @@ jobs:
       - name: Lint
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
-        run: cargo test
+        run: cargo test --no-fail-fast
 
   # The tests that need a PostgreSQL server. Without one they do nothing.
   postgres:

@@ -92,6 +92,10 @@ const ANSWER_WAIT: Duration = Duration::from_secs(30);
 /// The slowest a caller may receive a long answer, in bytes a second.
 #[cfg(feature = "host")]
 const SLOWEST: u64 = 8 * 1024;
+/// The most of an answer that is sent in one piece. Windows takes a piece of any size
+/// at once and keeps it in memory, so a caller that reads nothing wouldn't be noticed.
+#[cfg(feature = "host")]
+const PART: usize = 64 * 1024;
 /// The most connections open at once. More wait until one closes.
 #[cfg(feature = "host")]
 const MOST_CONNECTIONS: usize = 10_000;
@@ -807,7 +811,8 @@ impl AsyncWrite for Patient {
         context: &mut Context<'_>,
         bytes: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        let wrote = Pin::new(&mut self.stream).poll_write(context, bytes);
+        let part = &bytes[..bytes.len().min(PART)];
+        let wrote = Pin::new(&mut self.stream).poll_write(context, part);
         self.watch(context, wrote)
     }
 
@@ -816,6 +821,10 @@ impl AsyncWrite for Patient {
         context: &mut Context<'_>,
         parts: &[std::io::IoSlice<'_>],
     ) -> Poll<std::io::Result<usize>> {
+        if parts.iter().map(|part| part.len()).sum::<usize>() > PART {
+            let first = parts.iter().find(|part| !part.is_empty());
+            return self.poll_write(context, first.map_or(&[], |part| part));
+        }
         let wrote = Pin::new(&mut self.stream).poll_write_vectored(context, parts);
         self.watch(context, wrote)
     }
