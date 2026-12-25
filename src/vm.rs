@@ -837,9 +837,12 @@ fn execute(
                 chance.seed(n);
             }
             Op::SortBy { name, highest } => {
-                let field = field_name(chunk, name, span)?;
+                let field = match name {
+                    Some(index) => Some(field_name(chunk, index, span)?),
+                    None => None,
+                };
                 let list = pop(&mut stack, span)?;
-                stack.push(sort_by(list, &field, highest, span)?);
+                stack.push(sort_by(list, field.as_deref(), highest, span)?);
             }
             Op::Dup => {
                 let value = stack
@@ -1907,14 +1910,27 @@ fn split_text(text: &str, separator: Value, span: Span) -> Result<Value, Diagnos
     ))
 }
 
-/// The records in order of one field. Records with the same value keep their order.
-fn sort_by(list: Value, field: &str, highest: bool, span: Span) -> Result<Value, Diagnostic> {
+/// The records in order of one field, or the items themselves when they aren't records.
+/// Those with the same value keep their order.
+fn sort_by(
+    list: Value,
+    field: Option<&str>,
+    mut highest: bool,
+    span: Span,
+) -> Result<Value, Diagnostic> {
     let Value::List(items) = list else {
         return Err(internal(span, "a sort of something that isn't a list"));
     };
     let mut keyed = Vec::with_capacity(items.len());
     for item in items {
-        let key = record_field(&item, field, span)?;
+        let key = match (&item, field) {
+            (Value::Record(_), Some(field)) => record_field(&item, field, span)?,
+            // `prices sorted by highest`: the word is the order, not a field.
+            (_, field) => {
+                highest = field == Some("highest");
+                item.clone()
+            }
+        };
         keyed.push((key, item));
     }
     keyed.sort_by(|(left, _), (right, _)| {
@@ -2861,6 +2877,35 @@ say average fee of list quiet
         let problem = run_source(source).unwrap_err();
         assert!(problem.message.contains("nothing to average"));
         assert!(problem.message.contains("list quiet has no fee"));
+    }
+
+    #[test]
+    fn sorted_puts_a_plain_list_in_order() {
+        for (value, said) in [
+            ("list 10, 9, 2.5 sorted", "2.5, 9, 10"),
+            ("list 10, 9, 2.5 sorted by highest", "10, 9, 2.5"),
+            ("list 10, 9, 2.5 sorted by lowest", "2.5, 9, 10"),
+            (
+                "list \"omar\", \"Amina\", \"John\" sorted",
+                "Amina, John, omar",
+            ),
+            ("list 5 USD, 2 USD sorted by highest", "5 USD, 2 USD"),
+            (
+                "list date \"2026-12-04\", date \"2025-01-31\" sorted",
+                "2025-01-31, 2026-12-04",
+            ),
+            ("count of (list of number sorted)", "0"),
+            ("(list 3, 1 sorted) at 1", "1"),
+            ("sum of list 3, 1 sorted", "4"),
+            ("join (list \"b\", \"a\" sorted) with \"-\"", "a-b"),
+        ] {
+            let said = format!("{said}\n");
+            assert_eq!(
+                run_source(&format!("say {value}\n")).unwrap(),
+                said,
+                "{value}"
+            );
+        }
     }
 
     #[test]

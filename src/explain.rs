@@ -652,10 +652,16 @@ impl Describer<'_> {
                 format!("the Bearer token on the request, or missing, {kind}")
             }
             ExprKind::Average { .. } => format!("the average of one field, {kind}"),
-            ExprKind::Sorted { highest: true, .. } => {
-                format!("the records in order, highest first, {kind}")
+            ExprKind::Sorted { field, highest, .. } => {
+                let records = matches!(
+                    checker::kind_of(self.program, expr, self.known),
+                    checker::Kind::List(item) if matches!(*item, checker::Kind::Record(_))
+                );
+                let what = if records { "records" } else { "items" };
+                let highest = *highest || (!records && field.as_deref() == Some("highest"));
+                let first = if highest { "highest" } else { "lowest" };
+                format!("the {what} in order, {first} first, {kind}")
             }
-            ExprKind::Sorted { .. } => format!("the records in order, lowest first, {kind}"),
             ExprKind::Tool { tool, .. } => {
                 let what = match tool {
                     TextTool::Length => "how many letters the text has",

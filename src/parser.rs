@@ -867,10 +867,12 @@ pub enum ExprKind {
         list: Box<Expr>,
     },
     /// `roster sorted by fee` puts the lowest first. `sorted by highest fee` puts the
-    /// highest first. Records with the same value keep their order.
+    /// highest first. Records with the same value keep their order. With no field, as in
+    /// `prices sorted`, the items themselves are put in order. `prices sorted by highest`
+    /// has the field `highest` here: only the kind of the list tells it from a field.
     Sorted {
         list: Box<Expr>,
-        field: String,
+        field: Option<String>,
         field_span: Span,
         highest: bool,
         sorted_span: Span,
@@ -1388,7 +1390,10 @@ impl fmt::Display for Expr {
                 ..
             } => {
                 let order = if *highest { "highest " } else { "" };
-                write!(f, "{list} sorted by {order}{field}")
+                match field {
+                    Some(field) => write!(f, "{list} sorted by {order}{field}"),
+                    None => write!(f, "{list} sorted"),
+                }
             }
             ExprKind::Tool {
                 tool, value, args, ..
@@ -4351,18 +4356,34 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `roster sorted by fee`, `roster sorted by highest fee`, or `sorted by lowest fee`.
+    /// `roster sorted by fee`, `roster sorted by highest fee`, or `sorted by lowest fee`;
+    /// for a list with no records, `prices sorted` or `prices sorted by highest`.
     fn sorted(&mut self, list: Expr) -> Result<Expr, Diagnostic> {
         let keyword = self.advance().clone();
         if !is_word(self.peek(), "by") {
-            return Err(Diagnostic::new(
-                keyword.span(),
-                format!(
-                    "sorted needs by and the field to put in order.\n\
-                     {list} sorted by fee puts the lowest fee first."
-                ),
-            )
-            .suggest(format!("{list} sorted by fee")));
+            // `roster sorted fee`, with by left out.
+            if let TokenKind::Identifier(next) = &self.peek().kind {
+                if next != "to" {
+                    return Err(Diagnostic::new(
+                        keyword.span(),
+                        format!(
+                            "sorted needs by before what to put in order.\n\
+                             {list} sorted by {next} says what the order follows."
+                        ),
+                    )
+                    .suggest(format!("{list} sorted by {next}")));
+                }
+            }
+            return Ok(Expr {
+                span: cover(list.span, keyword.span()),
+                kind: ExprKind::Sorted {
+                    list: Box::new(list),
+                    field: None,
+                    field_span: keyword.span(),
+                    highest: false,
+                    sorted_span: keyword.span(),
+                },
+            });
         }
         self.advance();
         // In `sorted by highest where ...` highest is the field, and where goes on.
@@ -4392,7 +4413,7 @@ impl<'a> Parser<'a> {
                 format!(
                     "sorted by needs the name of a field, but found {}.\n\
                      {list} sorted by fee puts the lowest fee first. \
-                     sorted by highest fee puts the highest first.",
+                     A list of numbers or text needs no field: prices sorted.",
                     describe(&field_token.kind)
                 ),
             )
@@ -4403,7 +4424,7 @@ impl<'a> Parser<'a> {
             span: cover(list.span, field_token.span()),
             kind: ExprKind::Sorted {
                 list: Box::new(list),
-                field,
+                field: Some(field),
                 field_span: field_token.span(),
                 highest,
                 sorted_span: keyword.span(),
@@ -7574,6 +7595,23 @@ mod tests {
     }
 
     #[test]
+    fn a_plain_sort_is_written_back() {
+        for line in [
+            "say prices sorted",
+            "say prices sorted by highest",
+            "say first of prices sorted",
+            "say join (names sorted) with \", \"",
+        ] {
+            assert_eq!(statements(&format!("{line}\n")), vec![line]);
+        }
+        assert_eq!(statements("sorted = 3\nsay sorted\n").len(), 2);
+        let err = error("say roster sorted fee\n");
+        assert_eq!(err.suggestion.as_deref(), Some("roster sorted by fee"));
+        let err = error("say prices sorted highest\n");
+        assert_eq!(err.suggestion.as_deref(), Some("prices sorted by highest"));
+    }
+
+    #[test]
     fn sum_of_a_list_is_written_back() {
         assert_eq!(statements("say sum of prices\n"), vec!["say sum of prices"]);
         assert_eq!(
@@ -8569,7 +8607,7 @@ mod tests {
         ] {
             let program = parse_source(source).unwrap();
             assert!(
-                format!("{program:?}").contains(&format!("field: \"{field}\"")),
+                format!("{program:?}").contains(&format!("field: Some(\"{field}\")")),
                 "{program:?}"
             );
         }

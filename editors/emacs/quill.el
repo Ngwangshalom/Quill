@@ -140,6 +140,7 @@
     ("\\b\\(bearer\\)[ \t]+of\\b" 1 'quill-ask)
     ("\\b\\(average\\)[ \t]+\\(?:[A-Za-z_][A-Za-z0-9_]*[ \t]+\\)?of\\b" 1 'quill-ask)
     ("\\b\\(sorted\\)[ \t]+by\\b" 1 'quill-ask)
+    ("[A-Za-z0-9_\")][ \t]+\\(sorted\\)[ \t]*\\(?:$\\|--\\|[),}]\\)" 1 'quill-ask)
     ("\\b\\(fn\\|return\\)\\b" . 'quill-fn)
     ("\\b\\(maybe\\|found\\|missing\\)\\b" . 'quill-maybe)
     ("\\b\\(fails\\|fail\\|on\\|try\\|transaction\\)\\b" . 'quill-fail)

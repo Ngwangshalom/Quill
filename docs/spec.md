@@ -438,7 +438,8 @@ Amina, Omar, John
 - `average NAME of LIST` is the sum of `NAME` divided by how many records have it. `NAME` is a number or money in one currency, and a `missing` amount is left out of both. Money is rounded to its currency's smallest unit, half to even (§8.7); a number keeps up to 20 digits after the point, as division does (§4.1). One record gives that one amount. When no record has an amount, the program stops (§10.2).
 - `LIST sorted by NAME` gives the records of `LIST` in order of `NAME`, lowest first. `sorted by highest NAME` puts the highest first, and `sorted by lowest NAME` is the same as `sorted by NAME`. `NAME` is a number, money, or text. Numbers and money go from smallest to largest; text goes in alphabetical order, with capital and small letters compared together. Records with the same value keep their order. `NAME` that might be `missing`, a true/false field, or a list that is not records is a mistake. `sorted by` binds like `where`, and either may follow the other: `students where paid == false sorted by highest fee`.
 - `average of LIST` is the average of the items of `LIST`, with the same rules: `LIST` holds numbers or money in one currency, a `missing` item is left out, money is rounded, and a list with no amount stops the program.
-- `count`, `average`, `sorted`, `by`, `highest`, and `lowest` are ordinary names everywhere else. `count` is a word only right before `of`, `average` only before `of`, or a field and `of`, `sorted` only before `by`, and `by` only after `sorted` or at the end of a `sum`, `count` or `average`: `var count = 0` and `fn average(total: number, many: number)` still work.
+- `LIST sorted`, where the items of `LIST` are numbers, money, text, dates or times, gives the items in the same order, lowest first. `LIST sorted by lowest` is the same, and `LIST sorted by highest` puts the highest first. `LIST` itself doesn't change. A list with any other items, or with items that might be `missing`, is a mistake, and so is a list of records without a field. In a list of records, `sorted by highest` reads a field named `highest`.
+- `count`, `average`, `sorted`, `by`, `highest`, and `lowest` are ordinary names everywhere else. `count` is a word only right before `of`, `average` only before `of`, or a field and `of`, `sorted` only right after a value, and `by` only after `sorted` or at the end of a `sum`, `count` or `average`: `var count = 0` and `fn average(total: number, many: number)` still work.
 - The field names are checked before anything runs. A missing field, a list that is not records, or a `sum` of text is a mistake, and nothing runs. In a `where`, a name that is neither a field nor a value, a list that is not records, or a condition that is not true/false is a mistake.
 
 ## 6. Calculations and conditions
@@ -1282,7 +1283,7 @@ return      = "return" [ value ] ;
 call        = NAME "(" [ value { "," value } ] ")" ;
 
 value       = or [ "with" field { "," field } ] { shaping } ;
-shaping     = "where" or | "sorted" "by" [ "highest" | "lowest" ] FIELD ;
+shaping     = "where" or | "sorted" [ "by" ( [ "highest" | "lowest" ] FIELD | "highest" | "lowest" ) ] ;
 or          = and { "or" and } ;
 and         = not { "and" not } ;
 not         = "not" not | comparison ;

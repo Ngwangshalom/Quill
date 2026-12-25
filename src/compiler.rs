@@ -146,10 +146,11 @@ pub enum Op {
     },
     /// Pop a whole number and fix later Random/PickFrom draws to follow from it.
     Seed,
-    /// Pop a list of records and push it in order of the field `constants[name]`.
+    /// Pop a list and push it in order of the field `constants[name]` of each record, or of
+    /// the items themselves when they aren't records.
     /// `highest` puts the highest first. Records with the same value keep their order.
     SortBy {
-        name: usize,
+        name: Option<usize>,
         highest: bool,
     },
     /// Pop the request record and push `found` token or `missing` from Authorization: Bearer.
@@ -1003,7 +1004,7 @@ impl Compiler {
                 ..
             } => {
                 self.expression(list)?;
-                let name = self.field_name(field);
+                let name = field.as_ref().map(|field| self.field_name(field));
                 self.emit(
                     Op::SortBy {
                         name,

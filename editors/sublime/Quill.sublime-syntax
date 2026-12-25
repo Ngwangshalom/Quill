@@ -61,6 +61,8 @@ contexts:
       scope: keyword.other.ask.quill
     - match: '\bsorted\b(?=\s+by\b)'
       scope: keyword.other.ask.quill
+    - match: '(?<!\bsay )(?<!\bin )(?<!\bof )(?<!\breturn )(?<=[A-Za-z0-9_)"] )\bsorted\b(?=[ \t]*(?:$|--|[),}]))'
+      scope: keyword.other.ask.quill
     - match: '\b(fn|return)\b'
       scope: keyword.other.function.quill
     - match: '\b(maybe|found|missing)\b'

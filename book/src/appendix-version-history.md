@@ -11,6 +11,7 @@ Changes that are finished but not yet in a release.
 - The [playground](https://ngwangshalom.github.io/Quill/play/) has 17 more examples, from choices and JSON to a small bank, a loan, a calculator and a Sudoku solver.
 - One of Quill's own words as a parameter, like `fn show(type: text)`, now gets a problem that says so.
 - **`sum of` and `average of` read a plain list.** `sum of prices` adds a list of numbers or of money, and `average of prices` is the typical one, without a loop. A list of records still names its field: `sum fee of roster`. See [The total of a plain list](asking.md#the-total-of-a-plain-list).
+- **`sorted` puts a plain list in order.** `prices sorted` puts the lowest first and `prices sorted by highest` the highest, for a list of numbers, money, text, dates or times. A list of records still names its field: `roster sorted by fee`. See [In order](asking.md#in-order-sorted-by).
 - **Words from other languages get a fix that works.** `if`, `while`, `let`, `print`, `import`, `def`, `x += 1`, `null`, `# note` and others now get a problem that shows how Quill writes it. Before, `if x > 3` suggested `if = x > 3`, which ran and did something else. See [Coming from another language](errors.md#coming-from-another-language).
 - Better suggestions: `return n` in a function that gives a maybe back suggests `return found n`, and `fails` on the `fn` line moves to its own line with the parameters kept.
 - The Sublime Text colors load again. A line in the file was out of place.

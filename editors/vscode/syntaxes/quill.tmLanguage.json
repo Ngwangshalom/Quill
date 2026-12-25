@@ -175,6 +175,10 @@
         {
           "match": "\\bsorted\\b(?=\\s+by\\b)",
           "name": "keyword.other.ask.quill"
+        },
+        {
+          "match": "(?<!\\bsay )(?<!\\bin )(?<!\\bof )(?<!\\breturn )(?<=[A-Za-z0-9_)\"] )\\bsorted\\b(?=[ \\t]*(?:$|--|[),}]))",
+          "name": "keyword.other.ask.quill"
         }
       ]
     },

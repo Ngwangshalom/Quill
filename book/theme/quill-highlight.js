@@ -70,6 +70,7 @@
             word("ask", /\bbearer\b(?=\s+of\b)/),
             word("ask", /\baverage\b(?=\s+(?:[A-Za-z_][A-Za-z0-9_]*\s+)?of\b)/),
             word("ask", /\bsorted\b(?=\s+by\b)/),
+            word("ask", /(?<!\bsay )(?<!\bin )(?<!\bof )(?<!\breturn )(?<=[A-Za-z0-9_)"] )\bsorted\b(?=[ \t]*(?:$|--|[),}]))/m),
             word("fn", /\b(?:fn|return)\b/),
             word("maybe", /\b(?:maybe|found|missing)\b/),
             word("failure", /\b(?:fails|fail|on|try)\b/),

@@ -191,6 +191,14 @@ pub fn where_fields(program: &Program) -> Vec<(Span, Vec<String>)> {
     checker.where_fields
 }
 
+/// Whether `sorted` can put values of this kind in order.
+fn in_order(kind: &Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Number | Kind::Money(_) | Kind::Text | Kind::Date | Kind::Time
+    )
+}
+
 /// Whether `sum` can add values of this kind. A missing one is left out.
 fn is_amount(kind: &Kind) -> bool {
     match kind {
@@ -3983,8 +3991,16 @@ impl<'a> Checker<'a> {
                 field,
                 field_span,
                 sorted_span,
+                highest,
                 ..
-            } => self.sorted_kind(list, field, *field_span, *sorted_span, context),
+            } => self.sorted_kind(
+                list,
+                field.as_deref(),
+                *field_span,
+                *highest,
+                *sorted_span,
+                context,
+            ),
             ExprKind::Tool {
                 tool,
                 value,
@@ -4909,43 +4925,97 @@ impl<'a> Checker<'a> {
     fn sorted_kind(
         &mut self,
         list: &Expr,
-        field: &str,
+        field: Option<&str>,
         field_span: Span,
+        highest: bool,
         sorted_span: Span,
         context: &Context,
     ) -> Kind {
         let list_kind = self.infer(list, context);
-        let fields = match &list_kind {
-            Kind::List(item) => match item.as_ref() {
-                Kind::Record(fields) => fields.clone(),
-                Kind::Unknown => return Kind::Unknown,
-                other => {
-                    self.problems.push(Diagnostic::new(
-                        sorted_span,
-                        format!(
-                            "sorted by puts records in order of one field, but {list} holds {}.\n\
-                             Sort a list of records, like roster sorted by fee.",
-                            other.name()
-                        ),
-                    ));
-                    return Kind::Unknown;
-                }
-            },
+        let item = match &list_kind {
+            Kind::List(item) => item.as_ref(),
             Kind::Unknown => return Kind::Unknown,
             other => {
                 self.problems.push(Diagnostic::new(
                     sorted_span,
                     format!(
-                        "sorted by puts the records of a list in order, but {list} is {}.\n\
-                         Sort a list of records, like roster sorted by fee.",
+                        "sorted puts the items of a list in order, but {list} is {}.\n\
+                         Sort a list, like prices sorted, or roster sorted by fee.",
                         other.name()
                     ),
                 ));
                 return Kind::Unknown;
             }
         };
+        let fields = match item {
+            Kind::Record(fields) => fields.clone(),
+            Kind::Unknown => return Kind::Unknown,
+            item => {
+                let sorts = in_order(item);
+                let problem = match (item, field) {
+                    (_, None | Some("highest" | "lowest")) if sorts && !highest => return list_kind,
+                    (_, Some(field)) if sorts => {
+                        let fixed = if highest { "sorted by highest" } else { "sorted" };
+                        Diagnostic::new(
+                            field_span,
+                            format!(
+                                "{list} holds {}, so there's no {field} to sort by.\n\
+                                 {list} {fixed} puts the items themselves in order.",
+                                item.name()
+                            ),
+                        )
+                        .suggest(format!("{list} {fixed}"))
+                    }
+                    (Kind::Maybe(_), _) => Diagnostic::new(
+                        sorted_span,
+                        format!(
+                            "An item of {list} might be missing, so sorted can't put every item in order.\n\
+                             Sort a list whose items are all there."
+                        ),
+                    ),
+                    _ => Diagnostic::new(
+                        sorted_span,
+                        format!(
+                            "sorted puts numbers, money, text, dates or times in order, but {list} holds {}.\n\
+                             Sort a list like prices sorted, or records by a field: roster sorted by fee.",
+                            item.name()
+                        ),
+                    ),
+                };
+                self.problems.push(problem);
+                return Kind::Unknown;
+            }
+        };
+        // `roster sorted`, or `roster sorted by highest` with no field called highest.
+        let order = match field {
+            None => Some(""),
+            Some("highest") if !fields.iter().any(|known| known.name == "highest") => {
+                Some("highest ")
+            }
+            Some("lowest") if !fields.iter().any(|known| known.name == "lowest") => Some(""),
+            _ => None,
+        };
+        // Request headers have no fixed fields, so there any name is a field.
+        let order = order.filter(|_| field.is_none() || !fields.is_empty());
+        let (None, Some(field)) = (order, field) else {
+            let order = order.unwrap_or_default();
+            let problem = Diagnostic::new(
+                sorted_span,
+                format!(
+                    "{list} holds records, so sorted needs by and the field to put in order.\n\
+                     roster sorted by fee puts the lowest fee first, and \
+                     roster sorted by highest fee the highest."
+                ),
+            );
+            let known = fields.iter().find(|known| in_order(&known.kind));
+            self.problems.push(match known {
+                Some(known) => problem.suggest(format!("{list} sorted by {order}{}", known.name)),
+                None => problem,
+            });
+            return Kind::Unknown;
+        };
         match self.field_kind(&fields, field, field_span) {
-            Kind::Number | Kind::Money(_) | Kind::Text | Kind::Date | Kind::Time => list_kind,
+            kind if in_order(&kind) => list_kind,
             Kind::Unknown => Kind::Unknown,
             Kind::Maybe(_) => {
                 self.problems.push(Diagnostic::new(
@@ -6932,8 +7002,39 @@ roster = list record name = \"Nchang Sisters\", fee = 80000 USD, open = true
         assert!(found.message.contains("is true/false"));
         let found = problem(&format!("{roster}say roster sorted by feee"));
         assert!(found.message.contains("no field called feee"));
-        let found = problem("say list 3, 1, 2 sorted by price");
-        assert!(found.message.contains("holds Number"));
+        for (line, says, fixed) in [
+            (
+                "xs sorted by price",
+                "no price to sort by",
+                Some("xs sorted"),
+            ),
+            (
+                "xs sorted by highest price",
+                "no price to sort by",
+                Some("xs sorted by highest"),
+            ),
+            ("5 sorted", "5 is Number", None),
+            ("flags sorted", "flags holds true/false", None),
+            (
+                "roster sorted",
+                "holds records",
+                Some("roster sorted by name"),
+            ),
+            (
+                "roster sorted by highest",
+                "holds records",
+                Some("roster sorted by highest name"),
+            ),
+        ] {
+            let found = problem(&format!(
+                "{roster}xs = list 3, 1\nflags = list true, false\nsay {line}"
+            ));
+            assert!(found.message.contains(says), "{line}: {}", found.message);
+            assert_eq!(found.suggestion.as_deref(), fixed, "{line}");
+        }
+        // A field may be called highest, and then sorted by highest reads it.
+        let named = "a = record highest = 3\nxs = list a\nsay get highest of xs sorted by highest";
+        assert_eq!(problems(named), vec![]);
     }
 
     #[test]

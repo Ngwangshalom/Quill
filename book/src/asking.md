@@ -634,6 +634,25 @@ Omar owes 300 USD
 John owes 200 USD
 ```
 
+A list of numbers, money, text, dates or times has no field to name. `sorted` alone puts its lowest item first, and `sorted by highest` its highest:
+
+```quill
+scores = list 64, 80, 45
+names = list "Omar", "Amina", "John"
+
+say scores sorted
+say scores sorted by highest
+say join (names sorted) with " / "
+```
+
+```output
+45, 64, 80
+80, 64, 45
+Amina / John / Omar
+```
+
+Inside a longer line, like the `join` here, put brackets around the sorted list. `sorted` gives back a new list. `scores` itself keeps the order it had; to change a `var` list, write `set scores = scores sorted`.
+
 The first record of a sorted list is the top one. Name it, then read its fields:
 
 ```quill
@@ -783,24 +802,25 @@ where keeps the records whose fields match, but scores holds Number.
 Use where on a list of records, like students where score >= 50. To pick from other lists, use for and when.
 ```
 
-`sorted by` names a field, so it puts records in order. A list of numbers has no fields to name:
+`sorted` puts a plain list in order, but records need the field to go by:
 
 ```quill,error
-scores = list 80, 64, 45
+amina = record name = "Amina", score = 80
+students = list amina
 
-say scores sorted by score
+say students sorted
 ```
 
 ```output
-Problem on line 3 of example.quill:
+Problem on line 4 of example.quill:
 
-    say scores sorted by score
-               ^^^^^^
-sorted by puts records in order of one field, but scores holds Number.
-Sort a list of records, like roster sorted by fee.
+    say students sorted
+                 ^^^^^^
+students holds records, so sorted needs by and the field to put in order.
+roster sorted by fee puts the lowest fee first, and roster sorted by highest fee the highest.
+
+Did you mean:  students sorted by name
 ```
-
-Keep each number on a record, like `record name = "Amina", score = 80`, and sort the records.
 
 `count of` counts a list. One record is not a list, so there is nothing to count:
 
@@ -827,6 +847,6 @@ count of roster is how many records roster has.
 4. Put two bookings on a desk and `say get place of desk.bookings`.
 5. Give each record a `paid` field. `say sum fee of roster where paid == false` to see what is still owed.
 6. `say count of roster where paid == false` to see how many still owe, and `say average fee of roster` for the typical fee.
-7. `say get name of roster sorted by highest fee`. Then sort by `name` and read the order.
+7. `say get name of roster sorted by highest fee`. Then sort by `name` and read the order. Make a plain list of prices too, and `say prices sorted`.
 8. Give each record an `id`, and find one with `when first of roster where id == 2`. Then look for an id that isn't there.
 9. Give each record a `city`, and `say count of roster by city`. Then try `sum fee of roster by city` and `average fee of roster by city`.
