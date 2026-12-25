@@ -159,7 +159,7 @@ fn greet(name: text)
 greet("Amina")
 ```
 
-A parameter's kind is `text`, `number`, `true/false`, or `list of` one of those. Kind names such as `Int` and `Text` come later.
+A parameter's kind is `text`, `number`, `whole number`, `true/false`, `date`, `time`, a currency such as `USD`, a type of your own such as `Booking`, or `list of` or `maybe` one of those.
 
 `when` follows one simple rule: matching on a fixed set of cases (like `maybe` or failures) must cover every case, and matching on numbers or text must end with `else`.
 
@@ -176,7 +176,7 @@ when find_price("bread")
   missing -> say "none"
 ```
 
-Forget the `missing` branch and Quill refuses to run. Named types such as `User` arrive later.
+Forget the `missing` branch and Quill refuses to run.
 
 ### Failures you can't ignore
 
