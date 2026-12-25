@@ -89,6 +89,7 @@ A plain list of numbers or money needs no field:
   say sum of list 2, 3, 5
   say average of list 2, 3, 5
   say list 3, 5, 2 sorted
+  say list 3, 5, 2 where it > 2
 
 where keeps the records that match. Inside it, a field is read by its name:
 

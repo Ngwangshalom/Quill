@@ -14,7 +14,7 @@ use crate::native;
 use crate::parser;
 use crate::parser::{
     Access, Arithmetic, Case, Catch, Comparison, Contract, Expr, ExprKind, Handler, Param, Part,
-    Permission, Program, Recovery, RoundTo, Rule, SigKind, Statement, TextTool, ValueArm,
+    Permission, Program, Recovery, RoundTo, Rule, SigKind, Statement, TextTool, ValueArm, IT,
 };
 
 /// The kind of a value.
@@ -181,14 +181,22 @@ pub fn values_before(program: &Program, line: usize) -> Vec<KnownValue> {
     checker.defined
 }
 
-/// For every `where` that filters records: the fields its condition reads. The span
-/// covers the whole `where`.
-pub fn where_fields(program: &Program) -> Vec<(Span, Vec<String>)> {
+/// What the condition of a `where` that filters a list reads from each item.
+#[derive(Debug, Clone, PartialEq)]
+pub enum WhereReads {
+    /// These fields of a record, each by its name.
+    Fields(Vec<String>),
+    /// The item itself, named `it`.
+    Item,
+}
+
+/// What every `where` that filters a list reads. The span covers the whole `where`.
+pub fn where_reads(program: &Program) -> Vec<(Span, WhereReads)> {
     let mut checker = Checker::new(program);
     for statement in &program.statements {
         checker.statement(statement);
     }
-    checker.where_fields
+    checker.where_reads
 }
 
 /// Whether `sorted` can put values of this kind in order.
@@ -284,8 +292,8 @@ struct Checker<'a> {
     /// More than 0 while checking a `when VALUE` that gives a value, so suggestions
     /// give a value instead of a statement.
     giving: usize,
-    /// See `where_fields`.
-    where_fields: Vec<(Span, Vec<String>)>,
+    /// See `where_reads`.
+    where_reads: Vec<(Span, WhereReads)>,
     /// Every `type` in the program, so a type can be used above the line that writes it.
     types: Vec<KnownType>,
     /// Every `permit`, so a call that names a file or a setting can be checked before running.
@@ -529,7 +537,7 @@ impl<'a> Checker<'a> {
             sum_currencies: Vec::new(),
             gives: Vec::new(),
             giving: 0,
-            where_fields: Vec::new(),
+            where_reads: Vec::new(),
             types: program_types(program),
             permits: program_permits(program),
             modules: program_modules(program),
@@ -4317,34 +4325,31 @@ impl<'a> Checker<'a> {
         context: &Context,
     ) -> Kind {
         let list_kind = self.infer(list, context);
-        let fields = match &list_kind {
-            Kind::List(item) => match item.as_ref() {
-                Kind::Record(fields) => fields.clone(),
-                Kind::Unknown => return Kind::Unknown,
-                other => {
-                    self.problems.push(Diagnostic::new(
-                        where_span,
-                        format!(
-                            "where keeps the records whose fields match, but {list} holds {}.\n\
-                             Use where on a list of records, like students where score >= 50. \
-                             To pick from other lists, use for and when.",
-                            other.name()
-                        ),
-                    ));
-                    return Kind::Unknown;
-                }
-            },
+        let item = match &list_kind {
+            Kind::List(item) => item.as_ref(),
             Kind::Unknown => return Kind::Unknown,
             other => {
                 self.problems.push(Diagnostic::new(
                     where_span,
                     format!(
-                        "where keeps the records whose fields match, but {list} is {}.\n\
-                         Use where on a list of records, like students where score >= 50.",
+                        "where keeps some items of a list, but {list} is {}.\n\
+                         Use where on a list, like students where score >= 50, or prices where it > 100.",
                         other.name()
                     ),
                 ));
                 return Kind::Unknown;
+            }
+        };
+        // A plain list has one name to read, `it`, where a record has its fields.
+        let (fields, plain) = match item {
+            Kind::Record(fields) => (fields.clone(), false),
+            Kind::Unknown => return Kind::Unknown,
+            item => {
+                let it = FieldKind {
+                    name: IT.to_string(),
+                    kind: item.clone(),
+                };
+                (vec![it], true)
             }
         };
         let used = condition.names();
@@ -4354,6 +4359,35 @@ impl<'a> Checker<'a> {
                 && self.lookup(name).is_none()
                 && self.choices_of(name).is_none()
         }) {
+            if plain {
+                let problem = Diagnostic::new(
+                    where_span,
+                    format!(
+                        "{list} holds {}, so its items have no {unknown}, \
+                         and there's no value called {unknown}.\n\
+                         Inside where, each item of the list is called it.",
+                        item.name()
+                    ),
+                );
+                self.problems
+                    .push(match compared_to_it(condition, unknown) {
+                        Some(fixed) => problem.suggest(format!("{list} where {fixed}")),
+                        None => problem,
+                    });
+                return Kind::Unknown;
+            }
+            // `roster where it.fee > 100` reads a record the way a plain list is read.
+            if unknown == IT {
+                self.problems.push(Diagnostic::new(
+                    where_span,
+                    format!(
+                        "{list} holds records, and where reads their fields by name, without it.\n\
+                         Their fields are {}. it is each item of a list with no records.",
+                        field_names().collect::<Vec<_>>().join(", ")
+                    ),
+                ));
+                return Kind::Unknown;
+            }
             let problem = Diagnostic::new(
                 where_span,
                 format!(
@@ -4370,6 +4404,22 @@ impl<'a> Checker<'a> {
                 });
             return Kind::Unknown;
         }
+        // `scores where scores > 50` compares the whole list instead of each item.
+        if let (true, ExprKind::Name(name)) = (plain, &list.kind) {
+            if let Some(fixed) = compared_to_it(condition, name) {
+                self.problems.push(
+                    Diagnostic::new(
+                        where_span,
+                        format!(
+                            "{name} is the whole list here, not one item of it.\n\
+                             Inside where, each item of the list is called it."
+                        ),
+                    )
+                    .suggest(format!("{list} where {fixed}")),
+                );
+                return Kind::Unknown;
+            }
+        }
         let mut hidden = Vec::new();
         let mut read = Vec::new();
         for field in &fields {
@@ -4380,7 +4430,11 @@ impl<'a> Checker<'a> {
                 kind: field.kind.clone(),
                 mutable: false,
                 loop_counter: false,
-                created: format!("a field of each record in {list}"),
+                created: if plain {
+                    format!("each item in {list}")
+                } else {
+                    format!("a field of each record in {list}")
+                },
             });
             if used.contains(&field.name) {
                 read.push(field.name.clone());
@@ -4393,14 +4447,20 @@ impl<'a> Checker<'a> {
         for saved in hidden.into_iter().rev() {
             self.restore(saved);
         }
-        self.where_fields.push((span, read));
+        let reads = if plain {
+            WhereReads::Item
+        } else {
+            WhereReads::Fields(read)
+        };
+        self.where_reads.push((span, reads));
         if kind.known() && kind != Kind::Bool {
             self.problems.push(Diagnostic::new(
                 condition.span,
                 format!(
                     "where needs a condition that is true or false, but {condition} is {}.\n\
-                     Compare a field to something, like {}.",
+                     Compare {} to something, like {}.",
                     kind.with_article(),
+                    if plain { IT } else { "a field" },
                     condition_example(condition, &kind)
                 ),
             ));
@@ -6149,6 +6209,21 @@ fn choice_from_text(expr: &Expr, type_name: &str) -> Option<Expr> {
 }
 
 /// A condition built from a value that isn't true/false, for an error message.
+/// `price > 100` with `it` in place of the name `word`, when `word` stands alone on the left.
+fn compared_to_it(condition: &Expr, word: &str) -> Option<String> {
+    let ExprKind::Compare { left, .. } = &condition.kind else {
+        return None;
+    };
+    if !matches!(&left.kind, ExprKind::Name(name) if name == word) {
+        return None;
+    }
+    let it = Expr {
+        kind: ExprKind::Name(IT.to_string()),
+        span: left.span,
+    };
+    Some(replace(condition, left.span, &it).to_string())
+}
+
 fn condition_example(expr: &Expr, kind: &Kind) -> String {
     match kind {
         Kind::Text => format!("{expr} == \"yes\""),
@@ -7208,6 +7283,24 @@ say count
     }
 
     #[test]
+    fn where_on_a_plain_list_explains_it() {
+        let before = "xs = list 3, 1\nperson = record age = 30\npeople = list person\n";
+        for (line, says, fixed) in [
+            ("xs where xs > 2", "the whole list", Some("xs where it > 2")),
+            ("xs where price > 2", "called it", Some("xs where it > 2")),
+            ("xs where it", "Compare it to something, like it > 0", None),
+            ("5 where it > 2", "5 is Number", None),
+            ("people where it.age > 2", "without it", None),
+        ] {
+            let found = problem(&format!("{before}say {line}\n"));
+            assert!(found.message.contains(says), "{line}: {}", found.message);
+            assert_eq!(found.suggestion.as_deref(), fixed, "{line}");
+        }
+        let text = problem("xs = list 3, 1\nsay xs where it > \"2\"\n");
+        assert!(text.message.contains("is Text"), "{}", text.message);
+    }
+
+    #[test]
     fn where_reads_the_fields_of_records() {
         let roster = "a = record name = \"Amina\", score = 80, fee = 500 USD, paid = true\no = record name = \"Omar\", score = 64, fee = 300 USD, paid = false\nj = record name = \"John\", score = 45, fee = 200 USD, paid = false\nstudents = list a, o, j\n";
         assert!(problems(&format!(
@@ -7215,7 +7308,9 @@ say count
         ))
         .is_empty());
         let numbers = problem("n = list 1, 2\nsay n where n > 1\n");
-        assert!(numbers.message.contains("but n holds Number"));
+        assert!(numbers
+            .message
+            .contains("each item of the list is called it"));
         let typo = problem(&format!("{roster}say students where scor > 1\n"));
         assert!(typo.message.contains("have no field called scor"));
         assert!(typo

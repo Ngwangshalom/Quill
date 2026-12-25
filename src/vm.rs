@@ -3033,6 +3033,41 @@ fn withdraw(balance: USD, amount: USD) -> USD
     }
 
     #[test]
+    fn where_reads_each_item_of_a_plain_list_as_it() {
+        let before = "xs = list 5, 1, 4, 2\nlimit = 2\nnames = list \"Amina\", \"Omar\"\n\
+                      tip = record amount = 3\ntips = list tip\n";
+        for (value, said) in [
+            ("xs where it > limit", "5, 4"),
+            ("xs where it > 1 and it < 5", "4, 2"),
+            ("xs where it % 2 == 0 sorted", "2, 4"),
+            ("xs where it > 1 where it < 5", "4, 2"),
+            ("xs where it > 100", "an empty list"),
+            ("sum of xs where it > limit", "9"),
+            ("count of xs where it > limit", "2"),
+            ("names where it starts with \"A\"", "Amina"),
+            ("list true, false, true where it", "true, true"),
+            ("list 5 USD, 2 USD where it > 3 USD", "5 USD"),
+            // An inner list has its own it, and the outer one is back after it.
+            ("xs where it < sum of (xs where it > 4) and it > 1", "4, 2"),
+            (
+                "get amount of tips where amount < sum of (xs where it > 4)",
+                "3",
+            ),
+        ] {
+            let source = format!("{before}say {value}\n");
+            assert_eq!(run_source(&source).unwrap(), format!("{said}\n"), "{value}");
+        }
+        // A value called it is hidden inside where, and the same afterwards.
+        let hidden = "it = 7\nxs = list 1, 9\nsay xs where it > 5\nsay it\n";
+        assert_eq!(run_source(hidden).unwrap(), "9\n7\n");
+        // A field called it is still the field.
+        let field = "a = record it = 1\nb = record it = 2\nrows = list a, b\nsay get it of rows where it > 1\n";
+        assert_eq!(run_source(field).unwrap(), "2\n");
+        let inside = "fn big(ns: list of number, low: number) -> list of number\n  return ns where it > low\nsay big((list 1, 5, 9), 4)\n";
+        assert_eq!(run_source(inside).unwrap(), "5, 9\n");
+    }
+
+    #[test]
     fn where_keeps_the_records_that_match() {
         let roster = "a = record name = \"Amina\", score = 80, fee = 500 USD, paid = true\no = record name = \"Omar\", score = 64, fee = 300 USD, paid = false\nj = record name = \"John\", score = 45, fee = 200 USD, paid = false\nstudents = list a, o, j\n";
         let source = format!(

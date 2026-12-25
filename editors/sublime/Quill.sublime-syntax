@@ -80,6 +80,8 @@ contexts:
         2: keyword.other.rule.quill
     - match: '\b(where|type|as)\b'
       scope: keyword.other.rule.quill
+    - match: '(?<=\bwhere |\band |\bor |\bnot )it\b(?!\s*\()'
+      scope: keyword.other.rule.quill
     - match: '\b(round|split|convert)\b'
       scope: keyword.other.money.quill
     - match: '\b(random|hash|seed)\b(?=[ \t]+[A-Za-z_"0-9\-])'

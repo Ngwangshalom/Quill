@@ -291,6 +291,10 @@
         {
           "match": "\\b(where|type|as)\\b",
           "name": "keyword.other.rule.quill"
+        },
+        {
+          "match": "(?<=\\bwhere |\\band |\\bor |\\bnot )it\\b(?!\\s*\\()",
+          "name": "keyword.other.rule.quill"
         }
       ]
     },

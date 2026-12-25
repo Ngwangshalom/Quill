@@ -146,6 +146,7 @@
     ("\\b\\(fails\\|fail\\|on\\|try\\|transaction\\)\\b" . 'quill-fail)
     ("\\b\\(require\\|ensure\\)\\b" . 'quill-contract)
     ("\\b\\(where\\|type\\|as\\)\\b" . 'quill-rule)
+    ("\\b\\(?:where\\|and\\|or\\|not\\)[ \t]+\\(it\\)\\b" 1 'quill-rule)
     ("\\btype[ \t]+[A-Z][A-Za-z0-9_]*[ \t]+\\(is[ \t]+one\\)\\b" 1 'quill-rule)
     ("\\b\\(round\\|split\\|convert\\)\\b" . 'quill-money)
     ("\\b\\(random\\|hash\\|seed\\)[ \t]+[A-Za-z_\"0-9\\-]" 1 'quill-chance)

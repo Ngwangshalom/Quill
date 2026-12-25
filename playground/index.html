@@ -1651,6 +1651,7 @@ when solve(board)
       if ((word === "date" || word === "time") && /^[ \t]+"/.test(rest)) return "clock";
       if ((word === "days" || word === "hours" || word === "minutes" || word === "seconds") && /^[ \t]+between\b/.test(rest)) return "clock";
       if (prev === "number" && UNITS.test(word)) return "clock";
+      if (word === "it" && (prev === "rule" || prev === "logic")) return "rule";
       return KINDS[word] || "name";
     }
 

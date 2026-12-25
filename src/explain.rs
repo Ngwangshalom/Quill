@@ -599,6 +599,14 @@ impl Describer<'_> {
         rows
     }
 
+    /// Whether `expr` is a list of records.
+    fn holds_records(&self, expr: &Expr) -> bool {
+        matches!(
+            checker::kind_of(self.program, expr, self.known),
+            checker::Kind::List(item) if matches!(*item, checker::Kind::Record(_))
+        )
+    }
+
     fn meaning(&self, expr: &Expr) -> String {
         let kind = checker::kind_of(self.program, expr, self.known).name();
         match &expr.kind {
@@ -634,7 +642,14 @@ impl Describer<'_> {
             }
             ExprKind::Get { .. } => format!("those fields of each record, {kind}"),
             ExprKind::GetWith { .. } => format!("records and the data embedded in them, {kind}"),
-            ExprKind::Where { .. } => format!("the records whose condition is true, {kind}"),
+            ExprKind::Where { .. } => {
+                let what = if self.holds_records(expr) {
+                    "records"
+                } else {
+                    "items"
+                };
+                format!("the {what} whose condition is true, {kind}")
+            }
             ExprKind::Count { .. } => format!("how many items the list has, {kind}"),
             ExprKind::Grouped { average: true, .. } => {
                 format!("one row for each group, with its average, {kind}")
@@ -653,10 +668,7 @@ impl Describer<'_> {
             }
             ExprKind::Average { .. } => format!("the average of one field, {kind}"),
             ExprKind::Sorted { field, highest, .. } => {
-                let records = matches!(
-                    checker::kind_of(self.program, expr, self.known),
-                    checker::Kind::List(item) if matches!(*item, checker::Kind::Record(_))
-                );
+                let records = self.holds_records(expr);
                 let what = if records { "records" } else { "items" };
                 let highest = *highest || (!records && field.as_deref() == Some("highest"));
                 let first = if highest { "highest" } else { "lowest" };

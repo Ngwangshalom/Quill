@@ -1159,7 +1159,12 @@ impl Expr {
                 list, condition, ..
             } => {
                 list.collect_names(names);
-                condition.collect_names(names);
+                // `it` is each item of this list, not a name from outside.
+                for name in condition.names() {
+                    if name != IT && !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
             }
             ExprKind::When(arms) => {
                 for arm in arms {
@@ -4333,14 +4338,24 @@ impl<'a> Parser<'a> {
             let keyword = self.advance().clone();
             let outside = std::mem::replace(&mut self.in_where, true);
             if !self.operand_ahead() {
-                return Err(Diagnostic::new(
+                let problem = Diagnostic::new(
                     keyword.span(),
                     format!(
                         "where needs a condition after it.\n\
-                         {list} where score >= 50 keeps the records whose score is 50 or more."
+                         roster where score >= 50 keeps the records whose score is 50 or more. \
+                         In a list with no records, {IT} is each item: prices where {IT} > 100."
                     ),
-                )
-                .suggest(format!("{list} where score >= 50")));
+                );
+                // `prices where > 100`, with it left out.
+                let compares = Comparison::from_token(&self.peek().kind);
+                let fixed = compares.and_then(|op| {
+                    self.advance();
+                    let right = self.sum().ok()?;
+                    Some(format!("{list} where {IT} {} {right}", op.symbol()))
+                });
+                return Err(
+                    problem.suggest(fixed.unwrap_or_else(|| format!("{list} where score >= 50")))
+                );
             }
             let condition = self.or();
             self.in_where = outside;
@@ -7184,6 +7199,9 @@ fn starts_value(kind: &TokenKind) -> bool {
     )
 }
 
+/// Each item of a plain list inside its `where`: `prices where it > 100`. A name anywhere else.
+pub const IT: &str = "it";
+
 /// The word that starts `sum of prices` or `average of prices`.
 pub fn total_word(average: bool) -> &'static str {
     if average {
@@ -7592,6 +7610,12 @@ mod tests {
 
         let err = error("check greeting ==");
         assert!(err.message.contains("needs a value on its right"));
+    }
+
+    #[test]
+    fn where_with_only_a_comparison_suggests_it() {
+        let err = error("say prices where > 100\n");
+        assert_eq!(err.suggestion.as_deref(), Some("prices where it > 100"));
     }
 
     #[test]

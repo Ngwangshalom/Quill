@@ -385,6 +385,25 @@ say get name of students where score >= pass_mark
 Amina
 ```
 
+A list of numbers, money, text or dates has no fields to read. There, each item is called `it`:
+
+```quill
+prices = list 80, 250, 120, 40
+names = list "Amina", "Omar", "Ama"
+
+say prices where it > 100
+say sum of prices where it > 50 and it < 200
+say names where it starts with "Am"
+```
+
+```output
+250, 120
+200
+Amina, Ama
+```
+
+Read the first one as: "the prices where it is more than 100." `it` is a word only inside `where`, and only for a list with no records, so you can still use `it` as a name elsewhere.
+
 When no record matches, the answer is an empty list, not a problem:
 
 ```quill
@@ -785,7 +804,7 @@ pass_total = sum score of students where score >= 50
 check pass_total == 144
 ```
 
-`where` keeps records, so it needs a list of records. For a list of numbers or text, use `for` and `when`:
+Inside `where`, the list's own name is still the whole list. Each item is `it`:
 
 ```quill,error
 scores = list 80, 64, 45
@@ -798,8 +817,10 @@ Problem on line 3 of example.quill:
 
     say scores where scores > 50
                ^^^^^
-where keeps the records whose fields match, but scores holds Number.
-Use where on a list of records, like students where score >= 50. To pick from other lists, use for and when.
+scores is the whole list here, not one item of it.
+Inside where, each item of the list is called it.
+
+Did you mean:  scores where it > 50
 ```
 
 `sorted` puts a plain list in order, but records need the field to go by:
@@ -847,6 +868,6 @@ count of roster is how many records roster has.
 4. Put two bookings on a desk and `say get place of desk.bookings`.
 5. Give each record a `paid` field. `say sum fee of roster where paid == false` to see what is still owed.
 6. `say count of roster where paid == false` to see how many still owe, and `say average fee of roster` for the typical fee.
-7. `say get name of roster sorted by highest fee`. Then sort by `name` and read the order. Make a plain list of prices too, and `say prices sorted`.
+7. `say get name of roster sorted by highest fee`. Then sort by `name` and read the order. Make a plain list of prices too, and `say prices sorted`, then `say prices where it > 100`.
 8. Give each record an `id`, and find one with `when first of roster where id == 2`. Then look for an id that isn't there.
 9. Give each record a `city`, and `say count of roster by city`. Then try `sum fee of roster by city` and `average fee of roster by city`.

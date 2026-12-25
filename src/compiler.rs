@@ -2,8 +2,10 @@
 
 use std::collections::HashMap;
 
+use crate::checker::WhereReads;
 use crate::decimal::{Decimal, Rounding};
 use crate::diagnostic::{Diagnostic, Span};
+use crate::parser::IT;
 use crate::parser::{
     Access, Arithmetic, Case, Comparison, Contract, Expr, ExprKind, Logic, Param, Part, Permission,
     Program, Recovery, RoundTo, SigKind, Statement, TextTool,
@@ -304,7 +306,7 @@ pub struct Chunk {
 pub fn compile(program: &Program) -> Result<Chunk, Diagnostic> {
     let mut compiler = Compiler {
         sum_currencies: crate::checker::sum_currencies(program),
-        where_fields: crate::checker::where_fields(program),
+        where_reads: crate::checker::where_reads(program),
         types: crate::checker::program_types(program),
         chunk: Chunk::default(),
         code: Vec::new(),
@@ -342,8 +344,8 @@ pub fn compile(program: &Program) -> Result<Chunk, Diagnostic> {
 struct Compiler {
     /// Currency of each money `sum`, keyed by the span of the whole `sum`.
     sum_currencies: Vec<(Span, String)>,
-    /// The fields each `where` condition reads, found by the checker.
-    where_fields: Vec<(Span, Vec<String>)>,
+    /// What each `where` condition reads from an item, found by the checker.
+    where_reads: Vec<(Span, WhereReads)>,
     /// Every `type`, for the `where` rules of its fields.
     types: Vec<crate::checker::KnownType>,
     chunk: Chunk,
@@ -1496,12 +1498,16 @@ impl Compiler {
     /// `students where score >= 50`: walks the list and keeps each record whose condition
     /// is true. The fields the condition reads are names while it is tested.
     fn filter(&mut self, list: &Expr, condition: &Expr, span: Span) -> Result<(), Diagnostic> {
-        let fields = self
-            .where_fields
+        let reads = self
+            .where_reads
             .iter()
             .find(|(where_span, _)| *where_span == span)
-            .map(|(_, fields)| fields.clone())
-            .unwrap_or_default();
+            .map(|(_, reads)| reads.clone());
+        let (fields, plain) = match reads {
+            Some(WhereReads::Fields(fields)) => (fields, false),
+            Some(WhereReads::Item) => (Vec::new(), true),
+            None => (Vec::new(), false),
+        };
         self.expression(list)?;
         let list_slot = self.fresh_slot();
         self.emit(Op::Store(list_slot), list.span);
@@ -1525,6 +1531,10 @@ impl Compiler {
         self.emit(Op::ItemOf(list_slot), span);
         self.emit(Op::Store(item_slot), span);
         let mut previous = Vec::new();
+        if plain {
+            let it = IT.to_string();
+            previous.push((it.clone(), self.slots.insert(it, item_slot)));
+        }
         for field in &fields {
             let slot = self.fresh_slot();
             self.emit(Op::Load(item_slot), span);

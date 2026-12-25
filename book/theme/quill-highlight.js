@@ -83,6 +83,7 @@
             },
             word("contract", /\brequire\b/),
             word("rule", /\b(?:where|type|as)\b/),
+            word("rule", /(?<=\bwhere |\band |\bor |\bnot )it\b(?!\s*\()/),
             word("rule", /(?<=\btype[ \t]+[A-Z][A-Za-z0-9_]*[ \t]+)is[ \t]+one\b/),
             word("money", /\b(?:round|split|convert)\b/),
             word("chance", /\b(?:random|hash|seed)\b(?=[ \t]+[A-Za-z_"0-9\-])/),
