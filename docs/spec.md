@@ -1196,6 +1196,8 @@ Quill won't guess which one you meant.
 Did you mean:  total = price + 5
 ```
 
+**Words from other languages.** A line that starts with a word such as `if`, `while`, `let`, `def`, `import`, `print` or `class` and can't be read as Quill gets a problem that names Quill's own way. So do `x += 1` and `x++`, `null`, `nil`, `None` and `undefined`, `True` and `False`, a comment with `#` or `//`, and a `{` or `:` that ends a line. None of these words is reserved: a value, a parameter or a function may have such a name. A suggestion is left out when Quill can't tell what was meant.
+
 Integer remainder overflow produces an arithmetic diagnostic rather than a host panic.
 
 Quill never crashes on a mistake in a program. If it ever does, that is a bug in Quill.

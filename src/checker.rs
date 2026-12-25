@@ -9,6 +9,7 @@ use crate::clock::{self, Part as ClockPart};
 use crate::compiler::too_many_digits;
 use crate::decimal::Decimal;
 use crate::diagnostic::{closest_match, Diagnostic, Span};
+use crate::habits;
 use crate::native;
 use crate::parser;
 use crate::parser::{
@@ -1916,6 +1917,28 @@ impl<'a> Checker<'a> {
                     return;
                 }
                 if kind.known() && kind != expected {
+                    let shown = value.to_string();
+                    if matches!(&expected, Kind::Maybe(inner) if **inner == kind) {
+                        let problem = Diagnostic::new(
+                            value.span,
+                            format!(
+                                "{name} gives back {}, so return has to say that {value} was found.\n\
+                                 return found gives a value back, and return missing gives nothing back.",
+                                expected.with_article()
+                            ),
+                        );
+                        // found takes a calculation; anything longer needs brackets.
+                        let wrap = shown.contains(' ')
+                            && matches!(kind, Kind::Bool | Kind::List(_) | Kind::Record(_));
+                        self.problems.push(if shown.contains('\n') {
+                            problem
+                        } else if wrap {
+                            problem.suggest(format!("return found ({shown})"))
+                        } else {
+                            problem.suggest(format!("return found {shown}"))
+                        });
+                        return;
+                    }
                     self.problems.push(Diagnostic::new(
                         value.span,
                         format!(
@@ -1929,17 +1952,25 @@ impl<'a> Checker<'a> {
                 }
             }
             (Some(expected), None) => {
-                self.problems.push(
-                    Diagnostic::new(
-                        span,
-                        format!(
-                            "{name} gives back {}, so return needs a value after it.\n\
-                         return 1 gives a number back.",
-                            expected.with_article()
-                        ),
-                    )
-                    .suggest("return 1"),
+                let example = match &expected {
+                    Kind::Number => Some("return 1"),
+                    Kind::Text => Some("return \"Hello\""),
+                    Kind::Bool => Some("return true"),
+                    Kind::Maybe(_) => Some("return missing"),
+                    _ => None,
+                };
+                let problem = Diagnostic::new(
+                    span,
+                    format!(
+                        "{name} gives back {}, so return needs a value after it.\n\
+                         The value goes on the same line as return.",
+                        expected.with_article()
+                    ),
                 );
+                self.problems.push(match example {
+                    Some(example) => problem.suggest(example),
+                    None => problem,
+                });
             }
             (None, Some(value)) => {
                 self.problems.push(Diagnostic::new(
@@ -2023,7 +2054,7 @@ impl<'a> Checker<'a> {
 
     fn call_statement(&mut self, name: &str, name_span: Span, args: &[Expr]) {
         let Some(func) = self.func(name) else {
-            self.missing_function(name, name_span);
+            self.missing_function(name, name_span, args);
             return;
         };
         if let Some(result) = &func.result {
@@ -2901,7 +2932,7 @@ impl<'a> Checker<'a> {
         kind
     }
 
-    fn missing_function(&mut self, name: &str, span: Span) {
+    fn missing_function(&mut self, name: &str, span: Span, args: &[Expr]) {
         if let Some(later) = self.function_later(name, span.line) {
             let in_example = self.program.statements.iter().any(|statement| {
                 matches!(
@@ -2976,7 +3007,18 @@ impl<'a> Checker<'a> {
             ),
         );
         let names = self.functions.iter().map(|func| func.name.as_str());
-        self.problems.push(match closest_match(name, names) {
+        let closest = closest_match(name, names);
+        if closest.is_none() {
+            if let Some(why) = habits::statement_word(name) {
+                let problem = Diagnostic::new(span, why);
+                self.problems.push(match args {
+                    [value] if habits::shows(name) => problem.suggest(format!("say {value}")),
+                    _ => problem,
+                });
+                return;
+            }
+        }
+        self.problems.push(match closest {
             Some(fixed) => problem.suggest(fixed.to_string()),
             None => problem.suggest(format!("fn {name}() -> number\n  return 1")),
         });
@@ -3840,7 +3882,7 @@ impl<'a> Checker<'a> {
                     self.can_ask(*name_span);
                 }
                 let Some(func) = self.call_fn(name, args) else {
-                    self.missing_function(name, *name_span);
+                    self.missing_function(name, *name_span, args);
                     return Kind::Unknown;
                 };
                 // The call read with `as` is handled by what handles the whole line. Any
@@ -5488,6 +5530,18 @@ impl<'a> Checker<'a> {
                     gone.span.line
                 ),
             )
+        } else if let Some(truth) = habits::truth(name) {
+            let fixed = Expr {
+                kind: ExprKind::Bool(truth),
+                span: expr.span,
+            };
+            Diagnostic::new(
+                expr.span,
+                format!("Quill writes {truth} in small letters.\nCapitals matter in every name."),
+            )
+            .suggest((context.rewrite)(&replace(context.top, expr.span, &fixed)))
+        } else if habits::means_missing(name) {
+            self.other_missing(name, expr, context)
         } else {
             let problem = Diagnostic::new(
                 expr.span,
@@ -5510,6 +5564,35 @@ impl<'a> Checker<'a> {
         };
         self.problems.push(problem);
         Kind::Unknown
+    }
+
+    /// `null` and its relatives. The line is only rewritten where `missing` can stand:
+    /// in a comparison, or in the return of a function that gives a maybe back.
+    fn other_missing(&self, name: &str, expr: &Expr, context: &Context) -> Diagnostic {
+        let problem = Diagnostic::new(
+            expr.span,
+            format!(
+                "Quill has no {name}. A value that might not be there is a maybe.\n\
+                 A function that gives back maybe number ends with return found 5 or return missing, \
+                 and price == missing asks whether there is a price."
+            ),
+        );
+        let fixed = Expr {
+            kind: ExprKind::Missing,
+            span: expr.span,
+        };
+        let line = (context.rewrite)(&replace(context.top, expr.span, &fixed));
+        let gives_maybe = self
+            .in_function
+            .as_ref()
+            .and_then(|name| self.func(name))
+            .is_some_and(|func| matches!(func.result, Some(Kind::Maybe(_))));
+        let compares = matches!(context.top.kind, ExprKind::Compare { .. });
+        if compares || (gives_maybe && line == "return missing") {
+            problem.suggest(line)
+        } else {
+            problem
+        }
     }
 
     fn lookup(&self, name: &str) -> Option<&KnownValue> {

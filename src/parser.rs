@@ -26,6 +26,7 @@ use std::fmt;
 use crate::clock::{Part as ClockPart, Unit};
 use crate::decimal::{Decimal, Rounding};
 use crate::diagnostic::{closest_match, Diagnostic, Span};
+use crate::habits;
 use crate::lexer::{Piece, Token, TokenKind};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1817,6 +1818,15 @@ impl<'a> Parser<'a> {
                  It goes after ->, as in -> maybe number.",
             )
             .suggest("-> maybe number")),
+            TokenKind::Identifier(name) if self.console_log(name) => Err(self.stray_print(token)),
+            // `if (x > 3)` with more after it or under it. On its own it may call a function named `if`.
+            TokenKind::Identifier(name)
+                if self.peek_at(1).kind == TokenKind::LeftParen
+                    && habits::statement_word(name).is_some()
+                    && (self.starts_block() || self.brackets_then_more()) =>
+            {
+                Err(self.stray_name(name, token))
+            }
             TokenKind::Identifier(name) if self.peek_at(1).kind == TokenKind::LeftParen => {
                 let name = name.clone();
                 self.call_statement(name)
@@ -2066,6 +2076,9 @@ impl<'a> Parser<'a> {
         let steps = self.access_steps()?;
         if self.peek().kind != TokenKind::Equals {
             let place = write_steps_string(&steps);
+            if let Some(problem) = self.shortcut_change(&format!("{name}{place}")) {
+                return Err(problem);
+            }
             return Err(Diagnostic::new(
                 name_span,
                 format!(
@@ -2271,6 +2284,23 @@ impl<'a> Parser<'a> {
             }
         };
         self.advance();
+        if self.peek().kind == TokenKind::Comma {
+            let comma = self.advance().clone();
+            let problem = Diagnostic::new(
+                comma.span(),
+                "for takes one name, which holds the item for this pass.\n\
+                 To number the items as well, create var place = 0 before the for, \
+                 and start its lines with set place = place + 1.",
+            );
+            if let TokenKind::Identifier(item) = self.advance().kind.clone() {
+                if self.advance().kind == TokenKind::In {
+                    if let Ok(list) = self.expression() {
+                        return Err(problem.suggest(format!("for {item} in {list}")));
+                    }
+                }
+            }
+            return Err(problem);
+        }
         if self.peek().kind != TokenKind::In {
             let found = self.peek();
             return Err(Diagnostic::new(
@@ -2304,7 +2334,7 @@ impl<'a> Parser<'a> {
                 .suggest(format!("for {name} in {start}..{start}")));
             }
             Some(self.expression()?)
-        } else if self.at_end_of_line() {
+        } else if self.at_end_of_line() || self.colon_at_end() {
             None
         } else {
             let found = self.peek();
@@ -2322,6 +2352,9 @@ impl<'a> Parser<'a> {
             Some(end) => format!("{start}..{end}"),
             None => start.to_string(),
         };
+        if self.colon_at_end() {
+            return Err(no_colon(self.peek().span()).suggest(format!("for {name} in {end_shown}")));
+        }
         if !self.at_end_of_line() {
             let found = self.peek();
             return Err(Diagnostic::new(
@@ -2499,12 +2532,7 @@ impl<'a> Parser<'a> {
             None
         };
         if !self.at_end_of_line() {
-            return Err(Diagnostic::new(
-                self.peek().span(),
-                "The lines of a function go below it, indented, one statement per line.\n\
-                 Finish the first line, then put the work underneath.",
-            )
-            .suggest(format!("fn {name}() -> number\n  return 1")));
+            return Err(self.after_signature(&name, &params, result.as_ref()));
         }
         while self.peek().kind == TokenKind::Newline {
             self.advance();
@@ -2568,6 +2596,72 @@ impl<'a> Parser<'a> {
             body,
             span: keyword.span(),
         })
+    }
+
+    /// Something on the `fn` line after the function's kinds, where the line should end.
+    fn after_signature(
+        &mut self,
+        name: &str,
+        params: &[Param],
+        result: Option<&SigKind>,
+    ) -> Diagnostic {
+        let extra = self.peek().clone();
+        let written: Vec<String> = params
+            .iter()
+            .map(|param| {
+                let kind = param.kind.written();
+                match &param.rule {
+                    Some(rule) => format!("{}: {kind} {rule}", param.name),
+                    None => format!("{}: {kind}", param.name),
+                }
+            })
+            .collect();
+        let mut line = format!("fn {name}({})", written.join(", "));
+        if let Some(result) = result {
+            line = format!("{line} -> {}", result.written());
+        }
+        match extra.kind {
+            TokenKind::Fails => {
+                let problem = Diagnostic::new(
+                    extra.span(),
+                    "fails goes on its own line under the fn line, indented.\n\
+                     The first line holds what the function takes and gives back. \
+                     The failures come next, then the work.",
+                );
+                match self.failure_list() {
+                    Ok(names) => {
+                        let names: Vec<String> = names.into_iter().map(|(name, _)| name).collect();
+                        problem.suggest(format!("{line}\n  fails {}", names.join(", ")))
+                    }
+                    Err(_) => problem,
+                }
+            }
+            TokenKind::Colon => {
+                self.advance();
+                if self.at_end_of_line() {
+                    return no_colon(extra.span()).suggest(line);
+                }
+                let problem = Diagnostic::new(
+                    extra.span(),
+                    format!(
+                        "The kind {name} gives back goes after ->, not after a colon.\n\
+                         A colon is for the kind of a parameter, as in n: number."
+                    ),
+                );
+                match self.signature_kind() {
+                    Ok(kind) if result.is_none() => {
+                        problem.suggest(format!("{line} -> {}", kind.written()))
+                    }
+                    _ => problem,
+                }
+            }
+            _ => Diagnostic::new(
+                extra.span(),
+                "The lines of a function go below it, indented, one statement per line.\n\
+                 Finish the first line, then put the work underneath.",
+            )
+            .suggest(line),
+        }
     }
 
     /// `route GET "/bookings/{id}"`, then the indented lines that answer it. It becomes a
@@ -4795,6 +4889,9 @@ impl<'a> Parser<'a> {
             .suggest("average fee of roster"));
         };
         if self.peek().kind != TokenKind::Of {
+            if field_token.kind == TokenKind::Of {
+                return Err(no_field("average", field_token.span()));
+            }
             return Err(Diagnostic::new(
                 self.peek().span(),
                 format!(
@@ -5199,8 +5296,9 @@ impl<'a> Parser<'a> {
                     && match &self.peek_at(1).kind {
                         TokenKind::Identifier(next) => next != "sorted",
                         kind => {
-                            field_name(kind).is_some()
-                                && self.peek_at(2).kind == TokenKind::Of
+                            *kind == TokenKind::Of
+                                || (field_name(kind).is_some()
+                                    && self.peek_at(2).kind == TokenKind::Of)
                         }
                     } =>
             {
@@ -5484,6 +5582,19 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let found = self.peek().clone();
+                let word = if summing { "sum" } else { "get" };
+                if field_token.kind == TokenKind::Of {
+                    return Err(no_field(word, field_token.span()));
+                }
+                if summing && self.at_end_of_line() {
+                    return Err(Diagnostic::new(
+                        found.span(),
+                        format!(
+                            "sum {field} needs both a field and a list.\n\
+                             sum fee of roster adds the fee of each record in roster. {PLAIN_NUMBERS}"
+                        ),
+                    ));
+                }
                 let message = if summing {
                     format!(
                         "sum {field} needs of, and then the list.\n\
@@ -6084,6 +6195,20 @@ impl<'a> Parser<'a> {
             .suggest(format!("say {name}"));
         }
 
+        if let Some(why) = habits::statement_word(name) {
+            let next = &self.peek().kind;
+            if starts_value(next) && *next != TokenKind::Minus {
+                let problem = Diagnostic::new(token.span(), why);
+                return match self.quill_way(name) {
+                    Some(fixed) => problem.suggest(fixed),
+                    None => problem,
+                };
+            }
+        }
+        if let Some(problem) = self.shortcut_change(name) {
+            return problem;
+        }
+
         // A name followed directly by a value: a misspelled keyword or a missing =.
         if matches!(
             self.peek().kind,
@@ -6102,11 +6227,15 @@ impl<'a> Parser<'a> {
                 ),
             );
             let keyword = closest_match(name, ["say", "set", "var", "check", "when", "for"]);
-            return match (self.expression(), keyword) {
+            let value = self.expression();
+            return match (value, keyword) {
                 (Ok(value), Some("say")) => diagnostic.suggest(format!("say {value}")),
                 (_, Some(keyword)) => diagnostic.suggest(keyword),
-                (Ok(value), None) => diagnostic.suggest(format!("{name} = {value}")),
-                (Err(_), None) => diagnostic,
+                // Words left over mean that a missing = isn't the mistake.
+                (Ok(value), None) if self.at_end_of_line() => {
+                    diagnostic.suggest(format!("{name} = {value}"))
+                }
+                _ => diagnostic,
             };
         }
 
@@ -6116,6 +6245,158 @@ impl<'a> Parser<'a> {
             Ok(value) => self.bare_expression(&value),
             Err(problem) => problem,
         }
+    }
+
+    /// The line that starts with `word`, from another language, written the Quill way.
+    /// Only when the whole line is understood, so that the suggestion works as it is.
+    fn quill_way(&mut self, word: &str) -> Option<String> {
+        match word {
+            "if" => {
+                let mut condition = self.expression().ok()?;
+                // `if x = 3` compares in the reader's mind.
+                let mut shown = condition.to_string();
+                if self.peek().kind == TokenKind::Equals {
+                    self.advance();
+                    condition = self.expression().ok()?;
+                    shown = format!("{shown} == {condition}");
+                }
+                while let ExprKind::Group(inner) = condition.kind {
+                    condition = *inner;
+                    shown = condition.to_string();
+                }
+                Some(format!("when\n  {shown} -> say \"yes\""))
+            }
+            "let" | "const" | "val" => {
+                let TokenKind::Identifier(name) = self.advance().kind.clone() else {
+                    return None;
+                };
+                if self.advance().kind != TokenKind::Equals {
+                    return None;
+                }
+                let value = self.expression().ok()?;
+                self.at_end_of_line().then(|| format!("{name} = {value}"))
+            }
+            "import" | "use" | "using" | "include" => {
+                let target = match self.advance().kind.clone() {
+                    TokenKind::Identifier(name) => name,
+                    _ => return None,
+                };
+                self.at_end_of_line().then(|| format!("bring {target}"))
+            }
+            "foreach" => {
+                let TokenKind::Identifier(name) = self.advance().kind.clone() else {
+                    return None;
+                };
+                if self.advance().kind != TokenKind::In {
+                    return None;
+                }
+                let list = self.expression().ok()?;
+                Some(format!("for {name} in {list}"))
+            }
+            _ if habits::shows(word) => {
+                let value = self.expression().ok()?;
+                self.at_end_of_line().then(|| format!("say {value}"))
+            }
+            _ => None,
+        }
+    }
+
+    /// `total += 5` or `total++`, after the name.
+    fn shortcut_change(&mut self, name: &str) -> Option<Diagnostic> {
+        let op = self.peek().clone();
+        let next = self.peek_at(1).clone();
+        let changes = matches!(
+            op.kind,
+            TokenKind::Plus | TokenKind::Minus | TokenKind::Star | TokenKind::Slash
+        );
+        let counts = op.kind == TokenKind::Plus && next.kind == TokenKind::Plus;
+        if !changes || !(next.kind == TokenKind::Equals || counts) {
+            return None;
+        }
+        self.advance();
+        self.advance();
+        let sign = &op.kind;
+        let problem = Diagnostic::new(
+            cover(op.span(), next.span()),
+            format!(
+                "Quill has no {sign}{}. It changes a value with set.\n\
+                 set {name} = {name} {sign} 1 works out the new value on the right, then keeps it. \
+                 {name} has to be created with var.",
+                next.kind
+            ),
+        );
+        let step = if counts {
+            self.at_end_of_line().then(|| "1".to_string())
+        } else {
+            match self.expression() {
+                Ok(value) if !self.at_end_of_line() => {
+                    let _ = value;
+                    None
+                }
+                // `x *= 2 + 3` multiplies by all of it.
+                Ok(value) if matches!(value.kind, ExprKind::Arithmetic { .. }) => {
+                    Some(format!("({value})"))
+                }
+                Ok(value) => Some(value.to_string()),
+                Err(_) => None,
+            }
+        };
+        Some(match step {
+            Some(step) => problem.suggest(format!("set {name} = {name} {sign} {step}")),
+            None => problem,
+        })
+    }
+
+    /// Whether this line starts with `console.log(`.
+    fn console_log(&self, name: &str) -> bool {
+        name == "console"
+            && self.peek_at(1).kind == TokenKind::Dot
+            && self.peek_at(3).kind == TokenKind::LeftParen
+    }
+
+    /// `console.log("hi")`.
+    fn stray_print(&mut self, token: &Token) -> Diagnostic {
+        for _ in 0..4 {
+            self.advance();
+        }
+        let why = habits::statement_word("print").unwrap_or_default();
+        let problem = Diagnostic::new(token.span(), why);
+        match self.expression() {
+            Ok(value) if self.peek().kind == TokenKind::RightParen => {
+                problem.suggest(format!("say {value}"))
+            }
+            _ => problem,
+        }
+    }
+
+    /// Whether the line goes on after the brackets that follow this name: `if (x > 3) say x`.
+    fn brackets_then_more(&self) -> bool {
+        let mut open = 0usize;
+        for token in self.tokens.iter().skip(self.pos + 1) {
+            match token.kind {
+                TokenKind::Newline | TokenKind::EndOfFile => return false,
+                _ if open == 0 && token.span() != self.peek_at(1).span() => return true,
+                TokenKind::LeftParen => open += 1,
+                TokenKind::RightParen => open = open.saturating_sub(1),
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Whether indented lines follow this line, and they aren't the `on` lines of a call.
+    fn starts_block(&self) -> bool {
+        let rest = self.tokens.get(self.pos..).unwrap_or_default();
+        let mut after = rest
+            .iter()
+            .skip_while(|token| token.kind != TokenKind::Newline)
+            .skip_while(|token| token.kind == TokenKind::Newline);
+        after
+            .next()
+            .is_some_and(|token| token.kind == TokenKind::Indent)
+            && after
+                .next()
+                .is_some_and(|token| token.kind != TokenKind::On)
     }
 
     /// A value on a line by itself.
@@ -6615,6 +6896,15 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// Whether a colon is the last thing on this line, as in Python.
+    fn colon_at_end(&self) -> bool {
+        self.peek().kind == TokenKind::Colon
+            && matches!(
+                self.peek_at(1).kind,
+                TokenKind::Newline | TokenKind::EndOfFile
+            )
+    }
+
     fn at_end_of_line(&self) -> bool {
         matches!(
             self.peek().kind,
@@ -6820,6 +7110,34 @@ fn starts_value(kind: &TokenKind) -> bool {
             | TokenKind::Ask
             | TokenKind::Today
             | TokenKind::Now
+    )
+}
+
+/// How to add up a list that holds numbers, not records.
+const PLAIN_NUMBERS: &str = "For a list of plain numbers, create var total = 0, \
+     then add each one in a for: set total = total + n.";
+
+/// `sum of prices`, with no field between the words.
+fn no_field(word: &str, span: Span) -> Diagnostic {
+    let more = match word {
+        "get" => "A list on its own needs no get: use its name.",
+        _ => PLAIN_NUMBERS,
+    };
+    Diagnostic::new(
+        span,
+        format!(
+            "{word} needs the name of a field before of.\n\
+             {word} fee of roster reads the fee of each record in roster. {more}"
+        ),
+    )
+}
+
+/// `for i in 1..3:`, with Python's colon.
+fn no_colon(span: Span) -> Diagnostic {
+    Diagnostic::new(
+        span,
+        "Quill doesn't put a colon at the end of a line.\n\
+         The lines that belong to this one go below it, indented by 2 spaces.",
     )
 }
 

@@ -10,6 +10,8 @@ Changes that are finished but not yet in a release.
 - **`try` in a function that calls itself passes the failure on.** Before, when the inner call failed, the function carried on with a value that wasn't there, so it could give a wrong answer without saying so. If your program has a function that calls itself with `try`, update it. See [Failures](failures.md).
 - The [playground](https://ngwangshalom.github.io/Quill/play/) has 17 more examples, from choices and JSON to a small bank, a loan, a calculator and a Sudoku solver.
 - One of Quill's own words as a parameter, like `fn show(type: text)`, now gets a problem that says so.
+- **Words from other languages get a fix that works.** `if`, `while`, `let`, `print`, `import`, `def`, `x += 1`, `null`, `# note` and others now get a problem that shows how Quill writes it. Before, `if x > 3` suggested `if = x > 3`, which ran and did something else. See [Coming from another language](errors.md#coming-from-another-language).
+- Better suggestions: `return n` in a function that gives a maybe back suggests `return found n`, `fails` on the `fn` line moves to its own line with the parameters kept, and `sum of prices` explains how to add up a plain list.
 - The Sublime Text colors load again. A line in the file was out of place.
 
 ## v0.8.2 (24 December 2026)
