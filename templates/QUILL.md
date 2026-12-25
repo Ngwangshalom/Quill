@@ -44,6 +44,7 @@ check double(21) == 42          -- a test, right next to the code
 |---|---|
 | `quill run FILE.quill` | run a program |
 | `quill check FILE.quill` | find mistakes without running anything |
+| `quill format .` | tidy the layout of every Quill file in this folder |
 | `quill test` | run every `check` and `--- example:` in this folder |
 | `quill explain FILE.quill:LINE` | show how Quill reads one line |
 | `quill new NAME` | start another project from a template |
@@ -56,4 +57,4 @@ check double(21) == 42          -- a test, right next to the code
 - The language specification says exactly what each line means: <https://ngwangshalom.github.io/Quill/appendix-specification.html>
 - Questions, ideas, and bugs: <https://github.com/Ngwangshalom/Quill/issues>
 
-Your editor colors Quill and underlines mistakes as you type, in Cursor and VS Code, and in Vim, Emacs, and Sublime with the files in Quill's `editors` folder.
+Your editor colors Quill and underlines mistakes as you type, in Cursor and VS Code, and in Vim, Emacs, and Sublime with the files in Quill's `editors` folder. Cursor and VS Code also tidy a file when you save it, like `quill format`.

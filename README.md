@@ -96,7 +96,7 @@ Building from source needs [Rust](https://rustup.rs): `cargo install --git https
 
 **[The Quill Programming Language](https://ngwangshalom.github.io/Quill/)** is a book that teaches Quill from the very beginning, for new and experienced programmers. It grows with the language, and every example in it is tested. Its source is in [book/src](book/src/SUMMARY.md).
 
-The first time you run Quill, Cursor and VS Code get Quill's own colors, the feather on every `.quill` file, and underlines for mistakes. The feather is pale on a dark editor and deep blue on a light one. Each kind of word has its own color: `say` is nib orange `#F0A35E`, `when` is feather blue `#7EAEF5`, and `true` is green `#5ECA8C`. Vim, Emacs, and Sublime detect `.quill` files from [`editors`](editors). `quill lsp` sends the same mistakes to any editor. Set `QUILL_NO_EDITOR_SETUP=1` to leave Cursor and VS Code alone.
+The first time you run Quill, Cursor and VS Code get Quill's own colors, the feather on every `.quill` file, and underlines for mistakes, and they tidy a file when you save it. The feather is pale on a dark editor and deep blue on a light one. Each kind of word has its own color: `say` is nib orange `#F0A35E`, `when` is feather blue `#7EAEF5`, and `true` is green `#5ECA8C`. Vim, Emacs, and Sublime detect `.quill` files from [`editors`](editors). `quill lsp` sends the same mistakes to any editor. Set `QUILL_NO_EDITOR_SETUP=1` to leave Cursor and VS Code alone.
 
 ## A tour of Quill
 
@@ -400,7 +400,9 @@ Quill stopped here before running anything.
 |---|---|
 | `quill run file.quill` | Run a program |
 | `quill check file.quill` | Find errors without running anything |
-| `quill lsp` | Underline those errors in an editor |
+| `quill format file.quill` | Tidy the layout: spaces, blank lines and indentation |
+| `quill format folder` | Tidy every Quill file in a folder and its subfolders |
+| `quill lsp` | Underline those errors in an editor, and tidy a file there |
 | `quill test` | Run project test files and count executed checks and doc examples |
 | `quill test file.quill` | Run one file and count its executed checks and doc examples |
 | `quill test folder` | Run the test files in one folder and its subfolders |
@@ -445,6 +447,7 @@ Quill is for backend engineering, financial software, automation, reliable busin
 - [x] `maybe`, `found`, `missing`, and exhaustive `when`
 - [x] `fails`, `fail`, `on` and `try`
 - [x] `quill explain`
+- [x] `quill format`
 
 **Running**
 - [x] Bytecode compiler and virtual machine

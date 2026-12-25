@@ -1,10 +1,10 @@
 {
   "name": "quill",
   "displayName": "Quill",
-  "description": "Quill colors, the feather icon, and mistake underlines for .quill files.",
+  "description": "Quill colors, the feather icon, mistake underlines, and tidying on save for .quill files.",
   "main": "./extension.js",
   "activationEvents": ["onLanguage:quill"],
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "quill",
   "license": "Apache-2.0",
   "engines": {
@@ -16,7 +16,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In Restricted Mode, Quill colors .quill files and shows the feather. Underlining mistakes runs quill lsp, so it starts once you trust the folder."
+      "description": "In Restricted Mode, Quill colors .quill files and shows the feather. Underlining mistakes and tidying a file on save run quill lsp, so they start once you trust the folder."
     }
   },
   "contributes": {
@@ -24,7 +24,9 @@
       "[quill]": {
         "editor.tabSize": 2,
         "editor.insertSpaces": true,
-        "editor.detectIndentation": false
+        "editor.detectIndentation": false,
+        "editor.formatOnSave": true,
+        "editor.defaultFormatter": "quill.quill"
       }
     },
     "languages": [

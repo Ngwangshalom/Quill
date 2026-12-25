@@ -21,7 +21,9 @@ Usage:
   quill run FILE.quill         Run a program
   quill FILE.quill             Same thing: a file on its own runs
   quill check FILE.quill       Find problems without running anything
-  quill lsp                    Report those problems to an editor
+  quill format FILE.quill      Tidy the layout: spaces, blank lines and indentation
+  quill format FOLDER          Tidy every Quill file in that folder
+  quill lsp                    Report those problems to an editor, and tidy files there
   quill test                   Run every check and doc example in this folder
   quill test FILE.quill        Run one file and report its checks
   quill test FOLDER            Run every check and doc example in that folder
@@ -353,6 +355,7 @@ out. It never updates by itself. Set QUILL_NO_UPDATE_CHECK=1 to turn this off.
 
 The first time Quill runs, it quietly adds Quill's own colors and the feather
 icon for .quill files to Cursor and VS Code, and underlines mistakes as you type.
+Those editors also tidy a .quill file when you save it, like quill format.
 The feather is pale on a dark editor and deep blue on a light one.
 Reload the editor window to see them, and again after an update.
 Set QUILL_NO_EDITOR_SETUP=1 to leave your editor alone.
@@ -371,9 +374,9 @@ Examples:
   quill new orders backend
 ";
 
-const COMMANDS: [&str; 11] = [
-    "run", "check", "lsp", "tokens", "test", "explain", "new", "update", "upgrade", "help",
-    "version",
+const COMMANDS: [&str; 12] = [
+    "run", "check", "format", "lsp", "tokens", "test", "explain", "new", "update", "upgrade",
+    "help", "version",
 ];
 
 /// Quill follows a program down as deep as it is nested, and the first thread's stack
@@ -430,6 +433,7 @@ fn command(args: &[&str]) -> ExitCode {
         [path] if path.contains(['.', '/', '\\']) => run(path),
         ["run", path] => run(path),
         ["check", path] => check(path),
+        ["format", path] => format_files(path),
         ["tokens", path] => tokens(path),
         ["test"] => test(None),
         ["test", path] => test(Some(path)),
@@ -442,6 +446,24 @@ fn command(args: &[&str]) -> ExitCode {
                  Run it without a file to test the project folder."
                     .to_string(),
                 Some("quill test".to_string()),
+            );
+            ExitCode::FAILURE
+        }
+        ["format"] => {
+            fail(
+                "quill format needs a file, or a folder for every Quill file in it.\n\
+                 A dot is the folder you are in."
+                    .to_string(),
+                Some("quill format .".to_string()),
+            );
+            ExitCode::FAILURE
+        }
+        // The name other languages' tools have for it.
+        ["fmt", rest @ ..] => {
+            let target = rest.first().unwrap_or(&".");
+            fail(
+                "Quill's command for a tidy layout is a whole word: format.".to_string(),
+                Some(format!("quill format {target}")),
             );
             ExitCode::FAILURE
         }
@@ -845,8 +867,88 @@ fn invalid_project_name(name: &str) -> Option<(String, Option<String>)> {
     ))
 }
 
+/// Gives a file, or every Quill file in a folder, the standard layout.
+fn format_files(target: &str) -> ExitCode {
+    let folder = Path::new(target);
+    let mut files = Vec::new();
+    if folder.is_dir() {
+        if let Err(message) = collect_files(folder, &|_| true, &mut files) {
+            fail(message, None);
+            return ExitCode::FAILURE;
+        }
+        files.sort();
+        if files.is_empty() {
+            println!("There are no Quill files in {target}.");
+            return ExitCode::SUCCESS;
+        }
+    } else {
+        files.push(PathBuf::from(target));
+    }
+
+    let (mut changed, mut tidy, mut failed) = (0, 0, 0);
+    for path in &files {
+        let shown = relative(path, Path::new("."));
+        let Some(source) = read(path.to_str().unwrap_or(&shown)) else {
+            failed += 1;
+            continue;
+        };
+        match quill::layout::format(&source) {
+            Ok(formatted) if formatted == source => {
+                tidy += 1;
+                if !folder.is_dir() {
+                    println!("{shown} already has the standard layout.");
+                }
+            }
+            Ok(formatted) => match fs::write(path, formatted) {
+                Ok(()) => {
+                    changed += 1;
+                    println!("Formatted {shown}.");
+                }
+                Err(err) => {
+                    failed += 1;
+                    fail(
+                        format!(
+                            "Quill couldn't write {shown}: {err}.\n\
+                             Check that you're allowed to change the file."
+                        ),
+                        None,
+                    );
+                }
+            },
+            Err(problem) => {
+                failed += 1;
+                let _ = finish(&shown, &source, Err(vec![problem]));
+            }
+        }
+    }
+    if folder.is_dir() {
+        let count = |many: usize| format!("{many} {}", if many == 1 { "file" } else { "files" });
+        println!();
+        print!("{} formatted, {tidy} already tidy", count(changed));
+        if failed > 0 {
+            print!(", {failed} left alone because of a problem");
+        }
+        println!(".");
+    }
+    if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
 /// Files under `dir` that contain a `check` or a `--- example:` line.
 fn collect_tests(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+    collect_files(dir, &file_has_tests, files)
+}
+
+/// The Quill files under `dir` that `wanted` picks. Folders starting with `.`, `target`,
+/// and links are skipped.
+fn collect_files(
+    dir: &Path,
+    wanted: &dyn Fn(&Path) -> bool,
+    files: &mut Vec<PathBuf>,
+) -> Result<(), String> {
     let entries = fs::read_dir(dir).map_err(|err| {
         format!(
             "Quill couldn't look through {}: {err}.\n\
@@ -875,8 +977,8 @@ fn collect_tests(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
             continue;
         }
         if kind.is_dir() {
-            collect_tests(&path, files)?;
-        } else if quill::quill_stem(&name).is_some() && file_has_tests(&path) {
+            collect_files(&path, wanted, files)?;
+        } else if quill::quill_stem(&name).is_some() && wanted(&path) {
             files.push(path);
         }
     }
