@@ -24,7 +24,7 @@ We pledge to make taking part in Quill a harassment-free experience for everyone
 
 ## Scope
 
-This applies in every Quill space: the repository, issues, pull requests, Discussions, and anywhere you represent the project.
+This applies in every Quill space: the repository, issues, pull requests, and anywhere you represent the project.
 
 ## Reporting
 

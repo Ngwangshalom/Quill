@@ -487,7 +487,7 @@ Quill is built in the open, and contributions of every size are welcome: code, d
 
 1. Read [CONTRIBUTING.md](CONTRIBUTING.md)
 2. Look for issues labeled [`good first issue`](../../labels/good%20first%20issue)
-3. Join the conversation in [Discussions](../../discussions)
+3. Ask a question or share an idea in an [issue](../../issues)
 
 Please follow our [Code of Conduct](CODE_OF_CONDUCT.md) in all project spaces.
 
