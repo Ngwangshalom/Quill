@@ -97,6 +97,48 @@ If the line has a problem, `quill explain` shows it too. A broken [contract](con
 | `sya "hi"` | Quill doesn't know what to do with sya here. | `say "hi"` |
 | `x = 1 < y < 10` | Quill compares two values at a time. | `1 < y and y < 10` |
 
+## Coming from another language
+
+If you know Python, JavaScript or another language, your fingers will type its words. Quill recognizes the common ones and shows its own way:
+
+```quill,error
+age = 20
+if age >= 18
+  say "Welcome"
+```
+
+```output
+Problem on line 2 of example.quill:
+
+    if age >= 18
+    ^^
+Quill has no if. It makes every decision with when.
+Each case goes on its own line below when: the condition, ->, then what to do. The last case can be else.
+
+Did you mean:  when
+  age >= 18 -> say "yes"
+```
+
+| You write | Quill writes |
+|---|---|
+| `if x > 3` | `when`, then `x > 3 -> say "big"` on the next line |
+| `while` | `for i in 1..10`, or a function that calls itself |
+| `let x = 5` | `x = 5`, or `var x = 5` when it changes later |
+| `x += 1` | `set x = x + 1` |
+| `print("hi")` | `say "hi"` |
+| `def`, `function` | `fn double(n: number) -> number` |
+| `import math` | `bring math` |
+| `class`, `struct` | `type Booking` |
+| `null`, `None` | `missing`, for a [maybe](maybe.md) |
+| `# note`, `// note` | `-- note` |
+| `{` or `:` at the end of a line | nothing: indent the lines below by 2 spaces |
+
+These words aren't reserved, so `use = 3` still creates a value called `use`.
+
+A **Did you mean** shows the shape of the fix. For `if`, Quill can't know what you want to do, so it writes `say "yes"` where your own line goes. When Quill can't tell what you meant at all, it explains and leaves the suggestion out.
+
+## Programs that are too deep
+
 A program can also be too deep or too long for Quill to read: more than 64 brackets or blocks inside each other, or more than 500 steps in one value, like `1 + 1 + 1 + ...`. Programs people write don't come near that, but a program written by another program might. Quill says where it stopped reading. Give a part of the value its own name, and go on from there.
 
 ## If Quill ever crashes

@@ -358,6 +358,10 @@ impl Lexer {
                     None => continue,
                 },
                 '-' => self.one_or_two('>', TokenKind::Minus, TokenKind::Arrow),
+                '#' if !self.in_code => return Err(self.other_comment("#", line, column)),
+                '/' if !self.in_code && self.peek_next() == Some('/') => {
+                    return Err(self.other_comment("//", line, column));
+                }
                 '.' if self.peek_next() == Some('.') => {
                     self.advance();
                     self.advance();
@@ -379,6 +383,19 @@ impl Lexer {
                 '"' => self.text(line, column)?,
                 c if c.is_ascii_digit() => self.number(line, column)?,
                 c if c.is_alphabetic() || c == '_' => self.word(),
+                '{' if self.opens_block(&tokens) => {
+                    return Err(Diagnostic::new(
+                        Span {
+                            file: 0,
+                            line,
+                            column,
+                            length: 1,
+                        },
+                        "Quill doesn't put braces around lines.\n\
+                         The lines that belong to this one go below it, indented by 2 spaces. \
+                         They end where the indentation ends.",
+                    ));
+                }
                 other => return Err(unexpected(other, line, column)),
             };
 
@@ -863,6 +880,52 @@ impl Lexer {
             .copied()
             .take(text.chars().count())
             .eq(text.chars())
+    }
+
+    /// Whether the `{` just ahead ends its line and opens a block, as in `if (x > 3) {`.
+    /// After `=` or inside brackets it starts a record in other languages instead.
+    fn opens_block(&self, tokens: &[Token]) -> bool {
+        let ends_line = self
+            .chars
+            .iter()
+            .skip(self.pos)
+            .skip_while(|c| **c == '{')
+            .find(|c| **c == '\n' || !c.is_whitespace())
+            .is_none_or(|c| *c == '\n');
+        !self.in_code
+            && ends_line
+            && tokens.last().is_some_and(|token| {
+                !matches!(
+                    token.kind,
+                    TokenKind::Equals
+                        | TokenKind::Newline
+                        | TokenKind::LeftParen
+                        | TokenKind::Comma
+                        | TokenKind::Colon
+                        | TokenKind::Return
+                        | TokenKind::List
+                )
+            })
+    }
+
+    /// `# note` or `// note`, a comment in other languages.
+    fn other_comment(&mut self, mark: &str, line: usize, column: usize) -> Diagnostic {
+        let rest = self.take_while(|c| c != '\n');
+        let note = rest.trim_start_matches(['#', '/']).trim();
+        let note = if note.is_empty() { "a note" } else { note };
+        Diagnostic::new(
+            Span {
+                file: 0,
+                line,
+                column,
+                length: mark.len(),
+            },
+            format!(
+                "Quill writes a comment with --, not with {mark}.\n\
+                 Everything after -- on the line is a note for the reader."
+            ),
+        )
+        .suggest(format!("-- {note}"))
     }
 
     fn take_while(&mut self, keep: impl Fn(char) -> bool) -> String {

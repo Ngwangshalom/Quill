@@ -720,9 +720,12 @@ fn execute(
                     Some(index) => Some(field_name(chunk, index, span)?),
                     None => None,
                 };
-                let field = field_name(chunk, name, span)?;
+                let field = match name {
+                    Some(index) => Some(field_name(chunk, index, span)?),
+                    None => None,
+                };
                 let list = pop(&mut stack, span)?;
-                stack.push(sum_field(list, &field, code.as_deref(), span)?);
+                stack.push(sum_field(list, field.as_deref(), code.as_deref(), span)?);
             }
             Op::Group {
                 by,
@@ -761,10 +764,13 @@ fn execute(
                 stack.push(gather(source, &field, &nested, span)?);
             }
             Op::AverageField { name, list } => {
-                let field = field_name(chunk, name, span)?;
+                let field = match name {
+                    Some(index) => Some(field_name(chunk, index, span)?),
+                    None => None,
+                };
                 let written = field_name(chunk, list, span)?;
                 let source = pop(&mut stack, span)?;
-                stack.push(average_field(source, &field, &written, span)?);
+                stack.push(average_field(source, field.as_deref(), &written, span)?);
             }
             Op::Text(tool) => {
                 let mut args = Vec::with_capacity(tool.arg_count());
@@ -831,9 +837,12 @@ fn execute(
                 chance.seed(n);
             }
             Op::SortBy { name, highest } => {
-                let field = field_name(chunk, name, span)?;
+                let field = match name {
+                    Some(index) => Some(field_name(chunk, index, span)?),
+                    None => None,
+                };
                 let list = pop(&mut stack, span)?;
-                stack.push(sort_by(list, &field, highest, span)?);
+                stack.push(sort_by(list, field.as_deref(), highest, span)?);
             }
             Op::Dup => {
                 let value = stack
@@ -1623,10 +1632,11 @@ fn picked_fields(
     Ok(fields)
 }
 
-/// Adds the field of each record. One record gives that one amount. A missing amount is left out.
+/// Adds `field` of each record, or the items themselves when there is no field. One record
+/// gives that one amount. A missing amount is left out.
 fn sum_field(
     list: Value,
-    field: &str,
+    field: Option<&str>,
     currency: Option<&str>,
     span: Span,
 ) -> Result<Value, Diagnostic> {
@@ -1638,7 +1648,11 @@ fn sum_field(
     let mut total_number: Option<Decimal> = None;
     let mut total_money: Option<(Decimal, String)> = None;
     for item in items {
-        let Some(value) = present(record_field(&item, field, span)?) else {
+        let value = match field {
+            Some(field) => record_field(&item, field, span)?,
+            None => item,
+        };
+        let Some(value) = present(value) else {
             continue;
         };
         match value {
@@ -1720,7 +1734,7 @@ fn group(list: Value, by: &str, measure: Measure, span: Span) -> Result<Value, D
         let (name, value) = match measure {
             Measure::Sum { field, currency } => (
                 field,
-                sum_field(Value::List(members), field, currency, span)?,
+                sum_field(Value::List(members), Some(field), currency, span)?,
             ),
             Measure::Count => (
                 "count",
@@ -1744,7 +1758,7 @@ fn group(list: Value, by: &str, measure: Measure, span: Span) -> Result<Value, D
                 }
                 (
                     field,
-                    average_field(Value::List(members), field, written, span)?,
+                    average_field(Value::List(members), Some(field), written, span)?,
                 )
             }
         };
@@ -1758,7 +1772,7 @@ fn group(list: Value, by: &str, measure: Measure, span: Span) -> Result<Value, D
 /// Money is rounded to its smallest unit, half to even, as banks do.
 fn average_field(
     source: Value,
-    field: &str,
+    field: Option<&str>,
     written: &str,
     span: Span,
 ) -> Result<Value, Diagnostic> {
@@ -1775,8 +1789,12 @@ fn average_field(
     let mut total = Decimal::ZERO;
     let mut count: i128 = 0;
     let mut currency: Option<String> = None;
-    for item in &items {
-        let Some(value) = present(record_field(item, field, span)?) else {
+    for item in items {
+        let value = match field {
+            Some(field) => record_field(&item, field, span)?,
+            None => item,
+        };
+        let Some(value) = present(value) else {
             continue;
         };
         let amount = match value {
@@ -1802,8 +1820,9 @@ fn average_field(
         return Err(Diagnostic::new(
             span,
             format!(
-                "There is nothing to average: {written} has no {field}.\n\
-                 An average needs at least one. Check count of {written} first, in a when."
+                "There is nothing to average: {written} has no {}.\n\
+                 An average needs at least one. Check count of {written} first, in a when.",
+                field.unwrap_or("amounts")
             ),
         ));
     }
@@ -1891,14 +1910,27 @@ fn split_text(text: &str, separator: Value, span: Span) -> Result<Value, Diagnos
     ))
 }
 
-/// The records in order of one field. Records with the same value keep their order.
-fn sort_by(list: Value, field: &str, highest: bool, span: Span) -> Result<Value, Diagnostic> {
+/// The records in order of one field, or the items themselves when they aren't records.
+/// Those with the same value keep their order.
+fn sort_by(
+    list: Value,
+    field: Option<&str>,
+    mut highest: bool,
+    span: Span,
+) -> Result<Value, Diagnostic> {
     let Value::List(items) = list else {
         return Err(internal(span, "a sort of something that isn't a list"));
     };
     let mut keyed = Vec::with_capacity(items.len());
     for item in items {
-        let key = record_field(&item, field, span)?;
+        let key = match (&item, field) {
+            (Value::Record(_), Some(field)) => record_field(&item, field, span)?,
+            // `prices sorted by highest`: the word is the order, not a field.
+            (_, field) => {
+                highest = field == Some("highest");
+                item.clone()
+            }
+        };
         keyed.push((key, item));
     }
     keyed.sort_by(|(left, _), (right, _)| {
@@ -2752,6 +2784,55 @@ say (all at 2).place
     }
 
     #[test]
+    fn sum_of_and_average_of_read_the_items_of_a_list() {
+        for (source, said) in [
+            ("say sum of list 0.1, 0.2\n", "0.3\n"),
+            ("say sum of list 2 USD, 3.50 USD\n", "5.50 USD\n"),
+            ("say sum of list of number\n", "0\n"),
+            ("say \"In all {sum of list 1, 2}\"\n", "In all 3\n"),
+            ("say average of list 2, 3.50\n", "2.75\n"),
+            // Rounded to cents, as the average of a field is.
+            ("say average of list 1 USD, 1 USD, 0 USD\n", "0.67 USD\n"),
+            // A missing item isn't counted either.
+            (
+                "fn big(n: number) -> maybe number\n  when\n    n > 1 -> return found n\n    \
+                 else -> return missing\n\
+                 fn typical(ns: list of maybe number) -> number\n  return average of ns\n\
+                 say typical(list big(1), big(2), big(3))\n",
+                "2.5\n",
+            ),
+            // An empty list of money is zero in its currency.
+            (
+                "fn till(fees: list of USD) -> USD\n  return sum of fees\n\
+                 item = record fee = 2 USD\nitems = list item\n\
+                 say till(get fee of items where fee > 9 USD)\n",
+                "0 USD\n",
+            ),
+            // A missing item is left out.
+            (
+                "fn big(n: number) -> maybe number\n  when\n    n > 1 -> return found n\n    \
+                 else -> return missing\n\
+                 fn total(ns: list of maybe number) -> number\n  return sum of ns\n\
+                 say total(list big(1), big(2), big(3))\n",
+                "5\n",
+            ),
+        ] {
+            let program = crate::parser::parse(&crate::lexer::lex(source).unwrap()).unwrap();
+            crate::checker::check(&program).unwrap();
+            let chunk = crate::compiler::compile(&program).unwrap();
+            assert_eq!(output(&chunk).unwrap(), said, "{source}");
+        }
+    }
+
+    #[test]
+    fn an_average_of_an_empty_list_stops() {
+        let stopped = run_source("prices = list of number\nsay average of prices\n").unwrap_err();
+        assert!(stopped
+            .message
+            .starts_with("There is nothing to average: prices has no amounts."));
+    }
+
+    #[test]
     fn an_empty_sum_of_money_keeps_the_currency() {
         let source = "\
 fn fee_for(name: text) -> maybe USD
@@ -2796,6 +2877,35 @@ say average fee of list quiet
         let problem = run_source(source).unwrap_err();
         assert!(problem.message.contains("nothing to average"));
         assert!(problem.message.contains("list quiet has no fee"));
+    }
+
+    #[test]
+    fn sorted_puts_a_plain_list_in_order() {
+        for (value, said) in [
+            ("list 10, 9, 2.5 sorted", "2.5, 9, 10"),
+            ("list 10, 9, 2.5 sorted by highest", "10, 9, 2.5"),
+            ("list 10, 9, 2.5 sorted by lowest", "2.5, 9, 10"),
+            (
+                "list \"omar\", \"Amina\", \"John\" sorted",
+                "Amina, John, omar",
+            ),
+            ("list 5 USD, 2 USD sorted by highest", "5 USD, 2 USD"),
+            (
+                "list date \"2026-12-04\", date \"2025-01-31\" sorted",
+                "2025-01-31, 2026-12-04",
+            ),
+            ("count of (list of number sorted)", "0"),
+            ("(list 3, 1 sorted) at 1", "1"),
+            ("sum of list 3, 1 sorted", "4"),
+            ("join (list \"b\", \"a\" sorted) with \"-\"", "a-b"),
+        ] {
+            let said = format!("{said}\n");
+            assert_eq!(
+                run_source(&format!("say {value}\n")).unwrap(),
+                said,
+                "{value}"
+            );
+        }
     }
 
     #[test]
@@ -2920,6 +3030,41 @@ fn withdraw(balance: USD, amount: USD) -> USD
         assert!(problem
             .message
             .starts_with("pay takes amount from 1 USD through 100 USD"));
+    }
+
+    #[test]
+    fn where_reads_each_item_of_a_plain_list_as_it() {
+        let before = "xs = list 5, 1, 4, 2\nlimit = 2\nnames = list \"Amina\", \"Omar\"\n\
+                      tip = record amount = 3\ntips = list tip\n";
+        for (value, said) in [
+            ("xs where it > limit", "5, 4"),
+            ("xs where it > 1 and it < 5", "4, 2"),
+            ("xs where it % 2 == 0 sorted", "2, 4"),
+            ("xs where it > 1 where it < 5", "4, 2"),
+            ("xs where it > 100", "an empty list"),
+            ("sum of xs where it > limit", "9"),
+            ("count of xs where it > limit", "2"),
+            ("names where it starts with \"A\"", "Amina"),
+            ("list true, false, true where it", "true, true"),
+            ("list 5 USD, 2 USD where it > 3 USD", "5 USD"),
+            // An inner list has its own it, and the outer one is back after it.
+            ("xs where it < sum of (xs where it > 4) and it > 1", "4, 2"),
+            (
+                "get amount of tips where amount < sum of (xs where it > 4)",
+                "3",
+            ),
+        ] {
+            let source = format!("{before}say {value}\n");
+            assert_eq!(run_source(&source).unwrap(), format!("{said}\n"), "{value}");
+        }
+        // A value called it is hidden inside where, and the same afterwards.
+        let hidden = "it = 7\nxs = list 1, 9\nsay xs where it > 5\nsay it\n";
+        assert_eq!(run_source(hidden).unwrap(), "9\n7\n");
+        // A field called it is still the field.
+        let field = "a = record it = 1\nb = record it = 2\nrows = list a, b\nsay get it of rows where it > 1\n";
+        assert_eq!(run_source(field).unwrap(), "2\n");
+        let inside = "fn big(ns: list of number, low: number) -> list of number\n  return ns where it > low\nsay big((list 1, 5, 9), 4)\n";
+        assert_eq!(run_source(inside).unwrap(), "5, 9\n");
     }
 
     #[test]

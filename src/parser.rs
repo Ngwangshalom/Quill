@@ -26,6 +26,7 @@ use std::fmt;
 use crate::clock::{Part as ClockPart, Unit};
 use crate::decimal::{Decimal, Rounding};
 use crate::diagnostic::{closest_match, Diagnostic, Span};
+use crate::habits;
 use crate::lexer::{Piece, Token, TokenKind};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -753,6 +754,13 @@ pub enum ExprKind {
         of_span: Span,
         list: Box<Expr>,
     },
+    /// `sum of prices`, or `average of prices`. Reads the items of a list. A missing item is
+    /// left out.
+    Total {
+        average: bool,
+        of_span: Span,
+        list: Box<Expr>,
+    },
     /// `get fee of roster`, or `get name, age, fee of roster`.
     /// One field is a list of those values. Several fields are a list of records
     /// that keep only those fields. A missing amount is left out of a single field.
@@ -859,10 +867,12 @@ pub enum ExprKind {
         list: Box<Expr>,
     },
     /// `roster sorted by fee` puts the lowest first. `sorted by highest fee` puts the
-    /// highest first. Records with the same value keep their order.
+    /// highest first. Records with the same value keep their order. With no field, as in
+    /// `prices sorted`, the items themselves are put in order. `prices sorted by highest`
+    /// has the field `highest` here: only the kind of the list tells it from a field.
     Sorted {
         list: Box<Expr>,
-        field: String,
+        field: Option<String>,
         field_span: Span,
         highest: bool,
         sorted_span: Span,
@@ -1108,6 +1118,7 @@ impl Expr {
                 rate.collect_names(names);
             }
             ExprKind::Sum { list, .. }
+            | ExprKind::Total { list, .. }
             | ExprKind::Get { list, .. }
             | ExprKind::Count { list, .. }
             | ExprKind::First { list, .. }
@@ -1148,7 +1159,12 @@ impl Expr {
                 list, condition, ..
             } => {
                 list.collect_names(names);
-                condition.collect_names(names);
+                // `it` is each item of this list, not a name from outside.
+                for name in condition.names() {
+                    if name != IT && !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
             }
             ExprKind::When(arms) => {
                 for arm in arms {
@@ -1332,6 +1348,9 @@ impl fmt::Display for Expr {
             }
             ExprKind::At { list, index, .. } => write!(f, "{list} at {index}"),
             ExprKind::Field { record, name, .. } => write!(f, "{record}.{name}"),
+            ExprKind::Total { average, list, .. } => {
+                write!(f, "{} of {list}", total_word(*average))
+            }
             ExprKind::Sum { field, list, .. } => write!(f, "sum {field} of {list}"),
             ExprKind::Get { fields, list, .. } => {
                 write!(f, "get ")?;
@@ -1376,7 +1395,10 @@ impl fmt::Display for Expr {
                 ..
             } => {
                 let order = if *highest { "highest " } else { "" };
-                write!(f, "{list} sorted by {order}{field}")
+                match field {
+                    Some(field) => write!(f, "{list} sorted by {order}{field}"),
+                    None => write!(f, "{list} sorted"),
+                }
             }
             ExprKind::Tool {
                 tool, value, args, ..
@@ -1817,6 +1839,15 @@ impl<'a> Parser<'a> {
                  It goes after ->, as in -> maybe number.",
             )
             .suggest("-> maybe number")),
+            TokenKind::Identifier(name) if self.console_log(name) => Err(self.stray_print(token)),
+            // `if (x > 3)` with more after it or under it. On its own it may call a function named `if`.
+            TokenKind::Identifier(name)
+                if self.peek_at(1).kind == TokenKind::LeftParen
+                    && habits::statement_word(name).is_some()
+                    && (self.starts_block() || self.brackets_then_more()) =>
+            {
+                Err(self.stray_name(name, token))
+            }
             TokenKind::Identifier(name) if self.peek_at(1).kind == TokenKind::LeftParen => {
                 let name = name.clone();
                 self.call_statement(name)
@@ -2066,6 +2097,9 @@ impl<'a> Parser<'a> {
         let steps = self.access_steps()?;
         if self.peek().kind != TokenKind::Equals {
             let place = write_steps_string(&steps);
+            if let Some(problem) = self.shortcut_change(&format!("{name}{place}")) {
+                return Err(problem);
+            }
             return Err(Diagnostic::new(
                 name_span,
                 format!(
@@ -2271,6 +2305,23 @@ impl<'a> Parser<'a> {
             }
         };
         self.advance();
+        if self.peek().kind == TokenKind::Comma {
+            let comma = self.advance().clone();
+            let problem = Diagnostic::new(
+                comma.span(),
+                "for takes one name, which holds the item for this pass.\n\
+                 To number the items as well, create var place = 0 before the for, \
+                 and start its lines with set place = place + 1.",
+            );
+            if let TokenKind::Identifier(item) = self.advance().kind.clone() {
+                if self.advance().kind == TokenKind::In {
+                    if let Ok(list) = self.expression() {
+                        return Err(problem.suggest(format!("for {item} in {list}")));
+                    }
+                }
+            }
+            return Err(problem);
+        }
         if self.peek().kind != TokenKind::In {
             let found = self.peek();
             return Err(Diagnostic::new(
@@ -2304,7 +2355,7 @@ impl<'a> Parser<'a> {
                 .suggest(format!("for {name} in {start}..{start}")));
             }
             Some(self.expression()?)
-        } else if self.at_end_of_line() {
+        } else if self.at_end_of_line() || self.colon_at_end() {
             None
         } else {
             let found = self.peek();
@@ -2322,6 +2373,9 @@ impl<'a> Parser<'a> {
             Some(end) => format!("{start}..{end}"),
             None => start.to_string(),
         };
+        if self.colon_at_end() {
+            return Err(no_colon(self.peek().span()).suggest(format!("for {name} in {end_shown}")));
+        }
         if !self.at_end_of_line() {
             let found = self.peek();
             return Err(Diagnostic::new(
@@ -2499,12 +2553,7 @@ impl<'a> Parser<'a> {
             None
         };
         if !self.at_end_of_line() {
-            return Err(Diagnostic::new(
-                self.peek().span(),
-                "The lines of a function go below it, indented, one statement per line.\n\
-                 Finish the first line, then put the work underneath.",
-            )
-            .suggest(format!("fn {name}() -> number\n  return 1")));
+            return Err(self.after_signature(&name, &params, result.as_ref()));
         }
         while self.peek().kind == TokenKind::Newline {
             self.advance();
@@ -2568,6 +2617,72 @@ impl<'a> Parser<'a> {
             body,
             span: keyword.span(),
         })
+    }
+
+    /// Something on the `fn` line after the function's kinds, where the line should end.
+    fn after_signature(
+        &mut self,
+        name: &str,
+        params: &[Param],
+        result: Option<&SigKind>,
+    ) -> Diagnostic {
+        let extra = self.peek().clone();
+        let written: Vec<String> = params
+            .iter()
+            .map(|param| {
+                let kind = param.kind.written();
+                match &param.rule {
+                    Some(rule) => format!("{}: {kind} {rule}", param.name),
+                    None => format!("{}: {kind}", param.name),
+                }
+            })
+            .collect();
+        let mut line = format!("fn {name}({})", written.join(", "));
+        if let Some(result) = result {
+            line = format!("{line} -> {}", result.written());
+        }
+        match extra.kind {
+            TokenKind::Fails => {
+                let problem = Diagnostic::new(
+                    extra.span(),
+                    "fails goes on its own line under the fn line, indented.\n\
+                     The first line holds what the function takes and gives back. \
+                     The failures come next, then the work.",
+                );
+                match self.failure_list() {
+                    Ok(names) => {
+                        let names: Vec<String> = names.into_iter().map(|(name, _)| name).collect();
+                        problem.suggest(format!("{line}\n  fails {}", names.join(", ")))
+                    }
+                    Err(_) => problem,
+                }
+            }
+            TokenKind::Colon => {
+                self.advance();
+                if self.at_end_of_line() {
+                    return no_colon(extra.span()).suggest(line);
+                }
+                let problem = Diagnostic::new(
+                    extra.span(),
+                    format!(
+                        "The kind {name} gives back goes after ->, not after a colon.\n\
+                         A colon is for the kind of a parameter, as in n: number."
+                    ),
+                );
+                match self.signature_kind() {
+                    Ok(kind) if result.is_none() => {
+                        problem.suggest(format!("{line} -> {}", kind.written()))
+                    }
+                    _ => problem,
+                }
+            }
+            _ => Diagnostic::new(
+                extra.span(),
+                "The lines of a function go below it, indented, one statement per line.\n\
+                 Finish the first line, then put the work underneath.",
+            )
+            .suggest(line),
+        }
     }
 
     /// `route GET "/bookings/{id}"`, then the indented lines that answer it. It becomes a
@@ -4223,14 +4338,24 @@ impl<'a> Parser<'a> {
             let keyword = self.advance().clone();
             let outside = std::mem::replace(&mut self.in_where, true);
             if !self.operand_ahead() {
-                return Err(Diagnostic::new(
+                let problem = Diagnostic::new(
                     keyword.span(),
                     format!(
                         "where needs a condition after it.\n\
-                         {list} where score >= 50 keeps the records whose score is 50 or more."
+                         roster where score >= 50 keeps the records whose score is 50 or more. \
+                         In a list with no records, {IT} is each item: prices where {IT} > 100."
                     ),
-                )
-                .suggest(format!("{list} where score >= 50")));
+                );
+                // `prices where > 100`, with it left out.
+                let compares = Comparison::from_token(&self.peek().kind);
+                let fixed = compares.and_then(|op| {
+                    self.advance();
+                    let right = self.sum().ok()?;
+                    Some(format!("{list} where {IT} {} {right}", op.symbol()))
+                });
+                return Err(
+                    problem.suggest(fixed.unwrap_or_else(|| format!("{list} where score >= 50")))
+                );
             }
             let condition = self.or();
             self.in_where = outside;
@@ -4246,18 +4371,34 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `roster sorted by fee`, `roster sorted by highest fee`, or `sorted by lowest fee`.
+    /// `roster sorted by fee`, `roster sorted by highest fee`, or `sorted by lowest fee`;
+    /// for a list with no records, `prices sorted` or `prices sorted by highest`.
     fn sorted(&mut self, list: Expr) -> Result<Expr, Diagnostic> {
         let keyword = self.advance().clone();
         if !is_word(self.peek(), "by") {
-            return Err(Diagnostic::new(
-                keyword.span(),
-                format!(
-                    "sorted needs by and the field to put in order.\n\
-                     {list} sorted by fee puts the lowest fee first."
-                ),
-            )
-            .suggest(format!("{list} sorted by fee")));
+            // `roster sorted fee`, with by left out.
+            if let TokenKind::Identifier(next) = &self.peek().kind {
+                if next != "to" {
+                    return Err(Diagnostic::new(
+                        keyword.span(),
+                        format!(
+                            "sorted needs by before what to put in order.\n\
+                             {list} sorted by {next} says what the order follows."
+                        ),
+                    )
+                    .suggest(format!("{list} sorted by {next}")));
+                }
+            }
+            return Ok(Expr {
+                span: cover(list.span, keyword.span()),
+                kind: ExprKind::Sorted {
+                    list: Box::new(list),
+                    field: None,
+                    field_span: keyword.span(),
+                    highest: false,
+                    sorted_span: keyword.span(),
+                },
+            });
         }
         self.advance();
         // In `sorted by highest where ...` highest is the field, and where goes on.
@@ -4287,7 +4428,7 @@ impl<'a> Parser<'a> {
                 format!(
                     "sorted by needs the name of a field, but found {}.\n\
                      {list} sorted by fee puts the lowest fee first. \
-                     sorted by highest fee puts the highest first.",
+                     A list of numbers or text needs no field: prices sorted.",
                     describe(&field_token.kind)
                 ),
             )
@@ -4298,7 +4439,7 @@ impl<'a> Parser<'a> {
             span: cover(list.span, field_token.span()),
             kind: ExprKind::Sorted {
                 list: Box::new(list),
-                field,
+                field: Some(field),
                 field_span: field_token.span(),
                 highest,
                 sorted_span: keyword.span(),
@@ -4785,6 +4926,10 @@ impl<'a> Parser<'a> {
     /// `average fee of roster`: the sum of that field, divided by how many there are.
     fn average_expr(&mut self) -> Result<Expr, Diagnostic> {
         let keyword = self.advance().clone();
+        // `average of of events` reads a field named `of`.
+        if self.peek().kind == TokenKind::Of && self.peek_at(1).kind != TokenKind::Of {
+            return self.total_expr(&keyword, true);
+        }
         let field_token = self.advance().clone();
         let Some(field) = field_name(&field_token.kind) else {
             return Err(Diagnostic::new(
@@ -4798,11 +4943,12 @@ impl<'a> Parser<'a> {
             return Err(Diagnostic::new(
                 self.peek().span(),
                 format!(
-                    "average {field} needs of, and then the list.\n\
-                     average {field} of roster adds that field of each record and divides by how many there are."
+                    "average {field} needs of before the list.\n\
+                     average of prices is the average of the numbers in prices. \
+                     average fee of roster is the fee of a typical record."
                 ),
             )
-            .suggest(format!("average {field} of roster")));
+            .suggest(format!("average of {field}")));
         }
         let of_token = self.advance().clone();
         if !starts_value(&self.peek().kind) {
@@ -5199,8 +5345,9 @@ impl<'a> Parser<'a> {
                     && match &self.peek_at(1).kind {
                         TokenKind::Identifier(next) => next != "sorted",
                         kind => {
-                            field_name(kind).is_some()
-                                && self.peek_at(2).kind == TokenKind::Of
+                            *kind == TokenKind::Of
+                                || (field_name(kind).is_some()
+                                    && self.peek_at(2).kind == TokenKind::Of)
                         }
                     } =>
             {
@@ -5305,11 +5452,53 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// `sum of prices` or `average of prices`, after the first word.
+    fn total_expr(&mut self, keyword: &Token, average: bool) -> Result<Expr, Diagnostic> {
+        let word = total_word(average);
+        let of_token = self.advance().clone();
+        if !starts_value(&self.peek().kind) {
+            return Err(Diagnostic::new(
+                of_token.span(),
+                format!(
+                    "of needs the list after it, but found {}.\n\
+                     {word} of prices reads the numbers in prices. \
+                     {word} fee of roster reads the fee of each record.",
+                    describe(&self.peek().kind)
+                ),
+            )
+            .suggest(format!("{word} of prices")));
+        }
+        let list = self.unary()?;
+        let list = self.filters(list)?;
+        if !self.splitting && is_word(self.peek(), "by") {
+            return Err(Diagnostic::new(
+                self.peek().span(),
+                format!(
+                    "by groups records, so {word} needs a field before of.\n\
+                     {word} fee of orders by status gives one row for each status."
+                ),
+            )
+            .suggest(format!("{word} fee of {list} by status")));
+        }
+        Ok(Expr {
+            span: cover(keyword.span(), list.span),
+            kind: ExprKind::Total {
+                average,
+                of_span: of_token.span(),
+                list: Box::new(list),
+            },
+        })
+    }
+
     /// `sum fee of roster`, `get fee of roster`, or `get bookings with acts in roster`.
     fn ask_expr(&mut self) -> Result<Expr, Diagnostic> {
         let keyword = self.advance().clone();
         let summing = keyword.kind == TokenKind::Sum;
         let field_token = self.peek().clone();
+        // `sum of of events` adds a field named `of`.
+        if summing && field_token.kind == TokenKind::Of && self.peek_at(1).kind != TokenKind::Of {
+            return self.total_expr(&keyword, false);
+        }
         let Some(field) = field_name(&field_token.kind) else {
             let message = if summing {
                 "sum needs the name of the amount.\n\
@@ -5484,23 +5673,31 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let found = self.peek().clone();
-                let message = if summing {
-                    format!(
-                        "sum {field} needs of, and then the list.\n\
-                         sum {field} of roster adds that field of each record."
+                if field_token.kind == TokenKind::Of {
+                    return Err(Diagnostic::new(
+                        field_token.span(),
+                        "get needs the name of a field before of.\n\
+                         get fee of roster reads the fee of each record in roster. \
+                         A list on its own needs no get: use its name.",
+                    ));
+                }
+                if summing {
+                    return Err(Diagnostic::new(
+                        found.span(),
+                        format!(
+                            "sum {field} needs of before the list.\n\
+                             sum of prices adds the numbers in prices. \
+                             sum fee of roster adds the fee of each record."
+                        ),
                     )
-                } else {
-                    format!(
-                        "get {written_fields} needs of, or with.\n\
-                         get fee of roster takes one field. get name, fee of roster takes several. \
-                         get bookings with acts in roster brings the acts with the bookings."
-                    )
-                };
-                let suggestion = if summing {
-                    format!("sum {field} of roster")
-                } else {
-                    format!("get {field} of roster")
-                };
+                    .suggest(format!("sum of {field}")));
+                }
+                let message = format!(
+                    "get {written_fields} needs of, or with.\n\
+                     get fee of roster takes one field. get name, fee of roster takes several. \
+                     get bookings with acts in roster brings the acts with the bookings."
+                );
+                let suggestion = format!("get {field} of roster");
                 Err(Diagnostic::new(found.span(), message).suggest(suggestion))
             }
         }
@@ -6084,6 +6281,20 @@ impl<'a> Parser<'a> {
             .suggest(format!("say {name}"));
         }
 
+        if let Some(why) = habits::statement_word(name) {
+            let next = &self.peek().kind;
+            if starts_value(next) && *next != TokenKind::Minus {
+                let problem = Diagnostic::new(token.span(), why);
+                return match self.quill_way(name) {
+                    Some(fixed) => problem.suggest(fixed),
+                    None => problem,
+                };
+            }
+        }
+        if let Some(problem) = self.shortcut_change(name) {
+            return problem;
+        }
+
         // A name followed directly by a value: a misspelled keyword or a missing =.
         if matches!(
             self.peek().kind,
@@ -6102,11 +6313,15 @@ impl<'a> Parser<'a> {
                 ),
             );
             let keyword = closest_match(name, ["say", "set", "var", "check", "when", "for"]);
-            return match (self.expression(), keyword) {
+            let value = self.expression();
+            return match (value, keyword) {
                 (Ok(value), Some("say")) => diagnostic.suggest(format!("say {value}")),
                 (_, Some(keyword)) => diagnostic.suggest(keyword),
-                (Ok(value), None) => diagnostic.suggest(format!("{name} = {value}")),
-                (Err(_), None) => diagnostic,
+                // Words left over mean that a missing = isn't the mistake.
+                (Ok(value), None) if self.at_end_of_line() => {
+                    diagnostic.suggest(format!("{name} = {value}"))
+                }
+                _ => diagnostic,
             };
         }
 
@@ -6116,6 +6331,158 @@ impl<'a> Parser<'a> {
             Ok(value) => self.bare_expression(&value),
             Err(problem) => problem,
         }
+    }
+
+    /// The line that starts with `word`, from another language, written the Quill way.
+    /// Only when the whole line is understood, so that the suggestion works as it is.
+    fn quill_way(&mut self, word: &str) -> Option<String> {
+        match word {
+            "if" => {
+                let mut condition = self.expression().ok()?;
+                // `if x = 3` compares in the reader's mind.
+                let mut shown = condition.to_string();
+                if self.peek().kind == TokenKind::Equals {
+                    self.advance();
+                    condition = self.expression().ok()?;
+                    shown = format!("{shown} == {condition}");
+                }
+                while let ExprKind::Group(inner) = condition.kind {
+                    condition = *inner;
+                    shown = condition.to_string();
+                }
+                Some(format!("when\n  {shown} -> say \"yes\""))
+            }
+            "let" | "const" | "val" => {
+                let TokenKind::Identifier(name) = self.advance().kind.clone() else {
+                    return None;
+                };
+                if self.advance().kind != TokenKind::Equals {
+                    return None;
+                }
+                let value = self.expression().ok()?;
+                self.at_end_of_line().then(|| format!("{name} = {value}"))
+            }
+            "import" | "use" | "using" | "include" => {
+                let target = match self.advance().kind.clone() {
+                    TokenKind::Identifier(name) => name,
+                    _ => return None,
+                };
+                self.at_end_of_line().then(|| format!("bring {target}"))
+            }
+            "foreach" => {
+                let TokenKind::Identifier(name) = self.advance().kind.clone() else {
+                    return None;
+                };
+                if self.advance().kind != TokenKind::In {
+                    return None;
+                }
+                let list = self.expression().ok()?;
+                Some(format!("for {name} in {list}"))
+            }
+            _ if habits::shows(word) => {
+                let value = self.expression().ok()?;
+                self.at_end_of_line().then(|| format!("say {value}"))
+            }
+            _ => None,
+        }
+    }
+
+    /// `total += 5` or `total++`, after the name.
+    fn shortcut_change(&mut self, name: &str) -> Option<Diagnostic> {
+        let op = self.peek().clone();
+        let next = self.peek_at(1).clone();
+        let changes = matches!(
+            op.kind,
+            TokenKind::Plus | TokenKind::Minus | TokenKind::Star | TokenKind::Slash
+        );
+        let counts = op.kind == TokenKind::Plus && next.kind == TokenKind::Plus;
+        if !changes || !(next.kind == TokenKind::Equals || counts) {
+            return None;
+        }
+        self.advance();
+        self.advance();
+        let sign = &op.kind;
+        let problem = Diagnostic::new(
+            cover(op.span(), next.span()),
+            format!(
+                "Quill has no {sign}{}. It changes a value with set.\n\
+                 set {name} = {name} {sign} 1 works out the new value on the right, then keeps it. \
+                 {name} has to be created with var.",
+                next.kind
+            ),
+        );
+        let step = if counts {
+            self.at_end_of_line().then(|| "1".to_string())
+        } else {
+            match self.expression() {
+                Ok(value) if !self.at_end_of_line() => {
+                    let _ = value;
+                    None
+                }
+                // `x *= 2 + 3` multiplies by all of it.
+                Ok(value) if matches!(value.kind, ExprKind::Arithmetic { .. }) => {
+                    Some(format!("({value})"))
+                }
+                Ok(value) => Some(value.to_string()),
+                Err(_) => None,
+            }
+        };
+        Some(match step {
+            Some(step) => problem.suggest(format!("set {name} = {name} {sign} {step}")),
+            None => problem,
+        })
+    }
+
+    /// Whether this line starts with `console.log(`.
+    fn console_log(&self, name: &str) -> bool {
+        name == "console"
+            && self.peek_at(1).kind == TokenKind::Dot
+            && self.peek_at(3).kind == TokenKind::LeftParen
+    }
+
+    /// `console.log("hi")`.
+    fn stray_print(&mut self, token: &Token) -> Diagnostic {
+        for _ in 0..4 {
+            self.advance();
+        }
+        let why = habits::statement_word("print").unwrap_or_default();
+        let problem = Diagnostic::new(token.span(), why);
+        match self.expression() {
+            Ok(value) if self.peek().kind == TokenKind::RightParen => {
+                problem.suggest(format!("say {value}"))
+            }
+            _ => problem,
+        }
+    }
+
+    /// Whether the line goes on after the brackets that follow this name: `if (x > 3) say x`.
+    fn brackets_then_more(&self) -> bool {
+        let mut open = 0usize;
+        for token in self.tokens.iter().skip(self.pos + 1) {
+            match token.kind {
+                TokenKind::Newline | TokenKind::EndOfFile => return false,
+                _ if open == 0 && token.span() != self.peek_at(1).span() => return true,
+                TokenKind::LeftParen => open += 1,
+                TokenKind::RightParen => open = open.saturating_sub(1),
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Whether indented lines follow this line, and they aren't the `on` lines of a call.
+    fn starts_block(&self) -> bool {
+        let rest = self.tokens.get(self.pos..).unwrap_or_default();
+        let mut after = rest
+            .iter()
+            .skip_while(|token| token.kind != TokenKind::Newline)
+            .skip_while(|token| token.kind == TokenKind::Newline);
+        after
+            .next()
+            .is_some_and(|token| token.kind == TokenKind::Indent)
+            && after
+                .next()
+                .is_some_and(|token| token.kind != TokenKind::On)
     }
 
     /// A value on a line by itself.
@@ -6615,6 +6982,15 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// Whether a colon is the last thing on this line, as in Python.
+    fn colon_at_end(&self) -> bool {
+        self.peek().kind == TokenKind::Colon
+            && matches!(
+                self.peek_at(1).kind,
+                TokenKind::Newline | TokenKind::EndOfFile
+            )
+    }
+
     fn at_end_of_line(&self) -> bool {
         matches!(
             self.peek().kind,
@@ -6823,6 +7199,27 @@ fn starts_value(kind: &TokenKind) -> bool {
     )
 }
 
+/// Each item of a plain list inside its `where`: `prices where it > 100`. A name anywhere else.
+pub const IT: &str = "it";
+
+/// The word that starts `sum of prices` or `average of prices`.
+pub fn total_word(average: bool) -> &'static str {
+    if average {
+        "average"
+    } else {
+        "sum"
+    }
+}
+
+/// `for i in 1..3:`, with Python's colon.
+fn no_colon(span: Span) -> Diagnostic {
+    Diagnostic::new(
+        span,
+        "Quill doesn't put a colon at the end of a line.\n\
+         The lines that belong to this one go below it, indented by 2 spaces.",
+    )
+}
+
 /// Whether `token` is the plain word `word`, such as `to` or `cents`.
 fn is_word(token: &Token, word: &str) -> bool {
     matches!(&token.kind, TokenKind::Identifier(name) if name == word)
@@ -6908,6 +7305,7 @@ fn contains_record_expr(expr: &Expr) -> bool {
         ExprKind::Field { record, .. } => contains_record_expr(record),
         ExprKind::Clock { args, .. } => args.iter().any(contains_record_expr),
         ExprKind::Sum { list, .. }
+        | ExprKind::Total { list, .. }
         | ExprKind::Get { list, .. }
         | ExprKind::Count { list, .. }
         | ExprKind::First { list, .. }
@@ -7212,6 +7610,57 @@ mod tests {
 
         let err = error("check greeting ==");
         assert!(err.message.contains("needs a value on its right"));
+    }
+
+    #[test]
+    fn where_with_only_a_comparison_suggests_it() {
+        let err = error("say prices where > 100\n");
+        assert_eq!(err.suggestion.as_deref(), Some("prices where it > 100"));
+    }
+
+    #[test]
+    fn a_plain_sort_is_written_back() {
+        for line in [
+            "say prices sorted",
+            "say prices sorted by highest",
+            "say first of prices sorted",
+            "say join (names sorted) with \", \"",
+        ] {
+            assert_eq!(statements(&format!("{line}\n")), vec![line]);
+        }
+        assert_eq!(statements("sorted = 3\nsay sorted\n").len(), 2);
+        let err = error("say roster sorted fee\n");
+        assert_eq!(err.suggestion.as_deref(), Some("roster sorted by fee"));
+        let err = error("say prices sorted highest\n");
+        assert_eq!(err.suggestion.as_deref(), Some("prices sorted by highest"));
+    }
+
+    #[test]
+    fn sum_of_a_list_is_written_back() {
+        assert_eq!(statements("say sum of prices\n"), vec!["say sum of prices"]);
+        assert_eq!(
+            statements("say sum of of events\n"),
+            vec!["say sum of of events"]
+        );
+
+        let err = error("say sum prices\n");
+        assert_eq!(err.suggestion.as_deref(), Some("sum of prices"));
+        assert_eq!(
+            statements("say average of prices / 2\n"),
+            vec!["say average of prices / 2"]
+        );
+        assert_eq!(statements("average = 3\nsay average\n").len(), 2);
+        let err = error("say average prices\n");
+        assert_eq!(err.suggestion.as_deref(), Some("average of prices"));
+        let err = error("say average of\n");
+        assert_eq!(err.suggestion.as_deref(), Some("average of prices"));
+        let err = error("say sum of\n");
+        assert_eq!(err.suggestion.as_deref(), Some("sum of prices"));
+        let err = error("say sum of orders by city\n");
+        assert_eq!(
+            err.suggestion.as_deref(),
+            Some("sum fee of orders by status")
+        );
     }
 
     #[test]
@@ -8182,7 +8631,7 @@ mod tests {
         ] {
             let program = parse_source(source).unwrap();
             assert!(
-                format!("{program:?}").contains(&format!("field: \"{field}\"")),
+                format!("{program:?}").contains(&format!("field: Some(\"{field}\")")),
                 "{program:?}"
             );
         }

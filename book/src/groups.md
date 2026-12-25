@@ -486,7 +486,7 @@ Did you mean:  venue
 
 ## Asking for one field
 
-When the list holds records, `sum` and `get` read one field from all of them. One record gives that one amount: `sum fees of school`. `get name, fee of roster` keeps several fields together. A dot reaches a field further in: `get place of desk.bookings`, or `get gpa of school.acceptances`. `count of roster` says how many records the list has, `average fee of roster` gives the typical fee, and `roster sorted by fee` puts them in order. [Asking for data](asking.md) shows each form. `for` stays when each record needs its own step.
+`sum of prices` adds up a list of numbers or money, and `average of prices` gives the typical one. When the list holds records, `sum` and `get` read one field from all of them. One record gives that one amount: `sum fees of school`. `get name, fee of roster` keeps several fields together. A dot reaches a field further in: `get place of desk.bookings`, or `get gpa of school.acceptances`. `count of roster` says how many records the list has, `average fee of roster` gives the typical fee, and `roster sorted by fee` puts them in order. [Asking for data](asking.md) shows each form. `for` stays when each record needs its own step.
 
 ```quill
 sisters = record name = "Nchang Sisters", fee = 80000 USD
@@ -504,7 +504,7 @@ say get fee of roster
 ## Try it
 
 1. Make a list of three prices and say the second one.
-2. Walk that list with `for` and add the prices into a `var total`.
+2. Walk that list with `for` and add the prices into a `var total`. Then get the same answer with `say sum of prices`.
 3. Make a record for a person, with a name and an age, and say the name.
 4. `split "red,green,blue" by ","`, then `join` the pieces back `with " / "`.
 5. Make a record for an order with `paid = false`, then a copy of it `with paid = true`. Say both.

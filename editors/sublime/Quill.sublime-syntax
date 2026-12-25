@@ -57,9 +57,11 @@ contexts:
       scope: keyword.other.ask.quill
     - match: '\bbearer\b(?=\s+of\b)'
       scope: keyword.other.ask.quill
-    - match: '\baverage\b(?=\s+[A-Za-z_][A-Za-z0-9_]*\s+of\b)'
+    - match: '\baverage\b(?=\s+(?:[A-Za-z_][A-Za-z0-9_]*\s+)?of\b)'
       scope: keyword.other.ask.quill
     - match: '\bsorted\b(?=\s+by\b)'
+      scope: keyword.other.ask.quill
+    - match: '(?<!\bsay )(?<!\bin )(?<!\bof )(?<!\breturn )(?<=[A-Za-z0-9_)"] )\bsorted\b(?=[ \t]*(?:$|--|[),}]))'
       scope: keyword.other.ask.quill
     - match: '\b(fn|return)\b'
       scope: keyword.other.function.quill
@@ -77,6 +79,8 @@ contexts:
         1: keyword.other.rule.quill
         2: keyword.other.rule.quill
     - match: '\b(where|type|as)\b'
+      scope: keyword.other.rule.quill
+    - match: '(?<=\bwhere |\band |\bor |\bnot )it\b(?!\s*\()'
       scope: keyword.other.rule.quill
     - match: '\b(round|split|convert)\b'
       scope: keyword.other.money.quill

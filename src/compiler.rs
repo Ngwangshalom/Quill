@@ -2,8 +2,10 @@
 
 use std::collections::HashMap;
 
+use crate::checker::WhereReads;
 use crate::decimal::{Decimal, Rounding};
 use crate::diagnostic::{Diagnostic, Span};
+use crate::parser::IT;
 use crate::parser::{
     Access, Arithmetic, Case, Comparison, Contract, Expr, ExprKind, Logic, Param, Part, Permission,
     Program, Recovery, RoundTo, SigKind, Statement, TextTool,
@@ -100,10 +102,10 @@ pub enum Op {
     /// Pop a list of records and push a list of records that keep `picks[index]`, in that order.
     Pick(usize),
     /// Pop a list of records and push the sum of one field. A missing amount is left out.
-    /// `name` is the field. `currency` is the code when the field is money, so an empty list
+    /// `name` is the field, or `None` to add the items themselves. `currency` is the code when the field is money, so an empty list
     /// still has a currency.
     SumField {
-        name: usize,
+        name: Option<usize>,
         currency: Option<usize>,
     },
     /// Pop a list of records and push one record for each value of the field `by`, in the
@@ -124,10 +126,10 @@ pub enum Op {
         inner: usize,
     },
     /// Pop a record or a list of records and push the average of one field. A missing amount
-    /// is left out, and money is rounded to its smallest unit. `name` is the field. `list`
-    /// is the list as it was written, for the problem when there is nothing to average.
+    /// is left out, and money is rounded to its smallest unit. `name` is the field, or `None`
+    /// to average the items themselves. `list` is the list as it was written, for the problem when there is nothing to average.
     AverageField {
-        name: usize,
+        name: Option<usize>,
         list: usize,
     },
     /// Pop the tool's values, then the text or list, and push the answer. The values were
@@ -146,10 +148,11 @@ pub enum Op {
     },
     /// Pop a whole number and fix later Random/PickFrom draws to follow from it.
     Seed,
-    /// Pop a list of records and push it in order of the field `constants[name]`.
+    /// Pop a list and push it in order of the field `constants[name]` of each record, or of
+    /// the items themselves when they aren't records.
     /// `highest` puts the highest first. Records with the same value keep their order.
     SortBy {
-        name: usize,
+        name: Option<usize>,
         highest: bool,
     },
     /// Pop the request record and push `found` token or `missing` from Authorization: Bearer.
@@ -303,7 +306,7 @@ pub struct Chunk {
 pub fn compile(program: &Program) -> Result<Chunk, Diagnostic> {
     let mut compiler = Compiler {
         sum_currencies: crate::checker::sum_currencies(program),
-        where_fields: crate::checker::where_fields(program),
+        where_reads: crate::checker::where_reads(program),
         types: crate::checker::program_types(program),
         chunk: Chunk::default(),
         code: Vec::new(),
@@ -341,8 +344,8 @@ pub fn compile(program: &Program) -> Result<Chunk, Diagnostic> {
 struct Compiler {
     /// Currency of each money `sum`, keyed by the span of the whole `sum`.
     sum_currencies: Vec<(Span, String)>,
-    /// The fields each `where` condition reads, found by the checker.
-    where_fields: Vec<(Span, Vec<String>)>,
+    /// What each `where` condition reads from an item, found by the checker.
+    where_reads: Vec<(Span, WhereReads)>,
     /// Every `type`, for the `where` rules of its fields.
     types: Vec<crate::checker::KnownType>,
     chunk: Chunk,
@@ -877,9 +880,17 @@ impl Compiler {
                     self.emit(Op::Pick(index), span);
                 }
             }
-            ExprKind::Sum { field, list, .. } => {
+            ExprKind::Sum { list, .. }
+            | ExprKind::Total {
+                average: false,
+                list,
+                ..
+            } => {
                 self.expression(list)?;
-                let name = self.field_name(field);
+                let name = match &expr.kind {
+                    ExprKind::Sum { field, .. } => Some(self.field_name(field)),
+                    _ => None,
+                };
                 let currency = self
                     .sum_currencies
                     .iter()
@@ -968,9 +979,17 @@ impl Compiler {
                     span,
                 );
             }
-            ExprKind::Average { field, list, .. } => {
+            ExprKind::Average { list, .. }
+            | ExprKind::Total {
+                average: true,
+                list,
+                ..
+            } => {
                 self.expression(list)?;
-                let name = self.field_name(field);
+                let name = match &expr.kind {
+                    ExprKind::Average { field, .. } => Some(self.field_name(field)),
+                    _ => None,
+                };
                 let written = self.field_name(&list.to_string());
                 self.emit(
                     Op::AverageField {
@@ -987,7 +1006,7 @@ impl Compiler {
                 ..
             } => {
                 self.expression(list)?;
-                let name = self.field_name(field);
+                let name = field.as_ref().map(|field| self.field_name(field));
                 self.emit(
                     Op::SortBy {
                         name,
@@ -1479,12 +1498,16 @@ impl Compiler {
     /// `students where score >= 50`: walks the list and keeps each record whose condition
     /// is true. The fields the condition reads are names while it is tested.
     fn filter(&mut self, list: &Expr, condition: &Expr, span: Span) -> Result<(), Diagnostic> {
-        let fields = self
-            .where_fields
+        let reads = self
+            .where_reads
             .iter()
             .find(|(where_span, _)| *where_span == span)
-            .map(|(_, fields)| fields.clone())
-            .unwrap_or_default();
+            .map(|(_, reads)| reads.clone());
+        let (fields, plain) = match reads {
+            Some(WhereReads::Fields(fields)) => (fields, false),
+            Some(WhereReads::Item) => (Vec::new(), true),
+            None => (Vec::new(), false),
+        };
         self.expression(list)?;
         let list_slot = self.fresh_slot();
         self.emit(Op::Store(list_slot), list.span);
@@ -1508,6 +1531,10 @@ impl Compiler {
         self.emit(Op::ItemOf(list_slot), span);
         self.emit(Op::Store(item_slot), span);
         let mut previous = Vec::new();
+        if plain {
+            let it = IT.to_string();
+            previous.push((it.clone(), self.slots.insert(it, item_slot)));
+        }
         for field in &fields {
             let slot = self.fresh_slot();
             self.emit(Op::Load(item_slot), span);

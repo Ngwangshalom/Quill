@@ -1642,14 +1642,16 @@ when solve(board)
       if ((word === "starts" || word === "ends") && /^[ \t]+with\b/.test(rest)) return "text";
       if ((word === "count" || word === "first") && /^\s+of\b/.test(rest)) return "ask";
       if (word === "bearer" && /^\s+of\b/.test(rest)) return "ask";
-      if (word === "average" && /^\s+[A-Za-z_][A-Za-z0-9_]*\s+of\b/.test(rest)) return "ask";
+      if (word === "average" && /^\s+(?:[A-Za-z_][A-Za-z0-9_]*\s+)?of\b/.test(rest)) return "ask";
       if (word === "sorted" && /^\s+by\b/.test(rest)) return "ask";
+      if (word === "sorted" && (prev === "name" || prev === "number" || prev === "string") && /^[ \t]*(?:$|--|[),}])/m.test(rest)) return "ask";
       if (word === "get" || word === "sum" || word === "with") return "ask";
       if ((word === "random" || word === "hash" || word === "seed") && /^[ \t]+[A-Za-z_"0-9\-]/.test(rest)) return "chance";
       if (word === "pick" && /^[ \t]+from\b/.test(rest)) return "chance";
       if ((word === "date" || word === "time") && /^[ \t]+"/.test(rest)) return "clock";
       if ((word === "days" || word === "hours" || word === "minutes" || word === "seconds") && /^[ \t]+between\b/.test(rest)) return "clock";
       if (prev === "number" && UNITS.test(word)) return "clock";
+      if (word === "it" && (prev === "rule" || prev === "logic")) return "rule";
       return KINDS[word] || "name";
     }
 

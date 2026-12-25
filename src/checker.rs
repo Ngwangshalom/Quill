@@ -9,11 +9,12 @@ use crate::clock::{self, Part as ClockPart};
 use crate::compiler::too_many_digits;
 use crate::decimal::Decimal;
 use crate::diagnostic::{closest_match, Diagnostic, Span};
+use crate::habits;
 use crate::native;
 use crate::parser;
 use crate::parser::{
     Access, Arithmetic, Case, Catch, Comparison, Contract, Expr, ExprKind, Handler, Param, Part,
-    Permission, Program, Recovery, RoundTo, Rule, SigKind, Statement, TextTool, ValueArm,
+    Permission, Program, Recovery, RoundTo, Rule, SigKind, Statement, TextTool, ValueArm, IT,
 };
 
 /// The kind of a value.
@@ -180,17 +181,41 @@ pub fn values_before(program: &Program, line: usize) -> Vec<KnownValue> {
     checker.defined
 }
 
-/// For every `where` that filters records: the fields its condition reads. The span
-/// covers the whole `where`.
-pub fn where_fields(program: &Program) -> Vec<(Span, Vec<String>)> {
+/// What the condition of a `where` that filters a list reads from each item.
+#[derive(Debug, Clone, PartialEq)]
+pub enum WhereReads {
+    /// These fields of a record, each by its name.
+    Fields(Vec<String>),
+    /// The item itself, named `it`.
+    Item,
+}
+
+/// What every `where` that filters a list reads. The span covers the whole `where`.
+pub fn where_reads(program: &Program) -> Vec<(Span, WhereReads)> {
     let mut checker = Checker::new(program);
     for statement in &program.statements {
         checker.statement(statement);
     }
-    checker.where_fields
+    checker.where_reads
 }
 
-/// The currency of every `sum` whose field is money. The span covers the whole `sum`.
+/// Whether `sorted` can put values of this kind in order.
+fn in_order(kind: &Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Number | Kind::Money(_) | Kind::Text | Kind::Date | Kind::Time
+    )
+}
+
+/// Whether `sum` can add values of this kind. A missing one is left out.
+fn is_amount(kind: &Kind) -> bool {
+    match kind {
+        Kind::Maybe(inner) => is_amount(inner),
+        kind => matches!(kind, Kind::Number | Kind::Money(_)),
+    }
+}
+
+/// The currency of every `sum` that adds money. The span covers the whole `sum`.
 pub fn sum_currencies(program: &Program) -> Vec<(Span, String)> {
     let mut checker = Checker::new(program);
     for statement in &program.statements {
@@ -267,8 +292,8 @@ struct Checker<'a> {
     /// More than 0 while checking a `when VALUE` that gives a value, so suggestions
     /// give a value instead of a statement.
     giving: usize,
-    /// See `where_fields`.
-    where_fields: Vec<(Span, Vec<String>)>,
+    /// See `where_reads`.
+    where_reads: Vec<(Span, WhereReads)>,
     /// Every `type` in the program, so a type can be used above the line that writes it.
     types: Vec<KnownType>,
     /// Every `permit`, so a call that names a file or a setting can be checked before running.
@@ -512,7 +537,7 @@ impl<'a> Checker<'a> {
             sum_currencies: Vec::new(),
             gives: Vec::new(),
             giving: 0,
-            where_fields: Vec::new(),
+            where_reads: Vec::new(),
             types: program_types(program),
             permits: program_permits(program),
             modules: program_modules(program),
@@ -1916,6 +1941,28 @@ impl<'a> Checker<'a> {
                     return;
                 }
                 if kind.known() && kind != expected {
+                    let shown = value.to_string();
+                    if matches!(&expected, Kind::Maybe(inner) if **inner == kind) {
+                        let problem = Diagnostic::new(
+                            value.span,
+                            format!(
+                                "{name} gives back {}, so return has to say that {value} was found.\n\
+                                 return found gives a value back, and return missing gives nothing back.",
+                                expected.with_article()
+                            ),
+                        );
+                        // found takes a calculation; anything longer needs brackets.
+                        let wrap = shown.contains(' ')
+                            && matches!(kind, Kind::Bool | Kind::List(_) | Kind::Record(_));
+                        self.problems.push(if shown.contains('\n') {
+                            problem
+                        } else if wrap {
+                            problem.suggest(format!("return found ({shown})"))
+                        } else {
+                            problem.suggest(format!("return found {shown}"))
+                        });
+                        return;
+                    }
                     self.problems.push(Diagnostic::new(
                         value.span,
                         format!(
@@ -1929,17 +1976,25 @@ impl<'a> Checker<'a> {
                 }
             }
             (Some(expected), None) => {
-                self.problems.push(
-                    Diagnostic::new(
-                        span,
-                        format!(
-                            "{name} gives back {}, so return needs a value after it.\n\
-                         return 1 gives a number back.",
-                            expected.with_article()
-                        ),
-                    )
-                    .suggest("return 1"),
+                let example = match &expected {
+                    Kind::Number => Some("return 1"),
+                    Kind::Text => Some("return \"Hello\""),
+                    Kind::Bool => Some("return true"),
+                    Kind::Maybe(_) => Some("return missing"),
+                    _ => None,
+                };
+                let problem = Diagnostic::new(
+                    span,
+                    format!(
+                        "{name} gives back {}, so return needs a value after it.\n\
+                         The value goes on the same line as return.",
+                        expected.with_article()
+                    ),
                 );
+                self.problems.push(match example {
+                    Some(example) => problem.suggest(example),
+                    None => problem,
+                });
             }
             (None, Some(value)) => {
                 self.problems.push(Diagnostic::new(
@@ -2023,7 +2078,7 @@ impl<'a> Checker<'a> {
 
     fn call_statement(&mut self, name: &str, name_span: Span, args: &[Expr]) {
         let Some(func) = self.func(name) else {
-            self.missing_function(name, name_span);
+            self.missing_function(name, name_span, args);
             return;
         };
         if let Some(result) = &func.result {
@@ -2901,7 +2956,7 @@ impl<'a> Checker<'a> {
         kind
     }
 
-    fn missing_function(&mut self, name: &str, span: Span) {
+    fn missing_function(&mut self, name: &str, span: Span, args: &[Expr]) {
         if let Some(later) = self.function_later(name, span.line) {
             let in_example = self.program.statements.iter().any(|statement| {
                 matches!(
@@ -2976,7 +3031,18 @@ impl<'a> Checker<'a> {
             ),
         );
         let names = self.functions.iter().map(|func| func.name.as_str());
-        self.problems.push(match closest_match(name, names) {
+        let closest = closest_match(name, names);
+        if closest.is_none() {
+            if let Some(why) = habits::statement_word(name) {
+                let problem = Diagnostic::new(span, why);
+                self.problems.push(match args {
+                    [value] if habits::shows(name) => problem.suggest(format!("say {value}")),
+                    _ => problem,
+                });
+                return;
+            }
+        }
+        self.problems.push(match closest {
             Some(fixed) => problem.suggest(fixed.to_string()),
             None => problem.suggest(format!("fn {name}() -> number\n  return 1")),
         });
@@ -3840,7 +3906,7 @@ impl<'a> Checker<'a> {
                     self.can_ask(*name_span);
                 }
                 let Some(func) = self.call_fn(name, args) else {
-                    self.missing_function(name, *name_span);
+                    self.missing_function(name, *name_span, args);
                     return Kind::Unknown;
                 };
                 // The call read with `as` is handled by what handles the whole line. Any
@@ -3876,6 +3942,9 @@ impl<'a> Checker<'a> {
                 list,
                 ..
             } => self.sum_kind(expr.span, field, *field_span, list, context),
+            ExprKind::Total { average, list, .. } => {
+                self.total_kind(expr.span, *average, list, context)
+            }
             ExprKind::Get { fields, list, .. } => self.get_kind(fields, list, context),
             ExprKind::When(arms) => self.when_kind(arms, context),
             ExprKind::WhenOf { subject, arms } => {
@@ -3930,8 +3999,16 @@ impl<'a> Checker<'a> {
                 field,
                 field_span,
                 sorted_span,
+                highest,
                 ..
-            } => self.sorted_kind(list, field, *field_span, *sorted_span, context),
+            } => self.sorted_kind(
+                list,
+                field.as_deref(),
+                *field_span,
+                *highest,
+                *sorted_span,
+                context,
+            ),
             ExprKind::Tool {
                 tool,
                 value,
@@ -4124,8 +4201,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The fields of each record in a list. `word` is `get` or `sum`, for the error.
-    fn records_of(&mut self, list: &Expr, word: &str, context: &Context) -> Option<Vec<FieldKind>> {
-        let kind = self.infer(list, context);
+    fn records_in(&mut self, kind: Kind, list: &Expr, word: &str) -> Option<Vec<FieldKind>> {
         match kind {
             Kind::List(item) => match *item {
                 Kind::Record(fields) => Some(fields),
@@ -4249,34 +4325,31 @@ impl<'a> Checker<'a> {
         context: &Context,
     ) -> Kind {
         let list_kind = self.infer(list, context);
-        let fields = match &list_kind {
-            Kind::List(item) => match item.as_ref() {
-                Kind::Record(fields) => fields.clone(),
-                Kind::Unknown => return Kind::Unknown,
-                other => {
-                    self.problems.push(Diagnostic::new(
-                        where_span,
-                        format!(
-                            "where keeps the records whose fields match, but {list} holds {}.\n\
-                             Use where on a list of records, like students where score >= 50. \
-                             To pick from other lists, use for and when.",
-                            other.name()
-                        ),
-                    ));
-                    return Kind::Unknown;
-                }
-            },
+        let item = match &list_kind {
+            Kind::List(item) => item.as_ref(),
             Kind::Unknown => return Kind::Unknown,
             other => {
                 self.problems.push(Diagnostic::new(
                     where_span,
                     format!(
-                        "where keeps the records whose fields match, but {list} is {}.\n\
-                         Use where on a list of records, like students where score >= 50.",
+                        "where keeps some items of a list, but {list} is {}.\n\
+                         Use where on a list, like students where score >= 50, or prices where it > 100.",
                         other.name()
                     ),
                 ));
                 return Kind::Unknown;
+            }
+        };
+        // A plain list has one name to read, `it`, where a record has its fields.
+        let (fields, plain) = match item {
+            Kind::Record(fields) => (fields.clone(), false),
+            Kind::Unknown => return Kind::Unknown,
+            item => {
+                let it = FieldKind {
+                    name: IT.to_string(),
+                    kind: item.clone(),
+                };
+                (vec![it], true)
             }
         };
         let used = condition.names();
@@ -4286,6 +4359,35 @@ impl<'a> Checker<'a> {
                 && self.lookup(name).is_none()
                 && self.choices_of(name).is_none()
         }) {
+            if plain {
+                let problem = Diagnostic::new(
+                    where_span,
+                    format!(
+                        "{list} holds {}, so its items have no {unknown}, \
+                         and there's no value called {unknown}.\n\
+                         Inside where, each item of the list is called it.",
+                        item.name()
+                    ),
+                );
+                self.problems
+                    .push(match compared_to_it(condition, unknown) {
+                        Some(fixed) => problem.suggest(format!("{list} where {fixed}")),
+                        None => problem,
+                    });
+                return Kind::Unknown;
+            }
+            // `roster where it.fee > 100` reads a record the way a plain list is read.
+            if unknown == IT {
+                self.problems.push(Diagnostic::new(
+                    where_span,
+                    format!(
+                        "{list} holds records, and where reads their fields by name, without it.\n\
+                         Their fields are {}. it is each item of a list with no records.",
+                        field_names().collect::<Vec<_>>().join(", ")
+                    ),
+                ));
+                return Kind::Unknown;
+            }
             let problem = Diagnostic::new(
                 where_span,
                 format!(
@@ -4302,6 +4404,22 @@ impl<'a> Checker<'a> {
                 });
             return Kind::Unknown;
         }
+        // `scores where scores > 50` compares the whole list instead of each item.
+        if let (true, ExprKind::Name(name)) = (plain, &list.kind) {
+            if let Some(fixed) = compared_to_it(condition, name) {
+                self.problems.push(
+                    Diagnostic::new(
+                        where_span,
+                        format!(
+                            "{name} is the whole list here, not one item of it.\n\
+                             Inside where, each item of the list is called it."
+                        ),
+                    )
+                    .suggest(format!("{list} where {fixed}")),
+                );
+                return Kind::Unknown;
+            }
+        }
         let mut hidden = Vec::new();
         let mut read = Vec::new();
         for field in &fields {
@@ -4312,7 +4430,11 @@ impl<'a> Checker<'a> {
                 kind: field.kind.clone(),
                 mutable: false,
                 loop_counter: false,
-                created: format!("a field of each record in {list}"),
+                created: if plain {
+                    format!("each item in {list}")
+                } else {
+                    format!("a field of each record in {list}")
+                },
             });
             if used.contains(&field.name) {
                 read.push(field.name.clone());
@@ -4325,14 +4447,20 @@ impl<'a> Checker<'a> {
         for saved in hidden.into_iter().rev() {
             self.restore(saved);
         }
-        self.where_fields.push((span, read));
+        let reads = if plain {
+            WhereReads::Item
+        } else {
+            WhereReads::Fields(read)
+        };
+        self.where_reads.push((span, reads));
         if kind.known() && kind != Kind::Bool {
             self.problems.push(Diagnostic::new(
                 condition.span,
                 format!(
                     "where needs a condition that is true or false, but {condition} is {}.\n\
-                     Compare a field to something, like {}.",
+                     Compare {} to something, like {}.",
                     kind.with_article(),
+                    if plain { IT } else { "a field" },
                     condition_example(condition, &kind)
                 ),
             ));
@@ -4343,6 +4471,96 @@ impl<'a> Checker<'a> {
 
     /// `sum fee of roster`: a number, or money in one currency. One record gives that one amount.
     /// A maybe amount counts when it is found.
+    /// `sum of prices` or `average of prices`: the kind of its items, without the maybe.
+    fn total_kind(&mut self, span: Span, average: bool, list: &Expr, context: &Context) -> Kind {
+        let word = parser::total_word(average);
+        let kind = self.infer(list, context);
+        let item = match &kind {
+            Kind::List(item) => match &**item {
+                Kind::Maybe(inner) => &**inner,
+                item => item,
+            },
+            Kind::Unknown => return Kind::Unknown,
+            other => other,
+        };
+        match (&kind, item) {
+            (_, Kind::Unknown) => Kind::Unknown,
+            (Kind::List(_), Kind::Number) => Kind::Number,
+            (Kind::List(_), Kind::Money(code)) => {
+                if !average {
+                    self.sum_currencies.push((span, code.clone()));
+                }
+                Kind::Money(code.clone())
+            }
+            (whole, Kind::Record(fields)) => {
+                let holds = match whole {
+                    Kind::List(_) => "holds records",
+                    _ => "is a record",
+                };
+                let problem = Diagnostic::new(
+                    list.span,
+                    format!(
+                        "{list} {holds}, so {word} needs a field before of.\n\
+                         {word} fee of roster reads the fee of each record."
+                    ),
+                );
+                let field = fields.iter().find(|field| is_amount(&field.kind));
+                self.problems.push(match field {
+                    Some(field) => problem.suggest(format!("{word} {} of {list}", field.name)),
+                    None => problem,
+                });
+                Kind::Unknown
+            }
+            (Kind::List(_), other) => {
+                self.problems.push(Diagnostic::new(
+                    list.span,
+                    format!(
+                        "{word} of works with amounts, but {list} holds {}.\n\
+                         {word} of prices takes a list of numbers, or of money in one currency.",
+                        other.name()
+                    ),
+                ));
+                Kind::Unknown
+            }
+            (_, other) => {
+                self.problems.push(Diagnostic::new(
+                    list.span,
+                    format!(
+                        "{list} is {}, and {word} of reads the items of a list.\n\
+                         {word} of prices takes a list of numbers, or of money in one currency.",
+                        other.name()
+                    ),
+                ));
+                Kind::Unknown
+            }
+        }
+    }
+
+    /// `sum price of prices`, where prices holds the amounts themselves, is a mistake.
+    fn holds_amounts(
+        &mut self,
+        kind: &Kind,
+        word: &str,
+        field: &str,
+        field_span: Span,
+        list: &Expr,
+    ) -> bool {
+        if !matches!(kind, Kind::List(item) if is_amount(item)) {
+            return false;
+        }
+        self.problems.push(
+            Diagnostic::new(
+                field_span,
+                format!(
+                    "{list} holds the amounts themselves, so there's no {field} to read.\n\
+                     {word} of reads the items of a list."
+                ),
+            )
+            .suggest(format!("{word} of {list}")),
+        );
+        true
+    }
+
     fn sum_kind(
         &mut self,
         span: Span,
@@ -4351,7 +4569,11 @@ impl<'a> Checker<'a> {
         list: &Expr,
         context: &Context,
     ) -> Kind {
-        let Some(fields) = self.records_of(list, "sum", context) else {
+        let kind = self.infer(list, context);
+        if self.holds_amounts(&kind, "sum", field, field_span, list) {
+            return Kind::Unknown;
+        }
+        let Some(fields) = self.records_in(kind, list, "sum") else {
             return Kind::Unknown;
         };
         let amount = match self.field_kind(&fields, field, field_span) {
@@ -4732,7 +4954,11 @@ impl<'a> Checker<'a> {
         list: &Expr,
         context: &Context,
     ) -> Kind {
-        let Some(fields) = self.records_of(list, "average", context) else {
+        let kind = self.infer(list, context);
+        if self.holds_amounts(&kind, "average", field, field_span, list) {
+            return Kind::Unknown;
+        }
+        let Some(fields) = self.records_in(kind, list, "average") else {
             return Kind::Unknown;
         };
         let amount = match self.field_kind(&fields, field, field_span) {
@@ -4759,43 +4985,97 @@ impl<'a> Checker<'a> {
     fn sorted_kind(
         &mut self,
         list: &Expr,
-        field: &str,
+        field: Option<&str>,
         field_span: Span,
+        highest: bool,
         sorted_span: Span,
         context: &Context,
     ) -> Kind {
         let list_kind = self.infer(list, context);
-        let fields = match &list_kind {
-            Kind::List(item) => match item.as_ref() {
-                Kind::Record(fields) => fields.clone(),
-                Kind::Unknown => return Kind::Unknown,
-                other => {
-                    self.problems.push(Diagnostic::new(
-                        sorted_span,
-                        format!(
-                            "sorted by puts records in order of one field, but {list} holds {}.\n\
-                             Sort a list of records, like roster sorted by fee.",
-                            other.name()
-                        ),
-                    ));
-                    return Kind::Unknown;
-                }
-            },
+        let item = match &list_kind {
+            Kind::List(item) => item.as_ref(),
             Kind::Unknown => return Kind::Unknown,
             other => {
                 self.problems.push(Diagnostic::new(
                     sorted_span,
                     format!(
-                        "sorted by puts the records of a list in order, but {list} is {}.\n\
-                         Sort a list of records, like roster sorted by fee.",
+                        "sorted puts the items of a list in order, but {list} is {}.\n\
+                         Sort a list, like prices sorted, or roster sorted by fee.",
                         other.name()
                     ),
                 ));
                 return Kind::Unknown;
             }
         };
+        let fields = match item {
+            Kind::Record(fields) => fields.clone(),
+            Kind::Unknown => return Kind::Unknown,
+            item => {
+                let sorts = in_order(item);
+                let problem = match (item, field) {
+                    (_, None | Some("highest" | "lowest")) if sorts && !highest => return list_kind,
+                    (_, Some(field)) if sorts => {
+                        let fixed = if highest { "sorted by highest" } else { "sorted" };
+                        Diagnostic::new(
+                            field_span,
+                            format!(
+                                "{list} holds {}, so there's no {field} to sort by.\n\
+                                 {list} {fixed} puts the items themselves in order.",
+                                item.name()
+                            ),
+                        )
+                        .suggest(format!("{list} {fixed}"))
+                    }
+                    (Kind::Maybe(_), _) => Diagnostic::new(
+                        sorted_span,
+                        format!(
+                            "An item of {list} might be missing, so sorted can't put every item in order.\n\
+                             Sort a list whose items are all there."
+                        ),
+                    ),
+                    _ => Diagnostic::new(
+                        sorted_span,
+                        format!(
+                            "sorted puts numbers, money, text, dates or times in order, but {list} holds {}.\n\
+                             Sort a list like prices sorted, or records by a field: roster sorted by fee.",
+                            item.name()
+                        ),
+                    ),
+                };
+                self.problems.push(problem);
+                return Kind::Unknown;
+            }
+        };
+        // `roster sorted`, or `roster sorted by highest` with no field called highest.
+        let order = match field {
+            None => Some(""),
+            Some("highest") if !fields.iter().any(|known| known.name == "highest") => {
+                Some("highest ")
+            }
+            Some("lowest") if !fields.iter().any(|known| known.name == "lowest") => Some(""),
+            _ => None,
+        };
+        // Request headers have no fixed fields, so there any name is a field.
+        let order = order.filter(|_| field.is_none() || !fields.is_empty());
+        let (None, Some(field)) = (order, field) else {
+            let order = order.unwrap_or_default();
+            let problem = Diagnostic::new(
+                sorted_span,
+                format!(
+                    "{list} holds records, so sorted needs by and the field to put in order.\n\
+                     roster sorted by fee puts the lowest fee first, and \
+                     roster sorted by highest fee the highest."
+                ),
+            );
+            let known = fields.iter().find(|known| in_order(&known.kind));
+            self.problems.push(match known {
+                Some(known) => problem.suggest(format!("{list} sorted by {order}{}", known.name)),
+                None => problem,
+            });
+            return Kind::Unknown;
+        };
         match self.field_kind(&fields, field, field_span) {
-            Kind::Number | Kind::Money(_) | Kind::Text | Kind::Date | Kind::Time => list_kind,
+            kind if in_order(&kind) => list_kind,
             Kind::Unknown => Kind::Unknown,
             Kind::Maybe(_) => {
                 self.problems.push(Diagnostic::new(
@@ -5488,6 +5768,18 @@ impl<'a> Checker<'a> {
                     gone.span.line
                 ),
             )
+        } else if let Some(truth) = habits::truth(name) {
+            let fixed = Expr {
+                kind: ExprKind::Bool(truth),
+                span: expr.span,
+            };
+            Diagnostic::new(
+                expr.span,
+                format!("Quill writes {truth} in small letters.\nCapitals matter in every name."),
+            )
+            .suggest((context.rewrite)(&replace(context.top, expr.span, &fixed)))
+        } else if habits::means_missing(name) {
+            self.other_missing(name, expr, context)
         } else {
             let problem = Diagnostic::new(
                 expr.span,
@@ -5510,6 +5802,35 @@ impl<'a> Checker<'a> {
         };
         self.problems.push(problem);
         Kind::Unknown
+    }
+
+    /// `null` and its relatives. The line is only rewritten where `missing` can stand:
+    /// in a comparison, or in the return of a function that gives a maybe back.
+    fn other_missing(&self, name: &str, expr: &Expr, context: &Context) -> Diagnostic {
+        let problem = Diagnostic::new(
+            expr.span,
+            format!(
+                "Quill has no {name}. A value that might not be there is a maybe.\n\
+                 A function that gives back maybe number ends with return found 5 or return missing, \
+                 and price == missing asks whether there is a price."
+            ),
+        );
+        let fixed = Expr {
+            kind: ExprKind::Missing,
+            span: expr.span,
+        };
+        let line = (context.rewrite)(&replace(context.top, expr.span, &fixed));
+        let gives_maybe = self
+            .in_function
+            .as_ref()
+            .and_then(|name| self.func(name))
+            .is_some_and(|func| matches!(func.result, Some(Kind::Maybe(_))));
+        let compares = matches!(context.top.kind, ExprKind::Compare { .. });
+        if compares || (gives_maybe && line == "return missing") {
+            problem.suggest(line)
+        } else {
+            problem
+        }
     }
 
     fn lookup(&self, name: &str) -> Option<&KnownValue> {
@@ -5888,6 +6209,21 @@ fn choice_from_text(expr: &Expr, type_name: &str) -> Option<Expr> {
 }
 
 /// A condition built from a value that isn't true/false, for an error message.
+/// `price > 100` with `it` in place of the name `word`, when `word` stands alone on the left.
+fn compared_to_it(condition: &Expr, word: &str) -> Option<String> {
+    let ExprKind::Compare { left, .. } = &condition.kind else {
+        return None;
+    };
+    if !matches!(&left.kind, ExprKind::Name(name) if name == word) {
+        return None;
+    }
+    let it = Expr {
+        kind: ExprKind::Name(IT.to_string()),
+        span: left.span,
+    };
+    Some(replace(condition, left.span, &it).to_string())
+}
+
 fn condition_example(expr: &Expr, kind: &Kind) -> String {
     match kind {
         Kind::Text => format!("{expr} == \"yes\""),
@@ -6031,6 +6367,15 @@ fn replace(expr: &Expr, span: Span, with: &Expr) -> Expr {
         } => ExprKind::Sum {
             field: field.clone(),
             field_span: *field_span,
+            of_span: *of_span,
+            list: swap(list),
+        },
+        ExprKind::Total {
+            average,
+            of_span,
+            list,
+        } => ExprKind::Total {
+            average: *average,
             of_span: *of_span,
             list: swap(list),
         },
@@ -6213,6 +6558,53 @@ mod tests {
             problems("greeting = \"Hi\"\ncopy = greeting\nsay copy\nsay 5\nsay \"x\""),
             vec![]
         );
+    }
+
+    #[test]
+    fn sum_of_a_plain_list() {
+        let good = "prices = list 2, 3\nsay sum of prices + 1\nsay average of prices + 1\n\
+                    fn till(fees: list of USD) -> USD\n  return sum of fees\n\
+                    say till(list 2 USD, 3 USD) + 1 USD\n\
+                    event = record of = 1\nevents = list event\nsay sum of of events\n";
+        assert_eq!(problems(good), vec![]);
+
+        for (line, says, fixed) in [
+            ("sum of names", "names holds Text", None),
+            ("sum of 5", "5 is Number", None),
+            (
+                "sum of people",
+                "people holds records",
+                Some("sum age of people"),
+            ),
+            (
+                "sum of person",
+                "person is a record",
+                Some("sum age of person"),
+            ),
+            (
+                "sum price of prices",
+                "no price to read",
+                Some("sum of prices"),
+            ),
+            ("average of names", "names holds Text", None),
+            (
+                "average of people",
+                "people holds records",
+                Some("average age of people"),
+            ),
+            (
+                "average price of prices",
+                "no price to read",
+                Some("average of prices"),
+            ),
+        ] {
+            let found = problem(&format!(
+                "prices = list 2, 3\nnames = list \"a\", \"b\"\n\
+                 person = record name = \"Amina\", age = 30\npeople = list person\nsay {line}\n"
+            ));
+            assert!(found.message.contains(says), "{line}: {}", found.message);
+            assert_eq!(found.suggestion.as_deref(), fixed, "{line}");
+        }
     }
 
     #[test]
@@ -6685,8 +7077,39 @@ roster = list record name = \"Nchang Sisters\", fee = 80000 USD, open = true
         assert!(found.message.contains("is true/false"));
         let found = problem(&format!("{roster}say roster sorted by feee"));
         assert!(found.message.contains("no field called feee"));
-        let found = problem("say list 3, 1, 2 sorted by price");
-        assert!(found.message.contains("holds Number"));
+        for (line, says, fixed) in [
+            (
+                "xs sorted by price",
+                "no price to sort by",
+                Some("xs sorted"),
+            ),
+            (
+                "xs sorted by highest price",
+                "no price to sort by",
+                Some("xs sorted by highest"),
+            ),
+            ("5 sorted", "5 is Number", None),
+            ("flags sorted", "flags holds true/false", None),
+            (
+                "roster sorted",
+                "holds records",
+                Some("roster sorted by name"),
+            ),
+            (
+                "roster sorted by highest",
+                "holds records",
+                Some("roster sorted by highest name"),
+            ),
+        ] {
+            let found = problem(&format!(
+                "{roster}xs = list 3, 1\nflags = list true, false\nsay {line}"
+            ));
+            assert!(found.message.contains(says), "{line}: {}", found.message);
+            assert_eq!(found.suggestion.as_deref(), fixed, "{line}");
+        }
+        // A field may be called highest, and then sorted by highest reads it.
+        let named = "a = record highest = 3\nxs = list a\nsay get highest of xs sorted by highest";
+        assert_eq!(problems(named), vec![]);
     }
 
     #[test]
@@ -6860,6 +7283,24 @@ say count
     }
 
     #[test]
+    fn where_on_a_plain_list_explains_it() {
+        let before = "xs = list 3, 1\nperson = record age = 30\npeople = list person\n";
+        for (line, says, fixed) in [
+            ("xs where xs > 2", "the whole list", Some("xs where it > 2")),
+            ("xs where price > 2", "called it", Some("xs where it > 2")),
+            ("xs where it", "Compare it to something, like it > 0", None),
+            ("5 where it > 2", "5 is Number", None),
+            ("people where it.age > 2", "without it", None),
+        ] {
+            let found = problem(&format!("{before}say {line}\n"));
+            assert!(found.message.contains(says), "{line}: {}", found.message);
+            assert_eq!(found.suggestion.as_deref(), fixed, "{line}");
+        }
+        let text = problem("xs = list 3, 1\nsay xs where it > \"2\"\n");
+        assert!(text.message.contains("is Text"), "{}", text.message);
+    }
+
+    #[test]
     fn where_reads_the_fields_of_records() {
         let roster = "a = record name = \"Amina\", score = 80, fee = 500 USD, paid = true\no = record name = \"Omar\", score = 64, fee = 300 USD, paid = false\nj = record name = \"John\", score = 45, fee = 200 USD, paid = false\nstudents = list a, o, j\n";
         assert!(problems(&format!(
@@ -6867,7 +7308,9 @@ say count
         ))
         .is_empty());
         let numbers = problem("n = list 1, 2\nsay n where n > 1\n");
-        assert!(numbers.message.contains("but n holds Number"));
+        assert!(numbers
+            .message
+            .contains("each item of the list is called it"));
         let typo = problem(&format!("{roster}say students where scor > 1\n"));
         assert!(typo.message.contains("have no field called scor"));
         assert!(typo

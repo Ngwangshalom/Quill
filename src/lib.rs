@@ -13,6 +13,7 @@ pub mod decimal;
 pub mod diagnostic;
 pub mod early;
 pub mod explain;
+pub mod habits;
 pub mod json;
 pub mod lexer;
 pub mod math;

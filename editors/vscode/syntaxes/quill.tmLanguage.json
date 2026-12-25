@@ -169,11 +169,15 @@
           "name": "keyword.other.ask.quill"
         },
         {
-          "match": "\\baverage\\b(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\s+of\\b)",
+          "match": "\\baverage\\b(?=\\s+(?:[A-Za-z_][A-Za-z0-9_]*\\s+)?of\\b)",
           "name": "keyword.other.ask.quill"
         },
         {
           "match": "\\bsorted\\b(?=\\s+by\\b)",
+          "name": "keyword.other.ask.quill"
+        },
+        {
+          "match": "(?<!\\bsay )(?<!\\bin )(?<!\\bof )(?<!\\breturn )(?<=[A-Za-z0-9_)\"] )\\bsorted\\b(?=[ \\t]*(?:$|--|[),}]))",
           "name": "keyword.other.ask.quill"
         }
       ]
@@ -286,6 +290,10 @@
         },
         {
           "match": "\\b(where|type|as)\\b",
+          "name": "keyword.other.rule.quill"
+        },
+        {
+          "match": "(?<=\\bwhere |\\band |\\bor |\\bnot )it\\b(?!\\s*\\()",
           "name": "keyword.other.rule.quill"
         }
       ]

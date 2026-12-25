@@ -599,6 +599,14 @@ impl Describer<'_> {
         rows
     }
 
+    /// Whether `expr` is a list of records.
+    fn holds_records(&self, expr: &Expr) -> bool {
+        matches!(
+            checker::kind_of(self.program, expr, self.known),
+            checker::Kind::List(item) if matches!(*item, checker::Kind::Record(_))
+        )
+    }
+
     fn meaning(&self, expr: &Expr) -> String {
         let kind = checker::kind_of(self.program, expr, self.known).name();
         match &expr.kind {
@@ -625,12 +633,23 @@ impl Describer<'_> {
             ExprKind::At { .. } => format!("an item from a list, {kind}"),
             ExprKind::Field { .. } => format!("a field of a record, {kind}"),
             ExprKind::Sum { .. } => format!("the sum of one field, {kind}"),
+            ExprKind::Total { average: true, .. } => {
+                format!("the average of the list's items, {kind}")
+            }
+            ExprKind::Total { .. } => format!("the sum of the list's items, {kind}"),
             ExprKind::Get { fields, .. } if fields.len() == 1 => {
                 format!("one field of each record, {kind}")
             }
             ExprKind::Get { .. } => format!("those fields of each record, {kind}"),
             ExprKind::GetWith { .. } => format!("records and the data embedded in them, {kind}"),
-            ExprKind::Where { .. } => format!("the records whose condition is true, {kind}"),
+            ExprKind::Where { .. } => {
+                let what = if self.holds_records(expr) {
+                    "records"
+                } else {
+                    "items"
+                };
+                format!("the {what} whose condition is true, {kind}")
+            }
             ExprKind::Count { .. } => format!("how many items the list has, {kind}"),
             ExprKind::Grouped { average: true, .. } => {
                 format!("one row for each group, with its average, {kind}")
@@ -648,10 +667,13 @@ impl Describer<'_> {
                 format!("the Bearer token on the request, or missing, {kind}")
             }
             ExprKind::Average { .. } => format!("the average of one field, {kind}"),
-            ExprKind::Sorted { highest: true, .. } => {
-                format!("the records in order, highest first, {kind}")
+            ExprKind::Sorted { field, highest, .. } => {
+                let records = self.holds_records(expr);
+                let what = if records { "records" } else { "items" };
+                let highest = *highest || (!records && field.as_deref() == Some("highest"));
+                let first = if highest { "highest" } else { "lowest" };
+                format!("the {what} in order, {first} first, {kind}")
             }
-            ExprKind::Sorted { .. } => format!("the records in order, lowest first, {kind}"),
             ExprKind::Tool { tool, .. } => {
                 let what = match tool {
                     TextTool::Length => "how many letters the text has",

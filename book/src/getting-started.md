@@ -255,7 +255,7 @@ On a dark editor:
 | `maybe`, `found`, `missing` | `#F0B090` peach | a value that might be missing |
 | `fails`, `fail`, `on`, `try`, and `transaction` | `#E08A8A` red | a failure the caller must handle, and a block undone when one happens |
 | `require`, `ensure`, and `result` in an `ensure` | `#C8A06A` brass | a function's rules |
-| `where`, `type`, `as`, and `is one` after `type Status` | `#6AA8C8` steel | which values fit: a range, the records to keep, a kind of record, a choice |
+| `where`, `it` inside a condition, `type`, `as`, and `is one` after `type Status` | `#6AA8C8` steel | which values fit: a range, the records to keep, a kind of record, a choice |
 | `round`, `split`, `convert` | `#8FD3B5` mint | money that never loses a cent |
 | `random`, `pick`, `hash`, `seed` | `#E6A07A` ember | a draw, a fingerprint, a fixed seed for tests |
 | `bring`, `route`, `respond` | `#A8C0D8` mist | another file, a Quill module, a web route |

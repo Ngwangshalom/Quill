@@ -72,6 +72,44 @@ sum adds amounts, but name is Text.
 Name a number or an amount of money: sum fee of roster.
 ```
 
+### The total of a plain list
+
+A list can hold the amounts themselves, with no records around them. Then there is no field to name, so leave it out:
+
+```quill
+prices = list 3.50, 4.25, 2
+fees = list 80000 USD, 150000 USD
+
+say sum of prices
+say sum of fees
+```
+
+```output
+9.75
+230000 USD
+```
+
+Read it as: "the sum of the prices." For the typical price, write [`average of prices`](#the-average). An empty list adds up to `0`, or to `0` in its currency for a list of money.
+
+With a list of records, Quill needs to know which field to add:
+
+```quill,error
+sisters = record name = "Nchang Sisters", fee = 80000 USD
+roster = list sisters
+say sum of roster
+```
+
+```output
+Problem on line 3 of example.quill:
+
+    say sum of roster
+               ^^^^^^
+roster holds records, so sum needs a field before of.
+sum fee of roster reads the fee of each record.
+
+Did you mean:  sum fee of roster
+```
+
 ## One field from every record
 
 `get` takes one field and gives you a list:
@@ -347,6 +385,25 @@ say get name of students where score >= pass_mark
 Amina
 ```
 
+A list of numbers, money, text or dates has no fields to read. There, each item is called `it`:
+
+```quill
+prices = list 80, 250, 120, 40
+names = list "Amina", "Omar", "Ama"
+
+say prices where it > 100
+say sum of prices where it > 50 and it < 200
+say names where it starts with "Am"
+```
+
+```output
+250, 120
+200
+Amina, Ama
+```
+
+Read the first one as: "the prices where it is more than 100." `it` is a word only inside `where`, and only for a list with no records, so you can still use `it` as a name elsewhere.
+
 When no record matches, the answer is an empty list, not a problem:
 
 ```quill
@@ -440,6 +497,19 @@ The fees add up to 1000 USD, and a third of that is 333.333... USD. Money is rou
 
 A missing amount is left out, the same way `sum` leaves it out. The average is of the amounts that are there.
 
+A plain list of numbers or money has no field to name, so leave it out, as with `sum of`:
+
+```quill
+prices = list 3.50, 4.25, 2
+say average of prices
+say average of list 10 USD, 10 USD, 5 USD
+```
+
+```output
+3.25
+8.33 USD
+```
+
 An average of nothing has no answer, so Quill stops and says so:
 
 ```quill,error
@@ -474,7 +544,7 @@ when
 No one scored above 90.
 ```
 
-Like `count`, `average` is a Quill word only when a field and `of` come after it. `fn average(total: number, many: number)` is still a function you can write.
+Like `count`, `average` is a Quill word only when `of`, or a field and `of`, come after it. `fn average(total: number, many: number)` is still a function you can write.
 
 ## For each group: by
 
@@ -582,6 +652,25 @@ for student in students where paid == false sorted by highest fee
 Omar owes 300 USD
 John owes 200 USD
 ```
+
+A list of numbers, money, text, dates or times has no field to name. `sorted` alone puts its lowest item first, and `sorted by highest` its highest:
+
+```quill
+scores = list 64, 80, 45
+names = list "Omar", "Amina", "John"
+
+say scores sorted
+say scores sorted by highest
+say join (names sorted) with " / "
+```
+
+```output
+45, 64, 80
+80, 64, 45
+Amina / John / Omar
+```
+
+Inside a longer line, like the `join` here, put brackets around the sorted list. `sorted` gives back a new list. `scores` itself keeps the order it had; to change a `var` list, write `set scores = scores sorted`.
 
 The first record of a sorted list is the top one. Name it, then read its fields:
 
@@ -715,7 +804,7 @@ pass_total = sum score of students where score >= 50
 check pass_total == 144
 ```
 
-`where` keeps records, so it needs a list of records. For a list of numbers or text, use `for` and `when`:
+Inside `where`, the list's own name is still the whole list. Each item is `it`:
 
 ```quill,error
 scores = list 80, 64, 45
@@ -728,28 +817,31 @@ Problem on line 3 of example.quill:
 
     say scores where scores > 50
                ^^^^^
-where keeps the records whose fields match, but scores holds Number.
-Use where on a list of records, like students where score >= 50. To pick from other lists, use for and when.
+scores is the whole list here, not one item of it.
+Inside where, each item of the list is called it.
+
+Did you mean:  scores where it > 50
 ```
 
-`sorted by` names a field, so it puts records in order. A list of numbers has no fields to name:
+`sorted` puts a plain list in order, but records need the field to go by:
 
 ```quill,error
-scores = list 80, 64, 45
+amina = record name = "Amina", score = 80
+students = list amina
 
-say scores sorted by score
+say students sorted
 ```
 
 ```output
-Problem on line 3 of example.quill:
+Problem on line 4 of example.quill:
 
-    say scores sorted by score
-               ^^^^^^
-sorted by puts records in order of one field, but scores holds Number.
-Sort a list of records, like roster sorted by fee.
+    say students sorted
+                 ^^^^^^
+students holds records, so sorted needs by and the field to put in order.
+roster sorted by fee puts the lowest fee first, and roster sorted by highest fee the highest.
+
+Did you mean:  students sorted by name
 ```
-
-Keep each number on a record, like `record name = "Amina", score = 80`, and sort the records.
 
 `count of` counts a list. One record is not a list, so there is nothing to count:
 
@@ -776,6 +868,6 @@ count of roster is how many records roster has.
 4. Put two bookings on a desk and `say get place of desk.bookings`.
 5. Give each record a `paid` field. `say sum fee of roster where paid == false` to see what is still owed.
 6. `say count of roster where paid == false` to see how many still owe, and `say average fee of roster` for the typical fee.
-7. `say get name of roster sorted by highest fee`. Then sort by `name` and read the order.
+7. `say get name of roster sorted by highest fee`. Then sort by `name` and read the order. Make a plain list of prices too, and `say prices sorted`, then `say prices where it > 100`.
 8. Give each record an `id`, and find one with `when first of roster where id == 2`. Then look for an id that isn't there.
 9. Give each record a `city`, and `say count of roster by city`. Then try `sum fee of roster by city` and `average fee of roster by city`.

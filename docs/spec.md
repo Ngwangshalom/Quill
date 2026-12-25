@@ -425,18 +425,22 @@ Amina, Omar, John
 ```
 
 - `sum NAME of LIST` adds `NAME` from each record. `NAME` is a number or money in one currency. The result is that number, or money in that currency. When the value after `of` is one record, the sum is that one amount: `sum fees of school`.
+- `sum of LIST` adds the items of `LIST`, which are numbers or money in one currency. A `missing` item is left out. An empty list gives `0`, or `0` in the list's currency. A list of records, one record, or a value that isn't a list is a mistake. `sum of of LIST` adds a field named `of`.
 - `get NAME of LIST` gives a list of `NAME` from each record.
 - `get NAME { "," NAME } of LIST` gives a list of records. Each record keeps only the named fields, in the order they were written. The same field twice is a mistake. When the value after `of` is one record, one field comes back as that value, and several fields come back as one record. A dot after `of` reaches a field further in: `get gpa of school.acceptances`, `get place of desk.bookings`. `record = list at 1` then `record.name` reads a field of that item. `(list at 1).name` is the same value.
 - A field that is `maybe` contributes only when it is `found`. `missing` is left out. When every money amount is missing, `sum` is `0` in that currency.
 - `get NAME with NESTED in SOURCE` gives the list `NAME`. Each record in that list has the field `NESTED`. `SOURCE` is one record, or a list of records that each hold `NAME`. A list of records is gathered into one list.
 - `LIST where CONDITION` gives the records of `LIST` whose `CONDITION` is true, in their order. Inside `CONDITION`, each field of the records is a name, and it hides a value of the same name; other values are read as usual. `CONDITION` must be true/false. When nothing matches, the result is an empty list. `where` may follow again: `students where score >= 50 where paid` keeps records for which both are true.
+- When the items of `LIST` aren't records, `CONDITION` reads each item as `it`: `prices where it > 100 and it < 200`. `it` hides a value of the same name inside `CONDITION`, and is an ordinary name everywhere else. A `where` inside `CONDITION` has its own `it`. In a list of records, `it` is only a field with that name.
 - `where` binds after a whole value, so its condition takes in `and` and `or`: `students where score >= 50 and paid`. After `of`, a `where` applies to the list before `get` or `sum` reads it: `sum fee of roster where paid == false` adds the unpaid fees.
 - `first of LIST` is a maybe of the list's item kind (§8.8): `found` the item at position 1, or `missing` when the list is empty. `first of orders where id == 7` is the first record that matches; `first of roster sorted by highest fee` the highest. `LIST` that isn't a list is a mistake. `first` is a word only before `of`.
 - `count of LIST` is how many items `LIST` has, as a number. `LIST` is any list; one record, text, or a number is a mistake. `count of roster where paid == false` counts the records that match.
 - `sum AMOUNT of LIST by NAME`, `count of LIST by NAME` and `average AMOUNT of LIST by NAME` group the records of `LIST` by their field `NAME`. The result is a list with one record for each different value of `NAME`, in the order the values first appear in `LIST`. Each record has two fields: `NAME`, the value, then the group's total. A sum's total is named `AMOUNT` and follows the rules of `sum` (a `missing` amount is left out; a group whose amounts are all missing totals `0`). A count's total is named `count`. An average is named `AMOUNT` and follows the rules of `average`; a group in which every `AMOUNT` is `missing` stops the program (§10.2). An empty `LIST` gives an empty list. `where` and `sorted by` apply to `LIST` before it is grouped: `sum fee of orders where paid by city`. When `NAME` is a maybe, a record whose `NAME` is `missing` is left out, and the rows hold the value inside. `LIST` that is one record or not records, a `NAME` that is a list or a record, and `NAME` the same as `AMOUNT` are mistakes. `by` is a word only here and after `sorted`; inside the amount of `split`, `by` belongs to the `split`: `split sum fee of orders by list 70, 30`.
 - `average NAME of LIST` is the sum of `NAME` divided by how many records have it. `NAME` is a number or money in one currency, and a `missing` amount is left out of both. Money is rounded to its currency's smallest unit, half to even (§8.7); a number keeps up to 20 digits after the point, as division does (§4.1). One record gives that one amount. When no record has an amount, the program stops (§10.2).
 - `LIST sorted by NAME` gives the records of `LIST` in order of `NAME`, lowest first. `sorted by highest NAME` puts the highest first, and `sorted by lowest NAME` is the same as `sorted by NAME`. `NAME` is a number, money, or text. Numbers and money go from smallest to largest; text goes in alphabetical order, with capital and small letters compared together. Records with the same value keep their order. `NAME` that might be `missing`, a true/false field, or a list that is not records is a mistake. `sorted by` binds like `where`, and either may follow the other: `students where paid == false sorted by highest fee`.
-- `count`, `average`, `sorted`, `by`, `highest`, and `lowest` are ordinary names everywhere else. `count` is a word only right before `of`, `average` only before a field and `of`, `sorted` only before `by`, and `by` only after `sorted` or at the end of a `sum`, `count` or `average`: `var count = 0` and `fn average(total: number, many: number)` still work.
+- `average of LIST` is the average of the items of `LIST`, with the same rules: `LIST` holds numbers or money in one currency, a `missing` item is left out, money is rounded, and a list with no amount stops the program.
+- `LIST sorted`, where the items of `LIST` are numbers, money, text, dates or times, gives the items in the same order, lowest first. `LIST sorted by lowest` is the same, and `LIST sorted by highest` puts the highest first. `LIST` itself doesn't change. A list with any other items, or with items that might be `missing`, is a mistake, and so is a list of records without a field. In a list of records, `sorted by highest` reads a field named `highest`.
+- `count`, `average`, `sorted`, `by`, `highest`, and `lowest` are ordinary names everywhere else. `count` is a word only right before `of`, `average` only before `of`, or a field and `of`, `sorted` only right after a value, and `by` only after `sorted` or at the end of a `sum`, `count` or `average`: `var count = 0` and `fn average(total: number, many: number)` still work.
 - The field names are checked before anything runs. A missing field, a list that is not records, or a `sum` of text is a mistake, and nothing runs. In a `where`, a name that is neither a field nor a value, a list that is not records, or a condition that is not true/false is a mistake.
 
 ## 6. Calculations and conditions
@@ -1175,7 +1179,7 @@ A few mistakes can only be found while running. When one happens, the program st
 - a `require` or `ensure` that is false, or a value outside a parameter's `where` range, in a call that couldn't be tried before running (§8.10)
 - a value that isn't whole where a `whole number` is named (§8.6)
 - a list position past the end, or a position in an empty list
-- an `average` of a list with no amount in that field (§5.6)
+- an `average` of a list with no amount in it, or in that field (§5.6)
 - a `split` separator or a `replace` old text that is empty (§5.2.1)
 - a `random` range whose ends aren't whole numbers, go the wrong way, or are too wide; `pick from` an empty list; or a `seed` that isn't a whole number (§5.2.2)
 - a file, host or setting that no permit covers (§8.13), also a host that a service sends the request on to (§8.15)
@@ -1195,6 +1199,8 @@ Quill won't guess which one you meant.
 
 Did you mean:  total = price + 5
 ```
+
+**Words from other languages.** A line that starts with a word such as `if`, `while`, `let`, `def`, `import`, `print` or `class` and can't be read as Quill gets a problem that names Quill's own way. So do `x += 1` and `x++`, `null`, `nil`, `None` and `undefined`, `True` and `False`, a comment with `#` or `//`, and a `{` or `:` that ends a line. None of these words is reserved: a value, a parameter or a function may have such a name. A suggestion is left out when Quill can't tell what was meant.
 
 Integer remainder overflow produces an arithmetic diagnostic rather than a host panic.
 
@@ -1278,7 +1284,7 @@ return      = "return" [ value ] ;
 call        = NAME "(" [ value { "," value } ] ")" ;
 
 value       = or [ "with" field { "," field } ] { shaping } ;
-shaping     = "where" or | "sorted" "by" [ "highest" | "lowest" ] FIELD ;
+shaping     = "where" or | "sorted" [ "by" ( [ "highest" | "lowest" ] FIELD | "highest" | "lowest" ) ] ;
 or          = and { "or" and } ;
 and         = not { "and" not } ;
 not         = "not" not | comparison ;
@@ -1299,10 +1305,12 @@ chance_tool = "random" sum ".." sum
             | "hash" sum ;
 typed       = TYPE ( field { "," field } | NEWLINE INDENT field { field } DEDENT ) ;
 ask         = "get" FIELD { "," FIELD } "of" negative { shaping } | "get" FIELD "with" FIELD "in" negative ;
-total       = "sum" FIELD "of" negative { shaping } [ "by" FIELD ] ;
+total       = "sum" FIELD "of" negative { shaping } [ "by" FIELD ]
+            | "sum" "of" negative { shaping } ;
 count       = "count" "of" negative { shaping } [ "by" FIELD ] ;
 first       = "first" "of" negative { shaping } ;
-average     = "average" FIELD "of" negative { shaping } [ "by" FIELD ] ;
+average     = "average" FIELD "of" negative { shaping } [ "by" FIELD ]
+            | "average" "of" negative { shaping } ;
 text_tool   = ( "trim" | "uppercase" | "lowercase" ) negative
             | "length" "of" negative
             | "join" negative "with" negative
