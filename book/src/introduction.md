@@ -62,6 +62,6 @@ Hello!
 
 ## Quill is young
 
-Quill is in early development. This book grows with the language: as each feature is built, a chapter explains it. [What's Coming Next](whats-next.md) lists the features that are designed but not built yet, and [Appendix C](appendix-version-history.md) records what changed in each version.
+Quill is in early development. This book grows with the language: as each feature is built, a chapter explains it. [What's Coming Next](whats-next.md) says what is planned but not built yet, and [Appendix C](appendix-version-history.md) records what changed in each version.
 
 Let's begin by installing Quill and running your first program.
