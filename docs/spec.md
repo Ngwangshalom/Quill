@@ -437,7 +437,8 @@ Amina, Omar, John
 - `sum AMOUNT of LIST by NAME`, `count of LIST by NAME` and `average AMOUNT of LIST by NAME` group the records of `LIST` by their field `NAME`. The result is a list with one record for each different value of `NAME`, in the order the values first appear in `LIST`. Each record has two fields: `NAME`, the value, then the group's total. A sum's total is named `AMOUNT` and follows the rules of `sum` (a `missing` amount is left out; a group whose amounts are all missing totals `0`). A count's total is named `count`. An average is named `AMOUNT` and follows the rules of `average`; a group in which every `AMOUNT` is `missing` stops the program (§10.2). An empty `LIST` gives an empty list. `where` and `sorted by` apply to `LIST` before it is grouped: `sum fee of orders where paid by city`. When `NAME` is a maybe, a record whose `NAME` is `missing` is left out, and the rows hold the value inside. `LIST` that is one record or not records, a `NAME` that is a list or a record, and `NAME` the same as `AMOUNT` are mistakes. `by` is a word only here and after `sorted`; inside the amount of `split`, `by` belongs to the `split`: `split sum fee of orders by list 70, 30`.
 - `average NAME of LIST` is the sum of `NAME` divided by how many records have it. `NAME` is a number or money in one currency, and a `missing` amount is left out of both. Money is rounded to its currency's smallest unit, half to even (§8.7); a number keeps up to 20 digits after the point, as division does (§4.1). One record gives that one amount. When no record has an amount, the program stops (§10.2).
 - `LIST sorted by NAME` gives the records of `LIST` in order of `NAME`, lowest first. `sorted by highest NAME` puts the highest first, and `sorted by lowest NAME` is the same as `sorted by NAME`. `NAME` is a number, money, or text. Numbers and money go from smallest to largest; text goes in alphabetical order, with capital and small letters compared together. Records with the same value keep their order. `NAME` that might be `missing`, a true/false field, or a list that is not records is a mistake. `sorted by` binds like `where`, and either may follow the other: `students where paid == false sorted by highest fee`.
-- `count`, `average`, `sorted`, `by`, `highest`, and `lowest` are ordinary names everywhere else. `count` is a word only right before `of`, `average` only before a field and `of`, `sorted` only before `by`, and `by` only after `sorted` or at the end of a `sum`, `count` or `average`: `var count = 0` and `fn average(total: number, many: number)` still work.
+- `average of LIST` is the average of the items of `LIST`, with the same rules: `LIST` holds numbers or money in one currency, a `missing` item is left out, money is rounded, and a list with no amount stops the program.
+- `count`, `average`, `sorted`, `by`, `highest`, and `lowest` are ordinary names everywhere else. `count` is a word only right before `of`, `average` only before `of`, or a field and `of`, `sorted` only before `by`, and `by` only after `sorted` or at the end of a `sum`, `count` or `average`: `var count = 0` and `fn average(total: number, many: number)` still work.
 - The field names are checked before anything runs. A missing field, a list that is not records, or a `sum` of text is a mistake, and nothing runs. In a `where`, a name that is neither a field nor a value, a list that is not records, or a condition that is not true/false is a mistake.
 
 ## 6. Calculations and conditions
@@ -1176,7 +1177,7 @@ A few mistakes can only be found while running. When one happens, the program st
 - a `require` or `ensure` that is false, or a value outside a parameter's `where` range, in a call that couldn't be tried before running (§8.10)
 - a value that isn't whole where a `whole number` is named (§8.6)
 - a list position past the end, or a position in an empty list
-- an `average` of a list with no amount in that field (§5.6)
+- an `average` of a list with no amount in it, or in that field (§5.6)
 - a `split` separator or a `replace` old text that is empty (§5.2.1)
 - a `random` range whose ends aren't whole numbers, go the wrong way, or are too wide; `pick from` an empty list; or a `seed` that isn't a whole number (§5.2.2)
 - a file, host or setting that no permit covers (§8.13), also a host that a service sends the request on to (§8.15)
@@ -1306,7 +1307,8 @@ total       = "sum" FIELD "of" negative { shaping } [ "by" FIELD ]
             | "sum" "of" negative { shaping } ;
 count       = "count" "of" negative { shaping } [ "by" FIELD ] ;
 first       = "first" "of" negative { shaping } ;
-average     = "average" FIELD "of" negative { shaping } [ "by" FIELD ] ;
+average     = "average" FIELD "of" negative { shaping } [ "by" FIELD ]
+            | "average" "of" negative { shaping } ;
 text_tool   = ( "trim" | "uppercase" | "lowercase" ) negative
             | "length" "of" negative
             | "join" negative "with" negative

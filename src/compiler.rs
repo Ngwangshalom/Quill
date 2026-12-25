@@ -124,10 +124,10 @@ pub enum Op {
         inner: usize,
     },
     /// Pop a record or a list of records and push the average of one field. A missing amount
-    /// is left out, and money is rounded to its smallest unit. `name` is the field. `list`
-    /// is the list as it was written, for the problem when there is nothing to average.
+    /// is left out, and money is rounded to its smallest unit. `name` is the field, or `None`
+    /// to average the items themselves. `list` is the list as it was written, for the problem when there is nothing to average.
     AverageField {
-        name: usize,
+        name: Option<usize>,
         list: usize,
     },
     /// Pop the tool's values, then the text or list, and push the answer. The values were
@@ -877,7 +877,12 @@ impl Compiler {
                     self.emit(Op::Pick(index), span);
                 }
             }
-            ExprKind::Sum { list, .. } | ExprKind::Total { list, .. } => {
+            ExprKind::Sum { list, .. }
+            | ExprKind::Total {
+                average: false,
+                list,
+                ..
+            } => {
                 self.expression(list)?;
                 let name = match &expr.kind {
                     ExprKind::Sum { field, .. } => Some(self.field_name(field)),
@@ -971,9 +976,17 @@ impl Compiler {
                     span,
                 );
             }
-            ExprKind::Average { field, list, .. } => {
+            ExprKind::Average { list, .. }
+            | ExprKind::Total {
+                average: true,
+                list,
+                ..
+            } => {
                 self.expression(list)?;
-                let name = self.field_name(field);
+                let name = match &expr.kind {
+                    ExprKind::Average { field, .. } => Some(self.field_name(field)),
+                    _ => None,
+                };
                 let written = self.field_name(&list.to_string());
                 self.emit(
                     Op::AverageField {

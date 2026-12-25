@@ -3926,7 +3926,9 @@ impl<'a> Checker<'a> {
                 list,
                 ..
             } => self.sum_kind(expr.span, field, *field_span, list, context),
-            ExprKind::Total { list, .. } => self.total_kind(expr.span, list, context),
+            ExprKind::Total { average, list, .. } => {
+                self.total_kind(expr.span, *average, list, context)
+            }
             ExprKind::Get { fields, list, .. } => self.get_kind(fields, list, context),
             ExprKind::When(arms) => self.when_kind(arms, context),
             ExprKind::WhenOf { subject, arms } => {
@@ -4175,11 +4177,6 @@ impl<'a> Checker<'a> {
     }
 
     /// The fields of each record in a list. `word` is `get` or `sum`, for the error.
-    fn records_of(&mut self, list: &Expr, word: &str, context: &Context) -> Option<Vec<FieldKind>> {
-        let kind = self.infer(list, context);
-        self.records_in(kind, list, word)
-    }
-
     fn records_in(&mut self, kind: Kind, list: &Expr, word: &str) -> Option<Vec<FieldKind>> {
         match kind {
             Kind::List(item) => match *item {
@@ -4398,8 +4395,9 @@ impl<'a> Checker<'a> {
 
     /// `sum fee of roster`: a number, or money in one currency. One record gives that one amount.
     /// A maybe amount counts when it is found.
-    /// `sum of prices`: the kind of its items, without the maybe.
-    fn total_kind(&mut self, span: Span, list: &Expr, context: &Context) -> Kind {
+    /// `sum of prices` or `average of prices`: the kind of its items, without the maybe.
+    fn total_kind(&mut self, span: Span, average: bool, list: &Expr, context: &Context) -> Kind {
+        let word = parser::total_word(average);
         let kind = self.infer(list, context);
         let item = match &kind {
             Kind::List(item) => match &**item {
@@ -4413,7 +4411,9 @@ impl<'a> Checker<'a> {
             (_, Kind::Unknown) => Kind::Unknown,
             (Kind::List(_), Kind::Number) => Kind::Number,
             (Kind::List(_), Kind::Money(code)) => {
-                self.sum_currencies.push((span, code.clone()));
+                if !average {
+                    self.sum_currencies.push((span, code.clone()));
+                }
                 Kind::Money(code.clone())
             }
             (whole, Kind::Record(fields)) => {
@@ -4424,13 +4424,13 @@ impl<'a> Checker<'a> {
                 let problem = Diagnostic::new(
                     list.span,
                     format!(
-                        "{list} {holds}, so sum needs the field to add.\n\
-                         sum fee of roster adds the fee of each record."
+                        "{list} {holds}, so {word} needs a field before of.\n\
+                         {word} fee of roster reads the fee of each record."
                     ),
                 );
                 let field = fields.iter().find(|field| is_amount(&field.kind));
                 self.problems.push(match field {
-                    Some(field) => problem.suggest(format!("sum {} of {list}", field.name)),
+                    Some(field) => problem.suggest(format!("{word} {} of {list}", field.name)),
                     None => problem,
                 });
                 Kind::Unknown
@@ -4439,8 +4439,8 @@ impl<'a> Checker<'a> {
                 self.problems.push(Diagnostic::new(
                     list.span,
                     format!(
-                        "sum adds amounts, but {list} holds {}.\n\
-                         sum of prices adds a list of numbers, or of money in one currency.",
+                        "{word} of works with amounts, but {list} holds {}.\n\
+                         {word} of prices takes a list of numbers, or of money in one currency.",
                         other.name()
                     ),
                 ));
@@ -4450,14 +4450,39 @@ impl<'a> Checker<'a> {
                 self.problems.push(Diagnostic::new(
                     list.span,
                     format!(
-                        "{list} is {}, and sum of adds the items of a list.\n\
-                         sum of prices adds a list of numbers, or of money in one currency.",
+                        "{list} is {}, and {word} of reads the items of a list.\n\
+                         {word} of prices takes a list of numbers, or of money in one currency.",
                         other.name()
                     ),
                 ));
                 Kind::Unknown
             }
         }
+    }
+
+    /// `sum price of prices`, where prices holds the amounts themselves, is a mistake.
+    fn holds_amounts(
+        &mut self,
+        kind: &Kind,
+        word: &str,
+        field: &str,
+        field_span: Span,
+        list: &Expr,
+    ) -> bool {
+        if !matches!(kind, Kind::List(item) if is_amount(item)) {
+            return false;
+        }
+        self.problems.push(
+            Diagnostic::new(
+                field_span,
+                format!(
+                    "{list} holds the amounts themselves, so there's no {field} to read.\n\
+                     {word} of reads the items of a list."
+                ),
+            )
+            .suggest(format!("{word} of {list}")),
+        );
+        true
     }
 
     fn sum_kind(
@@ -4469,18 +4494,7 @@ impl<'a> Checker<'a> {
         context: &Context,
     ) -> Kind {
         let kind = self.infer(list, context);
-        // `sum price of prices`, where prices holds the amounts themselves.
-        if matches!(&kind, Kind::List(item) if is_amount(item)) {
-            self.problems.push(
-                Diagnostic::new(
-                    field_span,
-                    format!(
-                        "{list} holds the amounts themselves, so there's no {field} to read.\n\
-                         sum of adds the items of a list."
-                    ),
-                )
-                .suggest(format!("sum of {list}")),
-            );
+        if self.holds_amounts(&kind, "sum", field, field_span, list) {
             return Kind::Unknown;
         }
         let Some(fields) = self.records_in(kind, list, "sum") else {
@@ -4864,7 +4878,11 @@ impl<'a> Checker<'a> {
         list: &Expr,
         context: &Context,
     ) -> Kind {
-        let Some(fields) = self.records_of(list, "average", context) else {
+        let kind = self.infer(list, context);
+        if self.holds_amounts(&kind, "average", field, field_span, list) {
+            return Kind::Unknown;
+        }
+        let Some(fields) = self.records_in(kind, list, "average") else {
             return Kind::Unknown;
         };
         let amount = match self.field_kind(&fields, field, field_span) {
@@ -6207,7 +6225,12 @@ fn replace(expr: &Expr, span: Span, with: &Expr) -> Expr {
             of_span: *of_span,
             list: swap(list),
         },
-        ExprKind::Total { of_span, list } => ExprKind::Total {
+        ExprKind::Total {
+            average,
+            of_span,
+            list,
+        } => ExprKind::Total {
+            average: *average,
             of_span: *of_span,
             list: swap(list),
         },
@@ -6394,7 +6417,7 @@ mod tests {
 
     #[test]
     fn sum_of_a_plain_list() {
-        let good = "prices = list 2, 3\nsay sum of prices + 1\n\
+        let good = "prices = list 2, 3\nsay sum of prices + 1\nsay average of prices + 1\n\
                     fn till(fees: list of USD) -> USD\n  return sum of fees\n\
                     say till(list 2 USD, 3 USD) + 1 USD\n\
                     event = record of = 1\nevents = list event\nsay sum of of events\n";
@@ -6417,6 +6440,17 @@ mod tests {
                 "sum price of prices",
                 "no price to read",
                 Some("sum of prices"),
+            ),
+            ("average of names", "names holds Text", None),
+            (
+                "average of people",
+                "people holds records",
+                Some("average age of people"),
+            ),
+            (
+                "average price of prices",
+                "no price to read",
+                Some("average of prices"),
             ),
         ] {
             let found = problem(&format!(

@@ -754,8 +754,10 @@ pub enum ExprKind {
         of_span: Span,
         list: Box<Expr>,
     },
-    /// `sum of prices`. Adds the items of a list. A missing item is left out.
+    /// `sum of prices`, or `average of prices`. Reads the items of a list. A missing item is
+    /// left out.
     Total {
+        average: bool,
         of_span: Span,
         list: Box<Expr>,
     },
@@ -1339,7 +1341,9 @@ impl fmt::Display for Expr {
             }
             ExprKind::At { list, index, .. } => write!(f, "{list} at {index}"),
             ExprKind::Field { record, name, .. } => write!(f, "{record}.{name}"),
-            ExprKind::Total { list, .. } => write!(f, "sum of {list}"),
+            ExprKind::Total { average, list, .. } => {
+                write!(f, "{} of {list}", total_word(*average))
+            }
             ExprKind::Sum { field, list, .. } => write!(f, "sum {field} of {list}"),
             ExprKind::Get { fields, list, .. } => {
                 write!(f, "get ")?;
@@ -4886,6 +4890,10 @@ impl<'a> Parser<'a> {
     /// `average fee of roster`: the sum of that field, divided by how many there are.
     fn average_expr(&mut self) -> Result<Expr, Diagnostic> {
         let keyword = self.advance().clone();
+        // `average of of events` reads a field named `of`.
+        if self.peek().kind == TokenKind::Of && self.peek_at(1).kind != TokenKind::Of {
+            return self.total_expr(&keyword, true);
+        }
         let field_token = self.advance().clone();
         let Some(field) = field_name(&field_token.kind) else {
             return Err(Diagnostic::new(
@@ -4896,17 +4904,15 @@ impl<'a> Parser<'a> {
             .suggest("average fee of roster"));
         };
         if self.peek().kind != TokenKind::Of {
-            if field_token.kind == TokenKind::Of {
-                return Err(no_field("average", field_token.span()));
-            }
             return Err(Diagnostic::new(
                 self.peek().span(),
                 format!(
-                    "average {field} needs of, and then the list.\n\
-                     average {field} of roster adds that field of each record and divides by how many there are."
+                    "average {field} needs of before the list.\n\
+                     average of prices is the average of the numbers in prices. \
+                     average fee of roster is the fee of a typical record."
                 ),
             )
-            .suggest(format!("average {field} of roster")));
+            .suggest(format!("average of {field}")));
         }
         let of_token = self.advance().clone();
         if !starts_value(&self.peek().kind) {
@@ -5410,34 +5416,38 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// `sum of prices`, after `sum`.
-    fn total_expr(&mut self, keyword: &Token) -> Result<Expr, Diagnostic> {
+    /// `sum of prices` or `average of prices`, after the first word.
+    fn total_expr(&mut self, keyword: &Token, average: bool) -> Result<Expr, Diagnostic> {
+        let word = total_word(average);
         let of_token = self.advance().clone();
         if !starts_value(&self.peek().kind) {
             return Err(Diagnostic::new(
                 of_token.span(),
                 format!(
                     "of needs the list after it, but found {}.\n\
-                     sum of prices adds the numbers in prices. \
-                     sum fee of roster adds the fee of each record.",
+                     {word} of prices reads the numbers in prices. \
+                     {word} fee of roster reads the fee of each record.",
                     describe(&self.peek().kind)
                 ),
             )
-            .suggest("sum of prices"));
+            .suggest(format!("{word} of prices")));
         }
         let list = self.unary()?;
         let list = self.filters(list)?;
         if !self.splitting && is_word(self.peek(), "by") {
             return Err(Diagnostic::new(
                 self.peek().span(),
-                "by groups records, so sum needs the field to add.\n\
-                 sum fee of orders by status gives one row for each status.",
+                format!(
+                    "by groups records, so {word} needs a field before of.\n\
+                     {word} fee of orders by status gives one row for each status."
+                ),
             )
-            .suggest(format!("sum fee of {list} by status")));
+            .suggest(format!("{word} fee of {list} by status")));
         }
         Ok(Expr {
             span: cover(keyword.span(), list.span),
             kind: ExprKind::Total {
+                average,
                 of_span: of_token.span(),
                 list: Box::new(list),
             },
@@ -5451,7 +5461,7 @@ impl<'a> Parser<'a> {
         let field_token = self.peek().clone();
         // `sum of of events` adds a field named `of`.
         if summing && field_token.kind == TokenKind::Of && self.peek_at(1).kind != TokenKind::Of {
-            return self.total_expr(&keyword);
+            return self.total_expr(&keyword, false);
         }
         let Some(field) = field_name(&field_token.kind) else {
             let message = if summing {
@@ -5628,7 +5638,12 @@ impl<'a> Parser<'a> {
             _ => {
                 let found = self.peek().clone();
                 if field_token.kind == TokenKind::Of {
-                    return Err(no_field("get", field_token.span()));
+                    return Err(Diagnostic::new(
+                        field_token.span(),
+                        "get needs the name of a field before of.\n\
+                         get fee of roster reads the fee of each record in roster. \
+                         A list on its own needs no get: use its name.",
+                    ));
                 }
                 if summing {
                     return Err(Diagnostic::new(
@@ -7148,19 +7163,13 @@ fn starts_value(kind: &TokenKind) -> bool {
     )
 }
 
-/// `average of prices`, with no field between the words.
-fn no_field(word: &str, span: Span) -> Diagnostic {
-    let more = match word {
-        "get" => "A list on its own needs no get: use its name.",
-        _ => "For a list of plain numbers, divide: sum of prices / count of prices.",
-    };
-    Diagnostic::new(
-        span,
-        format!(
-            "{word} needs the name of a field before of.\n\
-             {word} fee of roster reads the fee of each record in roster. {more}"
-        ),
-    )
+/// The word that starts `sum of prices` or `average of prices`.
+pub fn total_word(average: bool) -> &'static str {
+    if average {
+        "average"
+    } else {
+        "sum"
+    }
 }
 
 /// `for i in 1..3:`, with Python's colon.
@@ -7574,6 +7583,15 @@ mod tests {
 
         let err = error("say sum prices\n");
         assert_eq!(err.suggestion.as_deref(), Some("sum of prices"));
+        assert_eq!(
+            statements("say average of prices / 2\n"),
+            vec!["say average of prices / 2"]
+        );
+        assert_eq!(statements("average = 3\nsay average\n").len(), 2);
+        let err = error("say average prices\n");
+        assert_eq!(err.suggestion.as_deref(), Some("average of prices"));
+        let err = error("say average of\n");
+        assert_eq!(err.suggestion.as_deref(), Some("average of prices"));
         let err = error("say sum of\n");
         assert_eq!(err.suggestion.as_deref(), Some("sum of prices"));
         let err = error("say sum of orders by city\n");

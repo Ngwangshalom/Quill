@@ -308,10 +308,6 @@ mod tests {
             ("class Booking\n", "with type"),
             ("x = null\n", "Quill has no null"),
             (
-                "xs = list 1, 2\nsay average of xs\n",
-                "name of a field before of",
-            ),
-            (
                 "xs = list 1, 2\nsay get of xs\n",
                 "name of a field before of",
             ),

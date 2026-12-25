@@ -486,7 +486,7 @@ Did you mean:  venue
 
 ## Asking for one field
 
-`sum of prices` adds up a list of numbers or money. When the list holds records, `sum` and `get` read one field from all of them. One record gives that one amount: `sum fees of school`. `get name, fee of roster` keeps several fields together. A dot reaches a field further in: `get place of desk.bookings`, or `get gpa of school.acceptances`. `count of roster` says how many records the list has, `average fee of roster` gives the typical fee, and `roster sorted by fee` puts them in order. [Asking for data](asking.md) shows each form. `for` stays when each record needs its own step.
+`sum of prices` adds up a list of numbers or money, and `average of prices` gives the typical one. When the list holds records, `sum` and `get` read one field from all of them. One record gives that one amount: `sum fees of school`. `get name, fee of roster` keeps several fields together. A dot reaches a field further in: `get place of desk.bookings`, or `get gpa of school.acceptances`. `count of roster` says how many records the list has, `average fee of roster` gives the typical fee, and `roster sorted by fee` puts them in order. [Asking for data](asking.md) shows each form. `for` stays when each record needs its own step.
 
 ```quill
 sisters = record name = "Nchang Sisters", fee = 80000 USD

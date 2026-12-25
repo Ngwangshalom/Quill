@@ -1642,7 +1642,7 @@ when solve(board)
       if ((word === "starts" || word === "ends") && /^[ \t]+with\b/.test(rest)) return "text";
       if ((word === "count" || word === "first") && /^\s+of\b/.test(rest)) return "ask";
       if (word === "bearer" && /^\s+of\b/.test(rest)) return "ask";
-      if (word === "average" && /^\s+[A-Za-z_][A-Za-z0-9_]*\s+of\b/.test(rest)) return "ask";
+      if (word === "average" && /^\s+(?:[A-Za-z_][A-Za-z0-9_]*\s+)?of\b/.test(rest)) return "ask";
       if (word === "sorted" && /^\s+by\b/.test(rest)) return "ask";
       if (word === "get" || word === "sum" || word === "with") return "ask";
       if ((word === "random" || word === "hash" || word === "seed") && /^[ \t]+[A-Za-z_"0-9\-]/.test(rest)) return "chance";

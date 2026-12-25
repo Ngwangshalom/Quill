@@ -71,6 +71,7 @@ act = Act name = "Brass", fee = 150000 USD
 roster = list act
 say sum fee of roster
 say sum of list 2, 3, 5                        -- a plain list needs no field
+say average of list 2, 3, 5
 say get fee of roster
 say get name of roster where fee > 100000 USD   -- only some records
 say count of roster                             -- how many
@@ -120,6 +121,7 @@ Anytown
 4
 150000 USD
 10
+3.33333333333333333333
 150000 USD
 Brass
 1
@@ -193,7 +195,7 @@ Blocks (`when`, `for`, `fn`, `record`) are indented by exactly 2 spaces.
 
 `type Status is one of pending, paid, refunded` is a choice type, and `Status.paid` one of its values. `when status`, then `pending -> ...` and `paid, refunded -> ...`, must handle every choice or end with `else`. `label = when status`, then `paid -> "done"`, gives a value the same way, and so does `when find_price(x)`, then `found p -> p` and `missing -> 0`. JSON and databases keep a choice as its name.
 
-`sum fee of roster` adds the fee of each record, and `sum of prices` the items of a plain list. `get fee of roster` takes that field as a list. `get place of desk.bookings` reads a field of a list on a record, and `get gpa of school.acceptances` reads a field of a nested record. Give that record a name before the dot: `first = desk.bookings at 1`, then `first.place`. `get bookings with acts in desk` is the longer form: it names the list and the field embedded in it. `roster where fee > 100000 USD` keeps the records whose condition is true; inside it, a field is read by its name, and it works after `get ... of` and `sum ... of`. `count of roster` is how many records there are. `sum fee of roster by city` is one row for each city with its total `fee`, `count of roster by city` one row with its `count`, and `average fee of roster by city` one with its average `fee`. `first of roster where id == 7` is a maybe: the first record that matches, or `missing`. `average fee of roster` is the sum divided by how many, with money rounded to cents. `roster sorted by fee` puts the lowest first, and `sorted by highest fee` the highest. `count`, `average`, and `sorted` are words only in those places, so they stay free as names. A missing amount is left out. `for` stays when each record needs its own step.
+`sum fee of roster` adds the fee of each record, and `sum of prices` the items of a plain list; `average of prices` is their average. `get fee of roster` takes that field as a list. `get place of desk.bookings` reads a field of a list on a record, and `get gpa of school.acceptances` reads a field of a nested record. Give that record a name before the dot: `first = desk.bookings at 1`, then `first.place`. `get bookings with acts in desk` is the longer form: it names the list and the field embedded in it. `roster where fee > 100000 USD` keeps the records whose condition is true; inside it, a field is read by its name, and it works after `get ... of` and `sum ... of`. `count of roster` is how many records there are. `sum fee of roster by city` is one row for each city with its total `fee`, `count of roster by city` one row with its `count`, and `average fee of roster by city` one with its average `fee`. `first of roster where id == 7` is a maybe: the first record that matches, or `missing`. `average fee of roster` is the sum divided by how many, with money rounded to cents. `roster sorted by fee` puts the lowest first, and `sorted by highest fee` the highest. `count`, `average`, and `sorted` are words only in those places, so they stay free as names. A missing amount is left out. `for` stays when each record needs its own step.
 
 ## Commands
 

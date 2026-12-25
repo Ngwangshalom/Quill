@@ -68,7 +68,7 @@
             word("ask", /\b(?:get|sum|with)\b/),
             word("ask", /\b(?:count|first)\b(?=\s+of\b)/),
             word("ask", /\bbearer\b(?=\s+of\b)/),
-            word("ask", /\baverage\b(?=\s+[A-Za-z_][A-Za-z0-9_]*\s+of\b)/),
+            word("ask", /\baverage\b(?=\s+(?:[A-Za-z_][A-Za-z0-9_]*\s+)?of\b)/),
             word("ask", /\bsorted\b(?=\s+by\b)/),
             word("fn", /\b(?:fn|return)\b/),
             word("maybe", /\b(?:maybe|found|missing)\b/),

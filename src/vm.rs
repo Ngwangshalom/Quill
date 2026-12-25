@@ -764,10 +764,13 @@ fn execute(
                 stack.push(gather(source, &field, &nested, span)?);
             }
             Op::AverageField { name, list } => {
-                let field = field_name(chunk, name, span)?;
+                let field = match name {
+                    Some(index) => Some(field_name(chunk, index, span)?),
+                    None => None,
+                };
                 let written = field_name(chunk, list, span)?;
                 let source = pop(&mut stack, span)?;
-                stack.push(average_field(source, &field, &written, span)?);
+                stack.push(average_field(source, field.as_deref(), &written, span)?);
             }
             Op::Text(tool) => {
                 let mut args = Vec::with_capacity(tool.arg_count());
@@ -1752,7 +1755,7 @@ fn group(list: Value, by: &str, measure: Measure, span: Span) -> Result<Value, D
                 }
                 (
                     field,
-                    average_field(Value::List(members), field, written, span)?,
+                    average_field(Value::List(members), Some(field), written, span)?,
                 )
             }
         };
@@ -1766,7 +1769,7 @@ fn group(list: Value, by: &str, measure: Measure, span: Span) -> Result<Value, D
 /// Money is rounded to its smallest unit, half to even, as banks do.
 fn average_field(
     source: Value,
-    field: &str,
+    field: Option<&str>,
     written: &str,
     span: Span,
 ) -> Result<Value, Diagnostic> {
@@ -1783,8 +1786,12 @@ fn average_field(
     let mut total = Decimal::ZERO;
     let mut count: i128 = 0;
     let mut currency: Option<String> = None;
-    for item in &items {
-        let Some(value) = present(record_field(item, field, span)?) else {
+    for item in items {
+        let value = match field {
+            Some(field) => record_field(&item, field, span)?,
+            None => item,
+        };
+        let Some(value) = present(value) else {
             continue;
         };
         let amount = match value {
@@ -1810,8 +1817,9 @@ fn average_field(
         return Err(Diagnostic::new(
             span,
             format!(
-                "There is nothing to average: {written} has no {field}.\n\
-                 An average needs at least one. Check count of {written} first, in a when."
+                "There is nothing to average: {written} has no {}.\n\
+                 An average needs at least one. Check count of {written} first, in a when.",
+                field.unwrap_or("amounts")
             ),
         ));
     }
@@ -2760,12 +2768,23 @@ say (all at 2).place
     }
 
     #[test]
-    fn sum_of_adds_the_items_of_a_list() {
+    fn sum_of_and_average_of_read_the_items_of_a_list() {
         for (source, said) in [
             ("say sum of list 0.1, 0.2\n", "0.3\n"),
             ("say sum of list 2 USD, 3.50 USD\n", "5.50 USD\n"),
             ("say sum of list of number\n", "0\n"),
             ("say \"In all {sum of list 1, 2}\"\n", "In all 3\n"),
+            ("say average of list 2, 3.50\n", "2.75\n"),
+            // Rounded to cents, as the average of a field is.
+            ("say average of list 1 USD, 1 USD, 0 USD\n", "0.67 USD\n"),
+            // A missing item isn't counted either.
+            (
+                "fn big(n: number) -> maybe number\n  when\n    n > 1 -> return found n\n    \
+                 else -> return missing\n\
+                 fn typical(ns: list of maybe number) -> number\n  return average of ns\n\
+                 say typical(list big(1), big(2), big(3))\n",
+                "2.5\n",
+            ),
             // An empty list of money is zero in its currency.
             (
                 "fn till(fees: list of USD) -> USD\n  return sum of fees\n\
@@ -2787,6 +2806,14 @@ say (all at 2).place
             let chunk = crate::compiler::compile(&program).unwrap();
             assert_eq!(output(&chunk).unwrap(), said, "{source}");
         }
+    }
+
+    #[test]
+    fn an_average_of_an_empty_list_stops() {
+        let stopped = run_source("prices = list of number\nsay average of prices\n").unwrap_err();
+        assert!(stopped
+            .message
+            .starts_with("There is nothing to average: prices has no amounts."));
     }
 
     #[test]

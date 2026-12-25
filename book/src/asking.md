@@ -82,16 +82,14 @@ fees = list 80000 USD, 150000 USD
 
 say sum of prices
 say sum of fees
-say sum of prices / count of prices
 ```
 
 ```output
 9.75
 230000 USD
-3.25
 ```
 
-Read it as: "the sum of the prices." The last line is the average: the sum, divided by how many there are. An empty list adds up to `0`, or to `0` in its currency for a list of money.
+Read it as: "the sum of the prices." For the typical price, write [`average of prices`](#the-average). An empty list adds up to `0`, or to `0` in its currency for a list of money.
 
 With a list of records, Quill needs to know which field to add:
 
@@ -106,8 +104,8 @@ Problem on line 3 of example.quill:
 
     say sum of roster
                ^^^^^^
-roster holds records, so sum needs the field to add.
-sum fee of roster adds the fee of each record.
+roster holds records, so sum needs a field before of.
+sum fee of roster reads the fee of each record.
 
 Did you mean:  sum fee of roster
 ```
@@ -480,6 +478,19 @@ The fees add up to 1000 USD, and a third of that is 333.333... USD. Money is rou
 
 A missing amount is left out, the same way `sum` leaves it out. The average is of the amounts that are there.
 
+A plain list of numbers or money has no field to name, so leave it out, as with `sum of`:
+
+```quill
+prices = list 3.50, 4.25, 2
+say average of prices
+say average of list 10 USD, 10 USD, 5 USD
+```
+
+```output
+3.25
+8.33 USD
+```
+
 An average of nothing has no answer, so Quill stops and says so:
 
 ```quill,error
@@ -514,7 +525,7 @@ when
 No one scored above 90.
 ```
 
-Like `count`, `average` is a Quill word only when a field and `of` come after it. `fn average(total: number, many: number)` is still a function you can write.
+Like `count`, `average` is a Quill word only when `of`, or a field and `of`, come after it. `fn average(total: number, many: number)` is still a function you can write.
 
 ## For each group: by
 

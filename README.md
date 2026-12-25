@@ -32,7 +32,7 @@ What works now:
 
 - **Code reads like what it means.** Indentation-based, no semicolons, no braces.
 - **Money is exact.** `100 USD + 50 USD` is `150 USD`. `0.1 + 0.2` is `0.3`. Dollars and euros cannot be added; `convert 100 USD to EUR at 0.92` changes one at the rate you write. `split 100 USD into 3` gives `33.34, 33.33, 33.33`, so no cent is lost, and `round total to cents` rounds the way banks do (`round half up` matches JavaScript when you need it to).
-- **Ask for the data.** `sum fee of roster` adds each fee, and `sum of prices` adds a plain list. `get fee of roster` takes that field. `get place of desk.bookings` reads a field of a list on a record. `students where score >= 50` keeps only the records that match, and `sum fee of roster where paid == false` adds what is still owed. `count of students where paid == false` says how many still owe, `sum fee of orders by status` gives the total for each status, `first of students where id == 7` finds one (or `missing`), `average score of students` gives the class average, and `students sorted by highest score` ranks them. A missing amount is left out. `for` remains when each record needs its own step.
+- **Ask for the data.** `sum fee of roster` adds each fee, and `sum of prices` and `average of prices` read a plain list. `get fee of roster` takes that field. `get place of desk.bookings` reads a field of a list on a record. `students where score >= 50` keeps only the records that match, and `sum fee of roster where paid == false` adds what is still owed. `count of students where paid == false` says how many still owe, `sum fee of orders by status` gives the total for each status, `first of students where id == 7` finds one (or `missing`), `average score of students` gives the class average, and `students sorted by highest score` ranks them. A missing amount is left out. `for` remains when each record needs its own step.
 - **Text tools read like English.** `trim name`, `uppercase code`, `length of name`, `email contains "@"`, `code starts with "INV"`, `replace "-" with " " in code`, `split line by ","`, and `join names with ", "`.
 - **Chance tools for draws and tokens.** `random 1..1000` draws a whole number, `pick from names` chooses one item, `hash secret` is SHA-256 as hex, and `seed 42` makes the draws the same every run so checks can use them.
 - **Every case is handled.** `type Status is one of pending, paid, refunded` lists every value a status can be. `Status.payd` is a mistake before the program runs, and a `when status` that forgets `refunded` says so, so adding a choice later points to every place that needs it. JSON and databases keep a choice as its name, and reading one checks it.
@@ -434,7 +434,7 @@ Quill is for backend engineering, financial software, automation, reliable busin
 - [x] `say`, values, `var` / `set`, expressions
 - [x] `when` with conditions, and `when` that gives a value
 - [x] Loops (`for i in 1..3`, and `for hobby in hobbies`)
-- [x] Asking for data (`sum fee of roster`, `sum of prices`, `get fee of roster`, `get place of desk.bookings`, `count of roster`, `average fee of roster`, `roster sorted by fee`)
+- [x] Asking for data (`sum fee of roster`, `sum of prices`, `average of prices`, `get fee of roster`, `get place of desk.bookings`, `count of roster`, `average fee of roster`, `roster sorted by fee`)
 - [x] Lists and records
 - [x] Text tools (`trim`, `uppercase`, `length of`, `contains`, `starts with`, `replace`, `split ... by`, `join ... with`)
 - [x] Chance tools (`random 1..100`, `pick from`, `hash`, `seed`)
