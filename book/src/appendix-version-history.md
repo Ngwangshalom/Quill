@@ -6,6 +6,8 @@ What changed in each version of Quill. The newest version is at the top.
 
 Changes that are finished but not yet in a release.
 
+- **The playground opens with a page of examples.** Each has a card that shows its code, and you can pick a topic or search. Press Run on an example and it gets a tick, **Up next** shows where to go on, and every example has its own link to share. See [Try it in the browser](getting-started.md#try-it-in-the-browser).
+
 ## v0.8.3 (25 December 2026)
 
 This release makes Quill easier to start with and nicer to write: one command and your editor keep programs tidy, the editor says what a name is, plain lists can be added up, put in order and picked from, and words from other languages get a fix that works. If your program has a function that calls itself with `try`, update it: such a function could give a wrong answer.

@@ -146,15 +146,22 @@
     }
     .mark { width: 28px; height: 28px; display: block; }
     .name { font-size: 17px; font-weight: 650; letter-spacing: -0.025em; }
-    .place {
-      font-size: 12px;
+    header { background: var(--surface); border-bottom: 1px solid var(--line); }
+    .tabs { display: flex; gap: 4px; margin-left: 6px; }
+    .tabs a {
+      display: flex;
+      align-items: center;
+      height: 38px;
+      padding: 0 13px;
+      border-radius: 10px;
+      font-size: 14.5px;
       font-weight: 500;
       color: var(--ink-soft);
-      background: var(--surface);
-      border: 1px solid var(--line);
-      border-radius: 999px;
-      padding: 2px 9px;
+      text-decoration: none;
     }
+    .tabs a:hover { background: var(--hover); color: var(--ink); }
+    .tabs a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
+    [hidden] { display: none !important; }
     .spacer { flex: 1; }
     .btn {
       display: inline-flex;
@@ -202,25 +209,41 @@
     button.run kbd { border-color: currentColor; }
     button:active:not(:disabled) { transform: translateY(1px); }
 
-    /* Layout */
+    /* Layout: the examples, or the playground with one program in it. */
+    .library { flex: 1; min-height: 0; overflow: auto; }
     .app {
       flex: 1;
       min-height: 0;
-      display: grid;
-      grid-template-columns: 284px minmax(0, 1fr);
-      gap: 12px;
-      padding: 0 12px 12px;
-      transition: grid-template-columns 200ms ease;
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      max-width: 1600px;
+      margin: 0 auto;
+      padding: 0 14px 14px;
     }
-    body[data-sidebar="closed"] .app { grid-template-columns: 0 minmax(0, 1fr); gap: 0; }
-    body[data-sidebar="closed"] .gallery { visibility: hidden; }
+    .back {
+      align-self: flex-start;
+      display: flex;
+      align-items: center;
+      height: 42px;
+      font-size: 14.5px;
+      font-weight: 500;
+      text-decoration: none;
+    }
     .workspace {
+      flex: 1;
       min-height: 0;
-      min-width: 0;
       display: grid;
-      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-      gap: 12px;
+      grid-template-columns: 236px minmax(0, 1.25fr) minmax(0, 0.9fr);
+      gap: 14px;
     }
+    body[data-lesson="none"] .workspace { grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.9fr); }
+    body[data-lesson="none"] .topic-list,
+    body[data-lesson="none"] .task,
+    body[data-lesson="none"] .steps,
+    body[data-lesson="none"] .intro { display: none; }
+    .right { display: flex; flex-direction: column; gap: 14px; min-height: 0; min-width: 0; }
+    .right .output-card { flex: 1; min-height: 160px; }
     .card {
       background: var(--surface);
       border: 1px solid var(--line);
@@ -249,73 +272,172 @@
     }
     .meta { margin-left: auto; color: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
 
-    /* Gallery */
-    .gallery { overflow: hidden; }
-    .search {
-      position: relative;
-      padding: 10px 10px 4px;
-      flex: none;
-    }
-    .search svg { position: absolute; left: 21px; top: 50%; transform: translateY(-25%); color: var(--quiet); pointer-events: none; }
+    /* The examples */
+    .library-in { max-width: 1280px; margin: 0 auto; padding: 30px 20px 56px; }
+    .library-top { display: flex; flex-wrap: wrap; gap: 16px 32px; align-items: end; justify-content: space-between; }
+    .library h1 { margin: 0; font-size: clamp(32px, 5vw, 44px); line-height: 1.05; letter-spacing: -0.035em; font-weight: 650; }
+    .library-top p { margin: 8px 0 0; font-size: 16px; color: var(--ink-soft); }
+    .search { position: relative; flex: 0 1 340px; min-width: 0; }
+    .search svg { position: absolute; left: 14px; top: 14px; color: var(--ink-soft); pointer-events: none; }
     .search input {
       width: 100%;
-      height: 34px;
-      padding: 0 10px 0 32px;
-      border-radius: 9px;
-      border: 1px solid var(--line);
-      background: var(--surface-2);
+      height: 46px;
+      padding: 0 14px 0 42px;
+      border-radius: 12px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
       color: var(--ink);
       font: inherit;
-      font-size: 13px;
+      font-size: 16px;
     }
-    .search input::placeholder { color: var(--quiet); }
-    .gallery-list { flex: 1; overflow: auto; padding: 4px 8px 12px; }
-    .group-title {
-      margin: 14px 8px 6px;
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      color: var(--quiet);
-    }
-    .example {
-      width: 100%;
+    .search input::placeholder { color: var(--ink-soft); }
+    .up-next {
       display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 2px 10px;
+      grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+      margin-top: 24px;
+      border-radius: 20px;
+      overflow: hidden;
+      background: var(--accent);
+      color: var(--accent-text);
+    }
+    .up-next-say { padding: 28px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; font-size: 16px; min-width: 0; }
+    .up-next-say h2 { margin: 0; font-size: clamp(24px, 3vw, 32px); line-height: 1.1; letter-spacing: -0.03em; font-weight: 650; }
+    .up-next-say p { margin: 0; }
+    .up-next-say .topic-name { font-size: 14px; }
+    .up-next-say button {
+      margin-top: auto;
+      height: 46px;
+      padding: 0 20px;
+      border: 0;
+      border-radius: 12px;
+      background: var(--accent-text);
+      color: var(--accent);
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .up-next-say button:focus-visible { outline-color: var(--accent-text); }
+    .up-next-shot {
+      min-width: 0;
+      margin-top: 16px;
+      border-radius: 14px 0 0 0;
+      overflow: hidden;
+      display: grid;
+      grid-template-rows: 1fr auto;
+      background: var(--surface);
+      color: var(--ink);
+    }
+    .up-next-shot pre { margin: 0; padding: 18px 20px; overflow: auto; font: 13.5px/22px "Geist Mono", ui-monospace, Menlo, Consolas, monospace; }
+    .up-next-shot pre + pre { border-top: 1px solid var(--line); background: var(--surface-2); color: var(--ink-soft); }
+    .topics { display: flex; gap: 8px; overflow-x: auto; padding: 22px 3px 6px; scrollbar-width: none; }
+    .topics button {
+      flex: none;
+      height: 44px;
+      padding: 0 16px;
+      border-radius: 999px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      font-size: 14.5px;
+      font-weight: 500;
+    }
+    .topics button:hover { border-color: var(--quiet); }
+    .topics button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+    .topics span { margin-left: 6px; opacity: 0.75; font-variant-numeric: tabular-nums; }
+    .topic { margin-top: 30px; }
+    .topic-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 14px; }
+    .topic-head h2 { margin: 0; font-size: 22px; letter-spacing: -0.02em; font-weight: 650; }
+    .topic-head p { margin: 0; font-size: 15px; color: var(--ink-soft); }
+    .topic-head span { margin-left: auto; font-size: 14px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 16px; }
+    .example {
+      --tint: color-mix(in srgb, var(--c) 9%, var(--surface));
+      display: flex;
+      flex-direction: column;
+      padding: 0;
+      min-width: 0;
       text-align: left;
-      padding: 9px 10px;
-      border: 1px solid transparent;
-      border-radius: 10px;
-      background: transparent;
-      transition: background 120ms ease, border-color 120ms ease;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      overflow: hidden;
+      background: var(--surface);
+      box-shadow: var(--shadow-sm);
+      transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
     }
-    .example:hover { background: var(--hover); }
-    .example[aria-pressed="true"] {
-      background: var(--accent-soft);
-      border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+    .example:hover { transform: translateY(-3px); box-shadow: var(--shadow); border-color: var(--line-strong); }
+    .example .peek {
+      position: relative;
+      display: block;
+      width: 100%;
+      height: 148px;
+      padding: 14px 16px 0;
+      overflow: hidden;
+      white-space: pre;
+      background: var(--tint);
+      font: 12px/19px "Geist Mono", ui-monospace, Menlo, Consolas, monospace;
     }
-    .example .title { font-size: 13.5px; font-weight: 550; color: var(--ink); }
-    .example .blurb { grid-column: 1 / -1; font-size: 12.5px; line-height: 1.4; color: var(--ink-soft); }
+    .example .peek::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 0;
+      height: 44px;
+      background: linear-gradient(transparent, var(--tint));
+    }
+    .example .about { display: grid; gap: 4px; width: 100%; padding: 14px 16px 16px; border-top: 1px solid var(--line); }
+    .example .line { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+    .example .blurb { font-size: 14px; line-height: 1.45; color: var(--ink-soft); }
     .chip {
-      font: 500 11.5px/1 "Geist Mono", ui-monospace, monospace;
+      margin-left: auto;
+      flex: none;
+      font: 500 12.5px/1 "Geist Mono", ui-monospace, monospace;
       color: var(--c);
       background: color-mix(in srgb, var(--c) 12%, transparent);
-      border-radius: 6px;
-      padding: 4px 6px;
-      align-self: center;
+      border-radius: 7px;
+      padding: 5px 7px;
     }
-    .gallery-empty { padding: 20px 10px; color: var(--quiet); font-size: 13px; text-align: center; }
-    .gallery-foot {
+    .mark-done, .mark-open { width: 20px; height: 20px; border-radius: 50%; flex: none; display: grid; place-items: center; }
+    .mark-done { background: var(--ok); color: var(--surface); }
+    .mark-open { border: 1.5px solid var(--line-strong); }
+    .no-match { padding: 48px 0; text-align: center; font-size: 16px; color: var(--ink-soft); }
+    .library-foot { margin: 44px 0 0; padding-top: 18px; border-top: 1px solid var(--line); font-size: 14px; color: var(--ink-soft); max-width: none; }
+
+    /* The other examples of the topic, beside the program */
+    .topic-list { overflow: auto; padding: 16px 10px; align-self: start; max-height: 100%; }
+    .topic-list h2 { margin: 0; padding: 0 8px 8px; font-size: 14.5px; font-weight: 600; }
+    .topic-list button {
+      display: flex;
+      align-items: center;
+      gap: 10px;
       flex: none;
-      padding: 12px 16px;
-      border-top: 1px solid var(--line);
-      font-size: 12px;
-      line-height: 1.5;
-      color: var(--quiet);
-      background: var(--surface-2);
+      width: 100%;
+      min-height: 42px;
+      padding: 8px;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      text-align: left;
+      font-size: 14.5px;
     }
-    .gallery-foot p { margin: 0; }
+    .topic-list button:hover { background: var(--hover); }
+    .topic-list button[aria-current="true"] { background: var(--accent-soft); font-weight: 600; }
+    .task { flex: none; padding: 16px 18px; border-radius: 14px; background: var(--ink); color: var(--bg); font-size: 15px; }
+    .task h2 { margin: 0 0 2px; font-size: 14.5px; font-weight: 600; }
+    .task p { margin: 0; }
+    .steps { flex: none; display: flex; gap: 10px; }
+    .steps button {
+      flex: 1;
+      min-width: 0;
+      min-height: 56px;
+      padding: 8px 14px;
+      border-radius: 14px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      text-align: left;
+      font-size: 14.5px;
+      font-weight: 600;
+      line-height: 1.3;
+    }
+    .steps button:hover { border-color: var(--quiet); }
+    .steps small { display: block; font-size: 13px; font-weight: 400; color: var(--ink-soft); }
+    #next { text-align: right; }
 
     /* Editor */
     .file { display: flex; align-items: center; gap: 8px; font: 500 13px "Geist Mono", ui-monospace, monospace; color: var(--ink); }
@@ -327,27 +449,10 @@
       transition: opacity 150ms ease;
     }
     .edited.on { opacity: 1; }
-    .intro {
-      display: flex;
-      align-items: flex-start;
-      gap: 12px;
-      padding: 12px 14px;
-      border-bottom: 1px solid var(--line);
-      background: var(--surface-2);
-      flex: none;
-    }
-    .intro[hidden] { display: none; }
-    .intro-body { flex: 1; min-width: 0; }
-    .intro h3 { margin: 0 0 2px; font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
-    .intro p { margin: 0; font-size: 13px; color: var(--ink-soft); }
-    .intro .try { margin-top: 6px; display: flex; gap: 6px; align-items: baseline; color: var(--ink); }
-    .intro .try b {
-      font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase;
-      color: var(--accent);
-    }
-    .steps { display: flex; gap: 2px; flex: none; }
-    .steps .btn { height: 30px; }
-    .steps .btn.icon { width: 30px; }
+    .intro { flex: none; padding: 16px 18px; border-bottom: 1px solid var(--line); }
+    .intro h1 { margin: 0; font-size: 24px; line-height: 1.15; letter-spacing: -0.025em; font-weight: 650; }
+    .intro p { margin: 5px 0 0; font-size: 15px; color: var(--ink-soft); }
+    .editor-card .card-bar { height: 52px; background: var(--surface-2); }
     .editor { flex: 1; display: flex; min-height: 0; }
     .gutter {
       overflow: hidden;
@@ -548,59 +653,58 @@
     dialog form { display: flex; justify-content: flex-end; gap: 8px; }
     dialog button.run { min-width: 0; padding: 0 14px; }
     dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(2px); }
-    .scrim { display: none; }
     .noscript { margin: 0; padding: 12px 18px; background: var(--surface); color: var(--ink); }
 
     @media (prefers-reduced-motion: reduce) {
       button:active:not(:disabled) { transform: none; }
-      .toast, .app, .gallery { transition: none; }
+      .toast, .example { transition: none; }
+      .example:hover { transform: none; }
       .status[data-state="running"]::before { animation: none; }
     }
 
-    /* The gallery floats over the page on narrower screens. */
-    @media (max-width: 1100px) {
-      .app, body[data-sidebar="closed"] .app { grid-template-columns: minmax(0, 1fr); gap: 0; }
-      .gallery {
-        position: fixed;
-        z-index: 40;
-        top: 8px; bottom: 8px; left: 8px;
-        width: min(320px, calc(100% - 48px));
-        box-shadow: var(--shadow-lg);
-        transform: translateX(calc(-100% - 16px));
-        transition: transform 220ms ease, visibility 0s linear 220ms;
-        visibility: hidden;
-      }
-      body[data-sidebar="open"] .gallery { transform: none; visibility: visible; transition: transform 220ms ease; }
-      body[data-sidebar="open"] .scrim { display: block; position: fixed; inset: 0; z-index: 30; background: var(--backdrop); }
+    @media (max-width: 1180px) {
+      .workspace { grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr); grid-template-rows: auto minmax(0, 1fr); }
+      body[data-lesson="none"] .workspace { grid-template-rows: minmax(0, 1fr); }
+      .topic-list { grid-column: 1 / -1; align-self: stretch; flex-direction: row; gap: 4px; padding: 6px; }
+      .topic-list h2 { display: none; }
+      .topic-list button { width: auto; padding: 8px 12px; white-space: nowrap; }
     }
     @media (max-width: 860px) {
       body { height: auto; min-height: 100dvh; overflow: auto; }
       header { padding: 0 10px; gap: 4px; }
-      .place, .hide-narrow { display: none; }
+      .name, .book, .hide-narrow { display: none; }
+      .tabs { margin-left: 0; gap: 2px; }
+      .tabs a { padding: 0 10px; }
       .btn .label { display: none; }
       .btn.has-label { width: 34px; padding: 0; justify-content: center; }
-      .workspace { grid-template-columns: minmax(0, 1fr); }
-      .app { padding: 0 8px 8px; }
+      .library { overflow: visible; }
+      .library-in { padding: 24px 16px 40px; }
+      .search { flex-basis: 100%; }
+      .topic-head span { margin-left: 0; }
+      .up-next { grid-template-columns: minmax(0, 1fr); }
+      .up-next-shot { margin: 0 0 0 16px; }
+      .workspace, body[data-lesson="none"] .workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+      .app { padding: 0 10px 12px; }
       .editor { min-height: 46dvh; }
-      .output-wrap { min-height: 30dvh; }
+      .output-wrap { min-height: 24dvh; }
       button.run kbd { display: none; }
-      button.run { min-width: 0; }
+      .editor-card button.run { margin-left: auto; }
     }
   </style>
 </head>
-<body data-sidebar="open">
+<body data-lesson="none">
   <noscript><p class="noscript">Quill's playground needs JavaScript to run a program.</p></noscript>
   <header>
-    <button class="btn icon" id="toggle-gallery" type="button" aria-controls="gallery" aria-expanded="true" aria-label="Hide examples" title="Examples">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
-    </button>
     <a class="brand" href="https://ngwangshalom.github.io/Quill/">
       <img class="mark" src="logo.png" alt="" width="28" height="28">
       <span class="name">Quill</span>
     </a>
-    <span class="place">Playground</span>
+    <nav class="tabs" aria-label="Pages">
+      <a id="tab-examples" href="#examples">Examples</a>
+      <a id="tab-playground" href="#playground">Playground</a>
+    </nav>
     <span class="spacer"></span>
-    <a class="btn has-label" href="https://ngwangshalom.github.io/Quill/" title="The Quill book">
+    <a class="btn has-label book" href="https://ngwangshalom.github.io/Quill/" title="The Quill book">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/></svg>
       <span class="label">Book</span>
     </a>
@@ -615,47 +719,58 @@
     <button class="btn icon" id="theme" type="button" aria-label="Switch to dark theme">
       <svg class="moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
     </button>
-    <span class="divider hide-narrow"></span>
-    <button class="run" id="run" type="button" disabled>
-      <svg class="play-icon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>
-      <svg class="stop-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>
-      <span id="run-label">Loading</span>
-      <kbd id="run-keys">⌘↵</kbd>
-    </button>
   </header>
 
-  <div class="app">
-    <aside class="card gallery" id="gallery" aria-label="Examples">
-      <div class="search">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="filter" type="search" placeholder="Search examples" aria-label="Search examples" autocomplete="off">
+  <main class="library" id="library" hidden>
+    <div class="library-in">
+      <div class="library-top">
+        <div>
+          <h1>Examples</h1>
+          <p>Pick a small program, run it, then change it.</p>
+        </div>
+        <div class="search">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="filter" type="search" placeholder="Search, like money or list" aria-label="Search examples" autocomplete="off">
+        </div>
       </div>
-      <nav class="gallery-list" id="gallery-list"></nav>
-      <div class="gallery-foot">
-        <p>Runs in your browser. A program stops after 2,000,000 steps or 64 KB of output. Files, the network, a database, and web routes need <a href="https://github.com/Ngwangshalom/Quill#install">quill on your computer</a>.</p>
-      </div>
-    </aside>
+      <section class="up-next" id="up-next" aria-label="Up next" hidden>
+        <div class="up-next-say">
+          <span class="topic-name" id="up-next-topic"></span>
+          <h2 id="up-next-title"></h2>
+          <p id="up-next-blurb"></p>
+          <button id="up-next-open" type="button">Open this example</button>
+        </div>
+        <div class="up-next-shot">
+          <pre id="up-next-code"></pre>
+          <pre id="up-next-out" hidden></pre>
+        </div>
+      </section>
+      <div class="topics" id="topics" role="group" aria-label="Topics"></div>
+      <div id="cards"></div>
+      <p class="no-match" id="no-match" role="status" hidden>No example matches that. Try a shorter word.</p>
+      <p class="library-foot">Programs run in your browser, and your ticks stay in it. A program stops after 2,000,000 steps or 64 KB of output. Files, the network, a database, and web routes need <a href="https://github.com/Ngwangshalom/Quill#install">quill on your computer</a>.</p>
+    </div>
+  </main>
 
+  <main class="app" id="app" hidden>
+    <a class="back" href="#examples">← All examples</a>
     <div class="workspace">
+      <nav class="card topic-list" id="topic-list" aria-label="Examples in this topic"></nav>
+
       <section class="card editor-card" aria-label="Program">
+        <div class="intro">
+          <h1 id="intro-title"></h1>
+          <p id="intro-blurb"></p>
+        </div>
         <div class="card-bar">
           <span class="file"><img src="logo.png" alt="" width="16" height="16">playground.quill<span class="edited" id="edited" title="Edited"></span></span>
-          <span class="meta" id="cursor">Line 1, column 1</span>
-        </div>
-        <div class="intro" id="intro" hidden>
-          <div class="intro-body">
-            <h3 id="intro-title"></h3>
-            <p id="intro-blurb"></p>
-            <p class="try" id="intro-try-row"><b>Try</b><span id="intro-try"></span></p>
-          </div>
-          <div class="steps">
-            <button class="btn icon" id="prev" type="button" aria-label="Previous example" title="Previous example">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
-            </button>
-            <button class="btn icon" id="next" type="button" aria-label="Next example" title="Next example">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
-            </button>
-          </div>
+          <span class="meta hide-narrow" id="cursor">Line 1, column 1</span>
+          <button class="run" id="run" type="button" disabled>
+            <svg class="play-icon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>
+            <svg class="stop-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>
+            <span id="run-label">Loading</span>
+            <kbd id="run-keys">⌘↵</kbd>
+          </button>
         </div>
         <div class="editor">
           <div class="gutter" id="gutter" aria-hidden="true"></div>
@@ -666,6 +781,7 @@
         </div>
       </section>
 
+      <div class="right">
       <section class="card output-card" aria-label="Output">
         <div class="card-bar">
           <h2>Output</h2>
@@ -679,9 +795,17 @@
           <pre id="out" role="status" aria-live="polite"></pre>
         </div>
       </section>
+      <section class="task" aria-labelledby="task-title">
+        <h2 id="task-title">Try it</h2>
+        <p id="intro-try"></p>
+      </section>
+      <div class="steps">
+        <button id="prev" type="button"><small>Previous</small><span></span></button>
+        <button id="next" type="button"><small>Next</small><span></span></button>
+      </div>
+      </div>
     </div>
-  </div>
-  <div class="scrim" id="scrim"></div>
+  </main>
 
   <p class="toast" id="toast" role="status"></p>
   <dialog id="replace">
@@ -694,6 +818,19 @@
   </dialog>
 
   <script type="module">
+    // A new example is one more entry here; the examples page makes its card. The page keeps
+    // the order they are written in, and entries of one group stay together. `kind` is the
+    // color of its key word. A new group needs a line in ABOUT.
+    const ABOUT = {
+      "Start here": "The first steps.",
+      "Building blocks": "Functions, lists and types.",
+      "Correctness": "Catch mistakes before your users do.",
+      "Business": "Money, chance and dates.",
+      "Working with data": "Read it, clean it, add it up.",
+      "Whole programs": "See the pieces work together.",
+      "Hard ones": "For when you want a challenge."
+    };
+
     const EXAMPLES = [
       {
         id: "hello", group: "Start here", title: "Hello, World", word: "say", kind: "say",
@@ -1597,10 +1734,12 @@ when solve(board)
     const toast = document.getElementById("toast");
     const replaceDialog = document.getElementById("replace");
     const themeButton = document.getElementById("theme");
-    const galleryList = document.getElementById("gallery-list");
+    const library = document.getElementById("library");
+    const app = document.getElementById("app");
+    const cards = document.getElementById("cards");
+    const topics = document.getElementById("topics");
+    const topicList = document.getElementById("topic-list");
     const filter = document.getElementById("filter");
-    const toggleGallery = document.getElementById("toggle-gallery");
-    const intro = document.getElementById("intro");
     const edited = document.getElementById("edited");
 
     const mac = /Mac|iPhone|iPad/.test(navigator.platform || "") || /Mac/.test(navigator.userAgent);
@@ -1633,6 +1772,8 @@ when solve(board)
     let worker = null;
     let workerReady = null;
     let running = false;
+    // An example was opened before Quill had loaded.
+    let runWhenReady = false;
     let runStarted = 0;
 
     function wordKind(word, rest, prev) {
@@ -1798,66 +1939,134 @@ when solve(board)
     function remember() {
       clearTimeout(rememberTimer);
       rememberTimer = setTimeout(() => {
-        try { localStorage.setItem("quill.playground.source", code.value); } catch (e) {}
+        try {
+          localStorage.setItem("quill.playground.source", code.value);
+          // Which example it started as, so a reload keeps its task beside it.
+          const from = shownExample();
+          if (from) localStorage.setItem("quill.playground.from", from.id);
+          else localStorage.removeItem("quill.playground.from");
+        } catch (e) {}
       }, 300);
     }
 
-    // The gallery: one button per example, grouped, with its key word in that word's color.
-    function buildGallery() {
-      let group = "";
-      for (const ex of EXAMPLES) {
-        if (ex.group !== group) {
-          group = ex.group;
-          const title = document.createElement("h3");
-          title.className = "group-title";
-          title.dataset.group = group;
-          title.textContent = group;
-          galleryList.append(title);
-        }
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "example";
-        button.dataset.example = ex.id;
-        button.dataset.group = ex.group;
-        button.dataset.search = (ex.title + " " + ex.blurb + " " + ex.word + " " + ex.group).toLowerCase();
-        button.setAttribute("aria-pressed", "false");
-        const title = document.createElement("span");
-        title.className = "title";
-        title.textContent = ex.title;
-        const chip = document.createElement("code");
-        chip.className = "chip";
-        chip.style.setProperty("--c", "var(--" + ex.kind + ")");
-        chip.textContent = ex.word;
-        const blurb = document.createElement("span");
-        blurb.className = "blurb";
-        blurb.textContent = ex.blurb;
-        button.append(title, chip, blurb);
-        galleryList.append(button);
-      }
-      const empty = document.createElement("p");
-      empty.className = "gallery-empty";
-      empty.id = "gallery-empty";
-      empty.hidden = true;
-      empty.textContent = "No example matches that search.";
-      galleryList.append(empty);
+    const GROUPS = [...new Set(EXAMPLES.map((ex) => ex.group))];
+    const TICK = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>';
+    let topic = "";
+
+    // The examples the reader has run or gone past, kept in this browser.
+    const done = new Set();
+    try {
+      const kept = JSON.parse(localStorage.getItem("quill.playground.done") || "[]");
+      if (Array.isArray(kept)) kept.forEach((id) => done.add(id));
+    } catch (e) {}
+
+    function markDone(ex) {
+      if (!ex || done.has(ex.id)) return;
+      done.add(ex.id);
+      try { localStorage.setItem("quill.playground.done", JSON.stringify([...done])); } catch (e) {}
+      showLesson();
     }
 
-    function applyFilter() {
+    function element(tag, className, text) {
+      const made = document.createElement(tag);
+      if (className) made.className = className;
+      if (text !== undefined) made.textContent = text;
+      return made;
+    }
+
+    function doneMark(ex) {
+      const mark = element("span", done.has(ex.id) ? "mark-done" : "mark-open");
+      if (done.has(ex.id)) {
+        mark.innerHTML = TICK;
+        mark.setAttribute("role", "img");
+        mark.setAttribute("aria-label", "Done");
+      }
+      return mark;
+    }
+
+    // One card per example: the start of its code, its name, and its key word in that
+    // word's color.
+    function card(ex) {
+      const button = element("button", "example");
+      button.type = "button";
+      button.dataset.example = ex.id;
+      button.style.setProperty("--c", "var(--" + ex.kind + ")");
+      const peek = element("span", "peek");
+      peek.setAttribute("aria-hidden", "true");
+      peek.append(tokens(ex.code.split("\n").slice(0, 8).join("\n")));
+      const line = element("span", "line");
+      if (done.has(ex.id)) line.append(doneMark(ex));
+      line.append(element("span", "", ex.title), element("code", "chip", ex.word));
+      const about = element("span", "about");
+      about.append(line, element("span", "blurb", ex.blurb));
+      button.append(peek, about);
+      return button;
+    }
+
+    function showLibrary() {
       const words = filter.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-      const shownGroups = new Set();
-      let any = false;
-      galleryList.querySelectorAll(".example").forEach((button) => {
-        const show = words.every((w) => button.dataset.search.includes(w));
-        button.hidden = !show;
-        if (show) {
-          shownGroups.add(button.dataset.group);
-          any = true;
+      const matches = (ex) => {
+        const text = (ex.title + " " + ex.blurb + " " + ex.word + " " + ex.group).toLowerCase();
+        return words.every((word) => text.includes(word));
+      };
+      topics.replaceChildren(...["", ...GROUPS].map((group) => {
+        const button = element("button", "", group || "All");
+        button.type = "button";
+        button.dataset.topic = group;
+        button.setAttribute("aria-pressed", group === topic ? "true" : "false");
+        button.append(element("span", "", String(EXAMPLES.filter((ex) => !group || ex.group === group).length)));
+        return button;
+      }));
+      const sections = [];
+      for (const group of GROUPS) {
+        if (topic && group !== topic) continue;
+        const all = EXAMPLES.filter((ex) => ex.group === group);
+        const shown = all.filter(matches);
+        if (!shown.length) continue;
+        const section = element("section", "topic");
+        const head = element("div", "topic-head");
+        head.append(
+          element("h2", "", group),
+          element("p", "", ABOUT[group] || ""),
+          element("span", "", all.filter((ex) => done.has(ex.id)).length + " of " + all.length + " done"),
+        );
+        const grid = element("div", "cards");
+        grid.append(...shown.map(card));
+        section.append(head, grid);
+        sections.push(section);
+      }
+      cards.replaceChildren(...sections);
+      document.getElementById("no-match").hidden = sections.length > 0;
+      showUpNext(!topic && !words.length);
+    }
+
+    // The first example not done yet, with what it says.
+    let upNext = null;
+    function showUpNext(wanted) {
+      const ex = EXAMPLES.find((ex) => !done.has(ex.id));
+      document.getElementById("up-next").hidden = !wanted || !ex;
+      if (!ex || ex === upNext) return;
+      upNext = ex;
+      const start = (text, most) => {
+        const lines = text.trimEnd().split("\n");
+        return lines.length > most ? lines.slice(0, most).join("\n") + "\n…" : lines.join("\n");
+      };
+      document.getElementById("up-next-topic").textContent = "Up next in " + ex.group;
+      document.getElementById("up-next-title").textContent = ex.title;
+      document.getElementById("up-next-blurb").textContent = ex.blurb;
+      document.getElementById("up-next-code").replaceChildren(tokens(start(ex.code, 14)));
+      const says = document.getElementById("up-next-out");
+      says.hidden = true;
+      preview(ex.code).then((report) => {
+        if (ex !== upNext) return;
+        if (!report) {
+          // Another program was running. The next visit to this page asks again.
+          upNext = null;
+          return;
         }
+        says.textContent = start(report.output || report.problems || "", 6);
+        says.hidden = false;
       });
-      galleryList.querySelectorAll(".group-title").forEach((title) => {
-        title.hidden = !shownGroups.has(title.dataset.group);
-      });
-      document.getElementById("gallery-empty").hidden = any;
     }
 
     function currentExample() {
@@ -1869,19 +2078,47 @@ when solve(board)
     }
 
     function markExample() {
-      const match = currentExample();
-      document.querySelectorAll(".example").forEach((button) => {
-        button.setAttribute("aria-pressed", match && match.id === button.dataset.example ? "true" : "false");
-      });
-      const ex = match || shownExample();
+      const ex = currentExample() || shownExample();
       edited.classList.toggle("on", code.value !== baseline || !ex);
-      if (ex) {
-        intro.hidden = false;
-        document.getElementById("intro-title").textContent = ex.title;
-        document.getElementById("intro-blurb").textContent = ex.blurb;
-        document.getElementById("intro-try").textContent = ex.tip;
-      } else {
-        intro.hidden = true;
+      if ((ex ? ex.id : "none") !== document.body.dataset.lesson) showLesson();
+    }
+
+    // The example's name, its task, and the others in its topic. A program of the reader's
+    // own has none of these.
+    function showLesson() {
+      const ex = currentExample() || shownExample();
+      document.body.dataset.lesson = ex ? ex.id : "none";
+      if (!ex) return;
+      document.getElementById("intro-title").textContent = ex.title;
+      document.getElementById("intro-blurb").textContent = ex.blurb;
+      document.getElementById("intro-try").textContent = ex.tip;
+      topicList.replaceChildren(element("h2", "", ex.group), ...EXAMPLES
+        .filter((other) => other.group === ex.group)
+        .map((other) => {
+          const button = element("button");
+          button.type = "button";
+          button.dataset.example = other.id;
+          if (other === ex) button.setAttribute("aria-current", "true");
+          button.append(doneMark(other), element("span", "", other.title));
+          return button;
+        }));
+      const at = EXAMPLES.indexOf(ex);
+      for (const [id, other] of [["prev", EXAMPLES[at - 1]], ["next", EXAMPLES[at + 1]]]) {
+        const button = document.getElementById(id);
+        button.hidden = !other;
+        if (other) button.querySelector("span").textContent = other.title;
+      }
+      showCurrent();
+    }
+
+    /** On a small screen the topic's examples are one row that scrolls: bring the open one into it. */
+    function showCurrent() {
+      const current = topicList.querySelector("[aria-current]");
+      if (!current) return;
+      const row = topicList.getBoundingClientRect();
+      const at = current.getBoundingClientRect();
+      if (at.left < row.left || at.right > row.right) {
+        topicList.scrollLeft += at.left - row.left - (row.width - at.width) / 2;
       }
     }
 
@@ -2106,6 +2343,32 @@ when solve(board)
       return workerReady;
     }
 
+    // Runs an example for the examples page. Run waits for it, so the two answers can't mix.
+    let previewing = Promise.resolve();
+    function preview(source) {
+      const answer = previewing.then(async () => {
+        try {
+          await workerReady;
+        } catch (e) {
+          return null;
+        }
+        if (running) return null;
+        return new Promise((resolve) => {
+          const asked = worker;
+          asked.addEventListener("message", (event) => {
+            try {
+              resolve(JSON.parse(event.data.report));
+            } catch (e) {
+              resolve(null);
+            }
+          }, { once: true });
+          asked.postMessage(source);
+        });
+      });
+      previewing = answer;
+      return answer;
+    }
+
     function setRunLabel(text) {
       runLabel.textContent = text;
     }
@@ -2139,6 +2402,7 @@ when solve(board)
       run.disabled = true;
       try {
         await workerReady;
+        await previewing;
       } catch (e) {
         run.disabled = false;
         delete run.dataset.busy;
@@ -2218,67 +2482,143 @@ when solve(board)
       return Promise.resolve(window.confirm("Replace your program with this example? What you wrote will be lost."));
     }
 
-    const narrow = matchMedia("(max-width: 1100px)");
+    // The address says which page is shown: #examples, #example-loan, #playground, or a
+    // shared program. So the browser's Back button works, and an example has a link.
+    const EXAMPLE_LINK = "#example-";
 
-    function setGallery(open) {
-      document.body.dataset.sidebar = open ? "open" : "closed";
-      toggleGallery.setAttribute("aria-expanded", open ? "true" : "false");
-      toggleGallery.setAttribute("aria-label", open ? "Hide examples" : "Show examples");
+    function showPage(name) {
+      const examplesPage = name === "examples";
+      library.hidden = !examplesPage;
+      app.hidden = examplesPage;
+      document.body.dataset.page = name;
+      document.getElementById("share").hidden = examplesPage;
+      document.getElementById("download").hidden = examplesPage;
+      for (const tab of ["examples", "playground"]) {
+        const link = document.getElementById("tab-" + tab);
+        if (tab === name) link.setAttribute("aria-current", "page");
+        else link.removeAttribute("aria-current");
+      }
+      if (examplesPage) {
+        showLibrary();
+      } else {
+        paint();
+        showCurrent();
+      }
     }
 
+    function go(hash) {
+      if (location.hash !== hash) history.pushState(null, "", hash);
+    }
+
+    function focusCode() {
+      // On a phone this would open the keyboard over the program.
+      if (matchMedia("(pointer: fine)").matches) code.focus();
+    }
+
+    /** Puts an example in the editor and runs it. False when the reader keeps their own program. */
     async function openExample(id) {
       const ex = EXAMPLES.find((e) => e.id === id);
-      if (!ex) return;
-      if (narrow.matches) setGallery(false);
-      if (code.value === ex.code) {
-        code.focus();
-        return;
-      }
-      if (code.value !== baseline) {
-        const ok = await askReplace();
-        if (!ok) return;
-      }
-      setCode(ex.code);
-      if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+      if (!ex) return false;
+      if (code.value !== ex.code && code.value !== baseline && !(await askReplace())) return false;
+      if (code.value !== ex.code || baseline !== ex.code) setCode(ex.code);
+      go(EXAMPLE_LINK + ex.id);
+      showPage("playground");
       code.setSelectionRange(0, 0);
       scroller.scrollTop = 0;
-      code.focus();
+      window.scrollTo(0, 0);
+      focusCode();
       paint();
       // Show what the example says straight away.
       if (running) stopRun();
-      if (!run.disabled) runProgram();
-      else showEmpty();
+      if (!run.disabled) {
+        runProgram();
+      } else {
+        showEmpty();
+        runWhenReady = true;
+      }
+      return true;
+    }
+
+    /** Shows what the address asks for, after Back, a link or a tab. */
+    async function followAddress() {
+      const hash = location.hash;
+      if (hash === "#examples") {
+        showPage("examples");
+        window.scrollTo(0, 0);
+        return;
+      }
+      if (hash.startsWith(EXAMPLE_LINK)) {
+        const id = hash.slice(EXAMPLE_LINK.length);
+        const shown = shownExample();
+        // The same example, perhaps changed: keep the changes.
+        if (!(shown && shown.id === id) && !(await openExample(id))) {
+          history.replaceState(null, "", "#playground");
+        }
+        showPage("playground");
+        return;
+      }
+      if (hash.length > 1 && hash !== "#playground") {
+        try {
+          const text = await decodeProgram(hash);
+          if (text != null && text !== code.value) {
+            if (code.value === baseline || await askReplace()) {
+              setCode(text);
+              showEmpty();
+            }
+          }
+        } catch (e) {
+          note("This link doesn't hold a program.");
+        }
+      }
+      showPage("playground");
     }
 
     function stepExample(by) {
       const ex = currentExample() || shownExample();
-      const at = ex ? EXAMPLES.indexOf(ex) : -1;
-      const next = EXAMPLES[(at + by + EXAMPLES.length) % EXAMPLES.length];
+      const next = EXAMPLES[EXAMPLES.indexOf(ex) + by];
+      if (!ex || !next) return;
+      if (by > 0) markDone(ex);
       openExample(next.id);
     }
 
-    buildGallery();
-    galleryList.addEventListener("click", (event) => {
-      const button = event.target.closest(".example");
-      if (button) openExample(button.dataset.example);
+    function runPressed() {
+      markDone(currentExample() || shownExample());
+      runProgram();
+    }
+
+    for (const place of [cards, topicList]) {
+      place.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-example]");
+        if (button) openExample(button.dataset.example);
+      });
+    }
+    topics.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-topic]");
+      if (!button) return;
+      topic = button.dataset.topic;
+      showLibrary();
+      const chosen = [...topics.children].find((other) => other.dataset.topic === topic);
+      chosen.focus({ preventScroll: true });
+      chosen.scrollIntoView({ block: "nearest", inline: "nearest" });
     });
-    filter.addEventListener("input", applyFilter);
+    document.getElementById("up-next-open").addEventListener("click", () => {
+      const ex = EXAMPLES.find((ex) => !done.has(ex.id));
+      if (ex) openExample(ex.id);
+    });
+    filter.addEventListener("input", showLibrary);
     filter.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
-        const first = galleryList.querySelector(".example:not([hidden])");
+        const first = cards.querySelector(".example");
         if (first) openExample(first.dataset.example);
       }
       if (event.key === "Escape") {
         filter.value = "";
-        applyFilter();
+        showLibrary();
       }
     });
     document.getElementById("prev").addEventListener("click", () => stepExample(-1));
     document.getElementById("next").addEventListener("click", () => stepExample(1));
-    toggleGallery.addEventListener("click", () => setGallery(document.body.dataset.sidebar !== "open"));
-    document.getElementById("scrim").addEventListener("click", () => setGallery(false));
-    narrow.addEventListener("change", () => setGallery(!narrow.matches));
-    setGallery(!narrow.matches);
+    window.addEventListener("hashchange", followAddress);
 
     gutter.addEventListener("click", (event) => {
       const row = event.target.closest("[data-line]");
@@ -2320,7 +2660,7 @@ when solve(board)
       }
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
-        runProgram();
+        runPressed();
         return;
       }
       if ((event.key === "s" || event.key === "S") && (event.metaKey || event.ctrlKey)) {
@@ -2330,14 +2670,10 @@ when solve(board)
     });
 
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && narrow.matches && document.body.dataset.sidebar === "open") {
-        setGallery(false);
-        return;
-      }
-      if (event.target === code) return;
+      if (event.target === code || document.body.dataset.page === "examples") return;
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
-        runProgram();
+        runPressed();
       }
       if ((event.key === "s" || event.key === "S") && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
@@ -2360,7 +2696,7 @@ when solve(board)
       const ok = await copyText(text + "\n");
       note(ok ? "Output copied" : "Couldn't copy the output.");
     });
-    run.addEventListener("click", runProgram);
+    run.addEventListener("click", runPressed);
 
     const MOON = '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>';
     const SUN = '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>';
@@ -2383,32 +2719,45 @@ when solve(board)
     applyTheme(document.documentElement.dataset.themeChoice || "system");
 
     async function loadInitial() {
-      if (location.hash.length > 1) {
-        try {
-          const text = await decodeProgram(location.hash);
-          if (text != null) {
-            setCode(text);
-            return;
-          }
-        } catch (e) {
-          note("This link doesn't hold a program. Starting from Hello.");
-        }
-      }
+      const hash = location.hash;
       let saved = null;
-      try { saved = localStorage.getItem("quill.playground.source"); } catch (e) {}
-      setCode(saved == null ? examples.hello : saved);
+      let from = null;
+      try {
+        saved = localStorage.getItem("quill.playground.source");
+        from = localStorage.getItem("quill.playground.from");
+      } catch (e) {}
+      const known = Object.values(examples).includes(saved);
+      const own = saved != null && saved.trim() !== "" && !known;
+      if (own) {
+        setCode(saved);
+        // Not an example's own text, so opening an example asks before it replaces this.
+        const start = EXAMPLES.find((ex) => ex.id === from);
+        baseline = start ? start.code : "";
+        markExample();
+        remember();
+      } else {
+        setCode(known ? saved : examples.hello);
+      }
+      if (hash.length > 1) {
+        await followAddress();
+        return;
+      }
+      history.replaceState(null, "", own ? "#playground" : "#examples");
+      showPage(own ? "playground" : "examples");
     }
 
     showEmpty();
+    const booted = bootWorker();
+    // Said below; this keeps the browser from reporting it a second time.
+    booted.catch(() => {});
     await loadInitial();
-    const picked = galleryList.querySelector('.example[aria-pressed="true"]');
-    if (picked) picked.scrollIntoView({ block: "nearest" });
     window.addEventListener("resize", paint);
 
     try {
-      await bootWorker();
+      await booted;
       setRunLabel("Run");
       run.disabled = false;
+      if (runWhenReady) runProgram();
     } catch (e) {
       showFailure("Quill couldn't start in this browser.\nOpen this page from the published site, or serve the playground folder over http.");
       setRunLabel("Run");

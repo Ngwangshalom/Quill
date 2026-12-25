@@ -176,7 +176,7 @@ mod tests {
             .contains("100,000 characters"));
     }
 
-    /// The programs in the gallery of `playground/index.html`, each with its id.
+    /// The programs on the examples page of `playground/index.html`, each with its id.
     fn gallery() -> Vec<(String, String)> {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/playground/index.html");
         // Windows may check the page out with its own line ends.
