@@ -400,6 +400,8 @@ Quill stopped here before running anything.
 |---|---|
 | `quill run file.quill` | Run a program |
 | `quill check file.quill` | Find errors without running anything |
+| `quill format file.quill` | Tidy the layout: spaces, blank lines and indentation |
+| `quill format folder` | Tidy every Quill file in a folder and its subfolders |
 | `quill lsp` | Underline those errors in an editor |
 | `quill test` | Run project test files and count executed checks and doc examples |
 | `quill test file.quill` | Run one file and count its executed checks and doc examples |
@@ -445,6 +447,7 @@ Quill is for backend engineering, financial software, automation, reliable busin
 - [x] `maybe`, `found`, `missing`, and exhaustive `when`
 - [x] `fails`, `fail`, `on` and `try`
 - [x] `quill explain`
+- [x] `quill format`
 
 **Running**
 - [x] Bytecode compiler and virtual machine

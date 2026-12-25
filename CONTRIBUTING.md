@@ -52,11 +52,13 @@ source (.quill) → lexer → parser → checker → compiler → VM
 | `src/database.rs` | `bring db`: SQLite (`rusqlite`) and PostgreSQL (`postgres`), same `query` / `change`, values bound by `:name` |
 | `src/diagnostic.rs` | The shared error type and the README-style error format |
 | `src/explain.rs` | `quill explain` |
+| `src/layout.rs` | `quill format`. It works on tokens: when the language gains a symbol, decide there where its spaces go |
 | `editors/` | How editors know `.quill` files: Quill's colors, the feather, and `quill lsp` for underlines. Cursor and VS Code live in `editors/vscode` and are copied in the first time Quill runs. Each kind of word has its own color. When the language gains a function, keyword, operator, or other word, update the grammar and colors there, and in the Vim, Emacs, and Sublime files, in the same change. Use the reserved color from the book. Color a word only once the language actually has it |
 | `src/lib.rs` | Connects the stages together |
 | `src/main.rs` | The `quill` command line tool |
 | `tests/cli.rs` | End-to-end tests that run the real `quill` binary |
 | `tests/programs/` | Small `.quill` programs used by those tests |
+| `tests/layout.rs` | Formats every program in the repository and checks that it still means the same |
 | `tests/book.rs` | Runs every example in the book |
 | `templates/` | The projects `quill new` starts from, one folder each, plus `QUILL.md`, the tour every project gets. They are built into `quill` by `src/templates.rs`. A new file in a template is listed there too. `tests/cli.rs` makes every template and checks and tests it, so a language change that breaks one shows up in `cargo test` |
 | `book/theme/quill-highlight.js` | Colors the book's Quill examples like the editors. It follows the grammar in `editors/vscode`, so change both together |

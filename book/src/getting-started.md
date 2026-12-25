@@ -278,12 +278,56 @@ In a folder VS Code or Cursor doesn't trust yet, the editor shows *Restricted Mo
 
 Vim, Emacs, and Sublime also know `.quill` files. The files are in the `editors` folder. Any editor that can talk to a language server, including Neovim, Helix, and Zed, gets the underlines from `quill lsp`. That is the same check as `quill check`, and it does not run the program.
 
+## Tidying a file: quill format
+
+`quill format` gives a program Quill's standard layout, so you don't have to space it by hand and everyone's code looks alike. Say `shop.quill` looks like this:
+
+```quill,ignore
+price=12.50
+var total   = price*3
+
+
+
+for i in 1..2
+    set total=total+i   --a tip
+say   "Total: {total}"
+```
+
+Run `quill format` on it:
+
+```text
+$ quill format shop.quill
+Formatted shop.quill.
+```
+
+Now the file reads:
+
+```quill
+price = 12.50
+var total = price * 3
+
+for i in 1..2
+  set total = total + i  -- a tip
+say "Total: {total}"
+```
+
+```output
+Total: 40.50
+```
+
+It puts one space around `=` and `+`, keeps at most one blank line in a row, and moves blocks in by 2 spaces, also when they were written with 4 spaces or with tabs. Your words, your comments and the text in quotes stay as you wrote them, and the program does the same as before. A long line stays one line.
+
+`quill format .` tidies every Quill file in the folder you are in and the folders inside it. It changes the files themselves, so save your work in git first if you want to compare.
+
+A common mistake is to expect `quill format` to repair a program. It only tidies. When Quill can't read a file, for example because a text never ends, it shows the problem and leaves the file alone.
+
 ## The commands you'll use
 
 | Command | What it does |
 |---|---|
 | `quill run FILE.quill` | Run a program |
 | `quill check FILE.quill` | Look for mistakes without running anything |
+| `quill format FILE.quill` | Tidy the file's layout |
 | `quill lsp` | Underline those mistakes in an editor |
 | `quill test` | Run the tests in every file in this folder |
 | `quill explain FILE.quill:N` | Show how Quill understood line N |
@@ -295,4 +339,5 @@ Vim, Emacs, and Sublime also know `.quill` files. The files are in the `editors`
 
 1. Write a program that says your name, then your favourite food, on two lines.
 2. Add a comment above each line saying what it does.
-3. Remove one of the quotes from your program and run it. Read what Quill says. You'll learn more about errors in [Reading Quill's Errors](errors.md).
+3. Put too many spaces and blank lines in your program, then run `quill format` on it.
+4. Remove one of the quotes from your program and run it. Read what Quill says. You'll learn more about errors in [Reading Quill's Errors](errors.md).

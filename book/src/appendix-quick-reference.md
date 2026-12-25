@@ -207,6 +207,7 @@ Blocks (`when`, `for`, `fn`, `record`) are indented by exactly 2 spaces.
 |---|---|
 | `quill run FILE.quill` | run a program |
 | `quill check FILE.quill` | find mistakes without running |
+| `quill format FILE.quill` | tidy the layout; `quill format .` tidies the whole folder |
 | `quill test` | run every test in this folder |
 | `quill test shop` | run the tests in the folder `shop` |
 | `quill explain FILE.quill:N` | show how Quill read line N |

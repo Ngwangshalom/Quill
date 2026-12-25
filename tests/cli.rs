@@ -1728,3 +1728,39 @@ fn an_answer_that_is_cut_off_is_network_down() {
     );
     assert!(!said.contains("it worked"), "{said}");
 }
+
+#[test]
+fn format_tidies_files_and_leaves_unreadable_ones_alone() {
+    let dir = std::env::temp_dir().join(format!("quill-format-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("inner")).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
+
+    write("shop.quill", "x=1+2\nsay   x\n");
+    let output = quill(&["format", &path("shop.quill")]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).starts_with("Formatted "));
+    assert_eq!(read("shop.quill"), "x = 1 + 2\nsay x\n");
+    let output = quill(&["format", &path("shop.quill")]);
+    assert!(stdout(&output).contains("already has the standard layout"));
+
+    write("inner/loop.quill", "for i in 1..2\n    say i\n");
+    write("open.quill", "say   \"open\n");
+    write("notes.txt", "x=1");
+    let output = quill(&["format", &dir.to_string_lossy()]);
+    assert!(!output.status.success());
+    assert!(stdout(&output)
+        .contains("1 file formatted, 1 already tidy, 1 left alone because of a problem."));
+    assert!(stderr(&output).contains("never ends"));
+    assert_eq!(read("inner/loop.quill"), "for i in 1..2\n  say i\n");
+    assert_eq!(read("open.quill"), "say   \"open\n");
+    assert_eq!(read("notes.txt"), "x=1");
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let output = quill(&["format"]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("quill format ."));
+    let output = quill(&["fmt", "shop.quill"]);
+    assert!(stderr(&output).contains("quill format shop.quill"));
+}

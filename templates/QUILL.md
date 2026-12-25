@@ -44,6 +44,7 @@ check double(21) == 42          -- a test, right next to the code
 |---|---|
 | `quill run FILE.quill` | run a program |
 | `quill check FILE.quill` | find mistakes without running anything |
+| `quill format .` | tidy the layout of every Quill file in this folder |
 | `quill test` | run every `check` and `--- example:` in this folder |
 | `quill explain FILE.quill:LINE` | show how Quill reads one line |
 | `quill new NAME` | start another project from a template |
