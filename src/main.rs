@@ -917,7 +917,7 @@ fn format_files(target: &str) -> ExitCode {
             },
             Err(problem) => {
                 failed += 1;
-                finish(&shown, &source, Err(vec![problem]));
+                let _ = finish(&shown, &source, Err(vec![problem]));
             }
         }
     }
