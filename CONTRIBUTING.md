@@ -5,7 +5,7 @@ Thanks for wanting to help build Quill! This guide gets you from zero to your fi
 Every kind of help counts:
 
 - **Code:** new language features, better errors, faster runtime.
-- **Language design:** opinions on syntax and behaviour while the design is still flexible. Open a [Discussion](../../discussions).
+- **Language design:** opinions on syntax and behaviour while the design is still flexible. Open an [issue](../../issues/new?template=feature_request.md).
 - **Examples and docs:** small `.quill` programs, clearer explanations, fixed typos.
 - **Bug reports:** especially confusing error messages. If an error didn't help you, that's a bug.
 
@@ -182,7 +182,7 @@ GitHub runs these automatically on every pull request.
 4. Open a pull request that says what it does and why. Fill in the checklist in the template.
 5. A maintainer reviews it. Expect friendly questions: they're about the code, never about you.
 
-**Changing the language itself** (new syntax, changed behaviour)? Open a Discussion or an issue first, so we agree on the design before you write code. That saves you from rewriting work.
+**Changing the language itself** (new syntax, changed behaviour)? Open an issue first, so we agree on the design before you write code. That saves you from rewriting work.
 
 ## Fuzzing
 
