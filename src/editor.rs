@@ -209,6 +209,8 @@ mod tests {
             assert!(extension.contains("publishDiagnostics"));
             assert!(extension.contains("textDocument/formatting"));
             assert!(manifest.contains("\"editor.formatOnSave\": true"));
+            assert!(extension.contains("textDocument/hover"));
+            assert!(extension.contains("textDocument/definition"));
             assert!(extension.contains("#F0A35E"));
             assert!(extension.contains("#7EAEF5"));
             assert!(extension.contains("#5ECA8C"));

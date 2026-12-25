@@ -23,7 +23,7 @@ Usage:
   quill check FILE.quill       Find problems without running anything
   quill format FILE.quill      Tidy the layout: spaces, blank lines and indentation
   quill format FOLDER          Tidy every Quill file in that folder
-  quill lsp                    Report those problems to an editor, and tidy files there
+  quill lsp                    Report those problems to an editor, and help it with names and layout
   quill test                   Run every check and doc example in this folder
   quill test FILE.quill        Run one file and report its checks
   quill test FOLDER            Run every check and doc example in that folder
@@ -355,7 +355,8 @@ out. It never updates by itself. Set QUILL_NO_UPDATE_CHECK=1 to turn this off.
 
 The first time Quill runs, it quietly adds Quill's own colors and the feather
 icon for .quill files to Cursor and VS Code, and underlines mistakes as you type.
-Those editors also tidy a .quill file when you save it, like quill format.
+Those editors also tidy a .quill file when you save it, like quill format,
+and show what a name is when you point at it.
 The feather is pale on a dark editor and deep blue on a light one.
 Reload the editor window to see them, and again after an update.
 Set QUILL_NO_EDITOR_SETUP=1 to leave your editor alone.

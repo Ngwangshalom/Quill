@@ -404,7 +404,7 @@ fn canonical(path: &Path) -> PathBuf {
 }
 
 /// A path with `/` between folders on every system.
-fn shown(path: &Path) -> String {
+pub(crate) fn shown(path: &Path) -> String {
     let text = path.to_string_lossy();
     if cfg!(windows) {
         text.replace('\\', "/")

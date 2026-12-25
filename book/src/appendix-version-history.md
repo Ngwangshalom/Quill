@@ -17,6 +17,7 @@ Changes that are finished but not yet in a release.
 - Better suggestions: `return n` in a function that gives a maybe back suggests `return found n`, and `fails` on the `fn` line moves to its own line with the parameters kept.
 - **`quill format` tidies a program.** `quill format shop.quill` sets the spaces, blank lines and indentation the standard way, and `quill format .` does so for a whole folder. It also turns blocks of 4 spaces or tabs into 2 spaces. What the program does never changes. See [Tidying a file](getting-started.md#tidying-a-file-quill-format).
 - **Cursor and VS Code tidy a `.quill` file when you save it.** The layout is the one `quill format` gives, and a setting turns it off. Other editors can ask `quill lsp` for it. See [Tidying when you save](getting-started.md#tidying-when-you-save).
+- **Your editor says what a name is.** Point at a value, function, type, choice or field in Cursor or VS Code to see its kind and the line that made it, and Cmd-click or Ctrl-click to go there, also in a file you `bring`. Other editors can ask `quill lsp` for both. See [Asking about a name](getting-started.md#asking-about-a-name).
 - The Sublime Text colors load again. A line in the file was out of place.
 
 ## v0.8.2 (24 December 2026)
