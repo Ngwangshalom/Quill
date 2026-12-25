@@ -100,10 +100,10 @@ pub enum Op {
     /// Pop a list of records and push a list of records that keep `picks[index]`, in that order.
     Pick(usize),
     /// Pop a list of records and push the sum of one field. A missing amount is left out.
-    /// `name` is the field. `currency` is the code when the field is money, so an empty list
+    /// `name` is the field, or `None` to add the items themselves. `currency` is the code when the field is money, so an empty list
     /// still has a currency.
     SumField {
-        name: usize,
+        name: Option<usize>,
         currency: Option<usize>,
     },
     /// Pop a list of records and push one record for each value of the field `by`, in the
@@ -877,9 +877,12 @@ impl Compiler {
                     self.emit(Op::Pick(index), span);
                 }
             }
-            ExprKind::Sum { field, list, .. } => {
+            ExprKind::Sum { list, .. } | ExprKind::Total { list, .. } => {
                 self.expression(list)?;
-                let name = self.field_name(field);
+                let name = match &expr.kind {
+                    ExprKind::Sum { field, .. } => Some(self.field_name(field)),
+                    _ => None,
+                };
                 let currency = self
                     .sum_currencies
                     .iter()

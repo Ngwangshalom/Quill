@@ -720,9 +720,12 @@ fn execute(
                     Some(index) => Some(field_name(chunk, index, span)?),
                     None => None,
                 };
-                let field = field_name(chunk, name, span)?;
+                let field = match name {
+                    Some(index) => Some(field_name(chunk, index, span)?),
+                    None => None,
+                };
                 let list = pop(&mut stack, span)?;
-                stack.push(sum_field(list, &field, code.as_deref(), span)?);
+                stack.push(sum_field(list, field.as_deref(), code.as_deref(), span)?);
             }
             Op::Group {
                 by,
@@ -1623,10 +1626,11 @@ fn picked_fields(
     Ok(fields)
 }
 
-/// Adds the field of each record. One record gives that one amount. A missing amount is left out.
+/// Adds `field` of each record, or the items themselves when there is no field. One record
+/// gives that one amount. A missing amount is left out.
 fn sum_field(
     list: Value,
-    field: &str,
+    field: Option<&str>,
     currency: Option<&str>,
     span: Span,
 ) -> Result<Value, Diagnostic> {
@@ -1638,7 +1642,11 @@ fn sum_field(
     let mut total_number: Option<Decimal> = None;
     let mut total_money: Option<(Decimal, String)> = None;
     for item in items {
-        let Some(value) = present(record_field(&item, field, span)?) else {
+        let value = match field {
+            Some(field) => record_field(&item, field, span)?,
+            None => item,
+        };
+        let Some(value) = present(value) else {
             continue;
         };
         match value {
@@ -1720,7 +1728,7 @@ fn group(list: Value, by: &str, measure: Measure, span: Span) -> Result<Value, D
         let (name, value) = match measure {
             Measure::Sum { field, currency } => (
                 field,
-                sum_field(Value::List(members), field, currency, span)?,
+                sum_field(Value::List(members), Some(field), currency, span)?,
             ),
             Measure::Count => (
                 "count",
@@ -2749,6 +2757,36 @@ all = get bookings with acts in nights
 say (all at 2).place
 ";
         assert_eq!(run_source(source).unwrap(), "Up Station\nOld Town\n");
+    }
+
+    #[test]
+    fn sum_of_adds_the_items_of_a_list() {
+        for (source, said) in [
+            ("say sum of list 0.1, 0.2\n", "0.3\n"),
+            ("say sum of list 2 USD, 3.50 USD\n", "5.50 USD\n"),
+            ("say sum of list of number\n", "0\n"),
+            ("say \"In all {sum of list 1, 2}\"\n", "In all 3\n"),
+            // An empty list of money is zero in its currency.
+            (
+                "fn till(fees: list of USD) -> USD\n  return sum of fees\n\
+                 item = record fee = 2 USD\nitems = list item\n\
+                 say till(get fee of items where fee > 9 USD)\n",
+                "0 USD\n",
+            ),
+            // A missing item is left out.
+            (
+                "fn big(n: number) -> maybe number\n  when\n    n > 1 -> return found n\n    \
+                 else -> return missing\n\
+                 fn total(ns: list of maybe number) -> number\n  return sum of ns\n\
+                 say total(list big(1), big(2), big(3))\n",
+                "5\n",
+            ),
+        ] {
+            let program = crate::parser::parse(&crate::lexer::lex(source).unwrap()).unwrap();
+            crate::checker::check(&program).unwrap();
+            let chunk = crate::compiler::compile(&program).unwrap();
+            assert_eq!(output(&chunk).unwrap(), said, "{source}");
+        }
     }
 
     #[test]

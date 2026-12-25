@@ -625,6 +625,7 @@ impl Describer<'_> {
             ExprKind::At { .. } => format!("an item from a list, {kind}"),
             ExprKind::Field { .. } => format!("a field of a record, {kind}"),
             ExprKind::Sum { .. } => format!("the sum of one field, {kind}"),
+            ExprKind::Total { .. } => format!("the sum of the list's items, {kind}"),
             ExprKind::Get { fields, .. } if fields.len() == 1 => {
                 format!("one field of each record, {kind}")
             }

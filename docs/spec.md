@@ -425,6 +425,7 @@ Amina, Omar, John
 ```
 
 - `sum NAME of LIST` adds `NAME` from each record. `NAME` is a number or money in one currency. The result is that number, or money in that currency. When the value after `of` is one record, the sum is that one amount: `sum fees of school`.
+- `sum of LIST` adds the items of `LIST`, which are numbers or money in one currency. A `missing` item is left out. An empty list gives `0`, or `0` in the list's currency. A list of records, one record, or a value that isn't a list is a mistake. `sum of of LIST` adds a field named `of`.
 - `get NAME of LIST` gives a list of `NAME` from each record.
 - `get NAME { "," NAME } of LIST` gives a list of records. Each record keeps only the named fields, in the order they were written. The same field twice is a mistake. When the value after `of` is one record, one field comes back as that value, and several fields come back as one record. A dot after `of` reaches a field further in: `get gpa of school.acceptances`, `get place of desk.bookings`. `record = list at 1` then `record.name` reads a field of that item. `(list at 1).name` is the same value.
 - A field that is `maybe` contributes only when it is `found`. `missing` is left out. When every money amount is missing, `sum` is `0` in that currency.
@@ -1301,7 +1302,8 @@ chance_tool = "random" sum ".." sum
             | "hash" sum ;
 typed       = TYPE ( field { "," field } | NEWLINE INDENT field { field } DEDENT ) ;
 ask         = "get" FIELD { "," FIELD } "of" negative { shaping } | "get" FIELD "with" FIELD "in" negative ;
-total       = "sum" FIELD "of" negative { shaping } [ "by" FIELD ] ;
+total       = "sum" FIELD "of" negative { shaping } [ "by" FIELD ]
+            | "sum" "of" negative { shaping } ;
 count       = "count" "of" negative { shaping } [ "by" FIELD ] ;
 first       = "first" "of" negative { shaping } ;
 average     = "average" FIELD "of" negative { shaping } [ "by" FIELD ] ;

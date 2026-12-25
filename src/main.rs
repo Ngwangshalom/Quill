@@ -84,6 +84,10 @@ needs its own step. A missing amount is left out:
   say sum fee of roster
   say get fee of roster
 
+A plain list of numbers or money needs no field:
+
+  say sum of list 2, 3, 5
+
 where keeps the records that match. Inside it, a field is read by its name:
 
   say get name of roster where fee > 100000 USD

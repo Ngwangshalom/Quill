@@ -72,6 +72,46 @@ sum adds amounts, but name is Text.
 Name a number or an amount of money: sum fee of roster.
 ```
 
+### The total of a plain list
+
+A list can hold the amounts themselves, with no records around them. Then there is no field to name, so leave it out:
+
+```quill
+prices = list 3.50, 4.25, 2
+fees = list 80000 USD, 150000 USD
+
+say sum of prices
+say sum of fees
+say sum of prices / count of prices
+```
+
+```output
+9.75
+230000 USD
+3.25
+```
+
+Read it as: "the sum of the prices." The last line is the average: the sum, divided by how many there are. An empty list adds up to `0`, or to `0` in its currency for a list of money.
+
+With a list of records, Quill needs to know which field to add:
+
+```quill,error
+sisters = record name = "Nchang Sisters", fee = 80000 USD
+roster = list sisters
+say sum of roster
+```
+
+```output
+Problem on line 3 of example.quill:
+
+    say sum of roster
+               ^^^^^^
+roster holds records, so sum needs the field to add.
+sum fee of roster adds the fee of each record.
+
+Did you mean:  sum fee of roster
+```
+
 ## One field from every record
 
 `get` takes one field and gives you a list:

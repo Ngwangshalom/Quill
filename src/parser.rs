@@ -754,6 +754,11 @@ pub enum ExprKind {
         of_span: Span,
         list: Box<Expr>,
     },
+    /// `sum of prices`. Adds the items of a list. A missing item is left out.
+    Total {
+        of_span: Span,
+        list: Box<Expr>,
+    },
     /// `get fee of roster`, or `get name, age, fee of roster`.
     /// One field is a list of those values. Several fields are a list of records
     /// that keep only those fields. A missing amount is left out of a single field.
@@ -1109,6 +1114,7 @@ impl Expr {
                 rate.collect_names(names);
             }
             ExprKind::Sum { list, .. }
+            | ExprKind::Total { list, .. }
             | ExprKind::Get { list, .. }
             | ExprKind::Count { list, .. }
             | ExprKind::First { list, .. }
@@ -1333,6 +1339,7 @@ impl fmt::Display for Expr {
             }
             ExprKind::At { list, index, .. } => write!(f, "{list} at {index}"),
             ExprKind::Field { record, name, .. } => write!(f, "{record}.{name}"),
+            ExprKind::Total { list, .. } => write!(f, "sum of {list}"),
             ExprKind::Sum { field, list, .. } => write!(f, "sum {field} of {list}"),
             ExprKind::Get { fields, list, .. } => {
                 write!(f, "get ")?;
@@ -5403,11 +5410,49 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// `sum of prices`, after `sum`.
+    fn total_expr(&mut self, keyword: &Token) -> Result<Expr, Diagnostic> {
+        let of_token = self.advance().clone();
+        if !starts_value(&self.peek().kind) {
+            return Err(Diagnostic::new(
+                of_token.span(),
+                format!(
+                    "of needs the list after it, but found {}.\n\
+                     sum of prices adds the numbers in prices. \
+                     sum fee of roster adds the fee of each record.",
+                    describe(&self.peek().kind)
+                ),
+            )
+            .suggest("sum of prices"));
+        }
+        let list = self.unary()?;
+        let list = self.filters(list)?;
+        if !self.splitting && is_word(self.peek(), "by") {
+            return Err(Diagnostic::new(
+                self.peek().span(),
+                "by groups records, so sum needs the field to add.\n\
+                 sum fee of orders by status gives one row for each status.",
+            )
+            .suggest(format!("sum fee of {list} by status")));
+        }
+        Ok(Expr {
+            span: cover(keyword.span(), list.span),
+            kind: ExprKind::Total {
+                of_span: of_token.span(),
+                list: Box::new(list),
+            },
+        })
+    }
+
     /// `sum fee of roster`, `get fee of roster`, or `get bookings with acts in roster`.
     fn ask_expr(&mut self) -> Result<Expr, Diagnostic> {
         let keyword = self.advance().clone();
         let summing = keyword.kind == TokenKind::Sum;
         let field_token = self.peek().clone();
+        // `sum of of events` adds a field named `of`.
+        if summing && field_token.kind == TokenKind::Of && self.peek_at(1).kind != TokenKind::Of {
+            return self.total_expr(&keyword);
+        }
         let Some(field) = field_name(&field_token.kind) else {
             let message = if summing {
                 "sum needs the name of the amount.\n\
@@ -5582,36 +5627,26 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let found = self.peek().clone();
-                let word = if summing { "sum" } else { "get" };
                 if field_token.kind == TokenKind::Of {
-                    return Err(no_field(word, field_token.span()));
+                    return Err(no_field("get", field_token.span()));
                 }
-                if summing && self.at_end_of_line() {
+                if summing {
                     return Err(Diagnostic::new(
                         found.span(),
                         format!(
-                            "sum {field} needs both a field and a list.\n\
-                             sum fee of roster adds the fee of each record in roster. {PLAIN_NUMBERS}"
+                            "sum {field} needs of before the list.\n\
+                             sum of prices adds the numbers in prices. \
+                             sum fee of roster adds the fee of each record."
                         ),
-                    ));
+                    )
+                    .suggest(format!("sum of {field}")));
                 }
-                let message = if summing {
-                    format!(
-                        "sum {field} needs of, and then the list.\n\
-                         sum {field} of roster adds that field of each record."
-                    )
-                } else {
-                    format!(
-                        "get {written_fields} needs of, or with.\n\
-                         get fee of roster takes one field. get name, fee of roster takes several. \
-                         get bookings with acts in roster brings the acts with the bookings."
-                    )
-                };
-                let suggestion = if summing {
-                    format!("sum {field} of roster")
-                } else {
-                    format!("get {field} of roster")
-                };
+                let message = format!(
+                    "get {written_fields} needs of, or with.\n\
+                     get fee of roster takes one field. get name, fee of roster takes several. \
+                     get bookings with acts in roster brings the acts with the bookings."
+                );
+                let suggestion = format!("get {field} of roster");
                 Err(Diagnostic::new(found.span(), message).suggest(suggestion))
             }
         }
@@ -7113,15 +7148,11 @@ fn starts_value(kind: &TokenKind) -> bool {
     )
 }
 
-/// How to add up a list that holds numbers, not records.
-const PLAIN_NUMBERS: &str = "For a list of plain numbers, create var total = 0, \
-     then add each one in a for: set total = total + n.";
-
-/// `sum of prices`, with no field between the words.
+/// `average of prices`, with no field between the words.
 fn no_field(word: &str, span: Span) -> Diagnostic {
     let more = match word {
         "get" => "A list on its own needs no get: use its name.",
-        _ => PLAIN_NUMBERS,
+        _ => "For a list of plain numbers, divide: sum of prices / count of prices.",
     };
     Diagnostic::new(
         span,
@@ -7226,6 +7257,7 @@ fn contains_record_expr(expr: &Expr) -> bool {
         ExprKind::Field { record, .. } => contains_record_expr(record),
         ExprKind::Clock { args, .. } => args.iter().any(contains_record_expr),
         ExprKind::Sum { list, .. }
+        | ExprKind::Total { list, .. }
         | ExprKind::Get { list, .. }
         | ExprKind::Count { list, .. }
         | ExprKind::First { list, .. }
@@ -7530,6 +7562,25 @@ mod tests {
 
         let err = error("check greeting ==");
         assert!(err.message.contains("needs a value on its right"));
+    }
+
+    #[test]
+    fn sum_of_a_list_is_written_back() {
+        assert_eq!(statements("say sum of prices\n"), vec!["say sum of prices"]);
+        assert_eq!(
+            statements("say sum of of events\n"),
+            vec!["say sum of of events"]
+        );
+
+        let err = error("say sum prices\n");
+        assert_eq!(err.suggestion.as_deref(), Some("sum of prices"));
+        let err = error("say sum of\n");
+        assert_eq!(err.suggestion.as_deref(), Some("sum of prices"));
+        let err = error("say sum of orders by city\n");
+        assert_eq!(
+            err.suggestion.as_deref(),
+            Some("sum fee of orders by status")
+        );
     }
 
     #[test]

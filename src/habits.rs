@@ -308,10 +308,6 @@ mod tests {
             ("class Booking\n", "with type"),
             ("x = null\n", "Quill has no null"),
             (
-                "xs = list 1, 2\nsay sum of xs\n",
-                "name of a field before of",
-            ),
-            (
                 "xs = list 1, 2\nsay average of xs\n",
                 "name of a field before of",
             ),
@@ -319,7 +315,6 @@ mod tests {
                 "xs = list 1, 2\nsay get of xs\n",
                 "name of a field before of",
             ),
-            ("xs = list 1, 2\nsay sum xs\n", "both a field and a list"),
             ("x = 5\nif (x > 3) {\n  say x\n}\n", "braces around lines"),
             (
                 "delete \"a\" from names\n",
