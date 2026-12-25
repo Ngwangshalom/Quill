@@ -53,7 +53,7 @@ source (.quill) → lexer → parser → checker → compiler → VM
 | `src/diagnostic.rs` | The shared error type and the README-style error format |
 | `src/explain.rs` | `quill explain` |
 | `src/layout.rs` | `quill format`. It works on tokens: when the language gains a symbol, decide there where its spaces go |
-| `editors/` | How editors know `.quill` files: Quill's colors, the feather, and `quill lsp` for underlines. Cursor and VS Code live in `editors/vscode` and are copied in the first time Quill runs. Each kind of word has its own color. When the language gains a function, keyword, operator, or other word, update the grammar and colors there, and in the Vim, Emacs, and Sublime files, in the same change. Use the reserved color from the book. Color a word only once the language actually has it |
+| `editors/` | How editors know `.quill` files: Quill's colors, the feather, and `quill lsp` for underlines and tidying on save. Cursor and VS Code live in `editors/vscode` and are copied in the first time Quill runs. Each kind of word has its own color. When the language gains a function, keyword, operator, or other word, update the grammar and colors there, and in the Vim, Emacs, and Sublime files, in the same change. Use the reserved color from the book. Color a word only once the language actually has it |
 | `src/lib.rs` | Connects the stages together |
 | `src/main.rs` | The `quill` command line tool |
 | `tests/cli.rs` | End-to-end tests that run the real `quill` binary |

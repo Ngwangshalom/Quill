@@ -2,8 +2,11 @@
 //!
 //! Cursor, VS Code, Vim, Neovim, Emacs, Helix, Zed, and Sublime can all use it.
 //! Quill checks the file the same way `quill check` does, and sends each problem
-//! back so the editor can underline it. The program is not run.
+//! back so the editor can underline it. When the editor asks to tidy a file, on save
+//! for example, Quill answers with the layout `quill format` gives. The program is not
+//! run.
 
+use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
 
@@ -11,8 +14,12 @@ use serde_json::{json, Value};
 
 use quill::compile_file;
 use quill::diagnostic::Diagnostic;
+use quill::layout;
 
 const MAX_MESSAGE: usize = 2_000_000;
+
+/// The text of each open file, by its URI. It can be newer than the file on disk.
+type Open = HashMap<String, String>;
 
 /// Serve one editor session until the editor closes the input or sends `exit`.
 pub fn serve() -> ExitCode {
@@ -25,25 +32,31 @@ pub fn serve() -> ExitCode {
 }
 
 fn serve_with(input: &mut impl BufRead, output: &mut impl Write) {
+    let mut open = Open::new();
     while let Some(body) = read_message(input) {
         let Ok(message) = serde_json::from_slice::<Value>(&body) else {
             continue;
         };
-        if dispatch(&message, output) {
+        if dispatch(&message, &mut open, output) {
             break;
         }
     }
 }
 
 /// Handle one message. Returns true when the editor asked Quill to exit.
-fn dispatch(message: &Value, output: &mut impl Write) -> bool {
+fn dispatch(message: &Value, open: &mut Open, output: &mut impl Write) -> bool {
     let method = message.get("method").and_then(Value::as_str).unwrap_or("");
     match method {
         "initialize" => {
             reply(
                 output,
                 message.get("id").cloned(),
-                json!({ "capabilities": { "textDocumentSync": 1 } }),
+                json!({
+                    "capabilities": {
+                        "textDocumentSync": 1,
+                        "documentFormattingProvider": true
+                    }
+                }),
             );
         }
         "shutdown" => {
@@ -51,7 +64,11 @@ fn dispatch(message: &Value, output: &mut impl Write) -> bool {
         }
         "exit" => return true,
         "textDocument/didOpen" => {
-            publish(output, &message["params"]["textDocument"]);
+            let document = &message["params"]["textDocument"];
+            let uri = document["uri"].as_str().unwrap_or("");
+            let text = document["text"].as_str().unwrap_or("");
+            open.insert(uri.to_string(), text.to_string());
+            write_diagnostics(output, uri, text);
         }
         "textDocument/didChange" => {
             let uri = message["params"]["textDocument"]["uri"]
@@ -63,12 +80,21 @@ fn dispatch(message: &Value, output: &mut impl Write) -> bool {
                 .and_then(|change| change.get("text"))
                 .and_then(Value::as_str)
                 .unwrap_or("");
+            open.insert(uri.to_string(), text.to_string());
             write_diagnostics(output, uri, text);
+        }
+        "textDocument/formatting" => {
+            let uri = message["params"]["textDocument"]["uri"]
+                .as_str()
+                .unwrap_or("");
+            let edits = open.get(uri).map_or(Value::Null, |text| tidy(text));
+            reply(output, message.get("id").cloned(), edits);
         }
         "textDocument/didClose" => {
             let uri = message["params"]["textDocument"]["uri"]
                 .as_str()
                 .unwrap_or("");
+            open.remove(uri);
             if !uri.is_empty() {
                 send(
                     output,
@@ -95,10 +121,36 @@ fn dispatch(message: &Value, output: &mut impl Write) -> bool {
     false
 }
 
-fn publish(output: &mut impl Write, document: &Value) {
-    let uri = document["uri"].as_str().unwrap_or("");
-    let text = document["text"].as_str().unwrap_or("");
-    write_diagnostics(output, uri, text);
+/// The edits that give a file Quill's layout: none when it has it already, and null
+/// when Quill can't read the file. The underline shows that problem already.
+fn tidy(source: &str) -> Value {
+    match layout::format(source) {
+        Ok(tidied) if tidied == source => json!([]),
+        Ok(tidied) => json!([{
+            "range": {
+                "start": { "line": 0, "character": 0 },
+                "end": end_of(source)
+            },
+            "newText": tidied
+        }]),
+        Err(_) => Value::Null,
+    }
+}
+
+/// The position after the last character. A line ends at `\n`, `\r\n` or a lone `\r`.
+fn end_of(source: &str) -> Value {
+    let mut line = 0;
+    let mut character = 0;
+    let mut chars = source.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\n' || (c == '\r' && chars.peek() != Some(&'\n')) {
+            line += 1;
+            character = 0;
+        } else {
+            character += c.len_utf16();
+        }
+    }
+    json!({ "line": line, "character": character })
 }
 
 fn write_diagnostics(output: &mut impl Write, uri: &str, source: &str) {
@@ -313,6 +365,108 @@ mod tests {
         let diagnostic = &published["params"]["diagnostics"][0];
         assert_eq!(diagnostic["range"]["start"]["line"], 0);
         assert!(diagnostic["message"].as_str().unwrap().contains("missing"));
+    }
+
+    /// What the server answers when the editor sends `before` and then asks to tidy
+    /// shop.quill.
+    fn answer_to_formatting(before: &[Value]) -> Value {
+        let mut input = Vec::new();
+        for message in before {
+            input.extend(frame(message.clone()));
+        }
+        input.extend(frame(json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "textDocument/formatting",
+            "params": {
+                "textDocument": { "uri": "file:///shop.quill" },
+                "options": { "tabSize": 2, "insertSpaces": true }
+            }
+        })));
+        let mut output = Vec::new();
+        serve_with(&mut Cursor::new(input), &mut output);
+        let answer = messages_from(&output)
+            .into_iter()
+            .find(|message| message["id"] == 7)
+            .expect("an answer");
+        assert!(answer.get("error").is_none(), "{answer}");
+        answer["result"].clone()
+    }
+
+    fn opened(text: &str) -> Value {
+        json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": { "textDocument": { "uri": "file:///shop.quill", "text": text } }
+        })
+    }
+
+    fn changed(text: &str) -> Value {
+        json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": "file:///shop.quill" },
+                "contentChanges": [{ "text": text }]
+            }
+        })
+    }
+
+    #[test]
+    fn the_editor_is_told_that_quill_can_tidy_a_file() {
+        let mut output = Vec::new();
+        let input = frame(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" }));
+        serve_with(&mut Cursor::new(input), &mut output);
+        let answer = &messages_from(&output)[0];
+        assert_eq!(
+            answer["result"]["capabilities"]["documentFormattingProvider"],
+            true
+        );
+    }
+
+    #[test]
+    fn tidying_uses_the_newest_text_and_replaces_all_of_it() {
+        let edits = answer_to_formatting(&[opened("say 1\n"), changed("price=3\nsay   \"🪶\"")]);
+        assert_eq!(
+            edits,
+            json!([{
+                "range": {
+                    "start": { "line": 0, "character": 0 },
+                    "end": { "line": 1, "character": 10 }
+                },
+                "newText": "price = 3\nsay \"🪶\"\n"
+            }])
+        );
+    }
+
+    #[test]
+    fn a_tidy_file_gets_no_edits() {
+        assert_eq!(answer_to_formatting(&[opened("say 1\n")]), json!([]));
+    }
+
+    #[test]
+    fn a_file_quill_cannot_read_or_does_not_know_is_left_alone() {
+        assert_eq!(
+            answer_to_formatting(&[opened("price=3\nsay \"never ends\n")]),
+            Value::Null
+        );
+        assert_eq!(answer_to_formatting(&[]), Value::Null);
+        let closed = json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didClose",
+            "params": { "textDocument": { "uri": "file:///shop.quill" } }
+        });
+        assert_eq!(
+            answer_to_formatting(&[opened("price=3\n"), closed]),
+            Value::Null
+        );
+    }
+
+    #[test]
+    fn the_end_of_a_file_counts_every_kind_of_line_ending() {
+        assert_eq!(end_of(""), json!({ "line": 0, "character": 0 }));
+        assert_eq!(end_of("a\r\nbc"), json!({ "line": 1, "character": 2 }));
+        assert_eq!(end_of("a\rb\n"), json!({ "line": 2, "character": 0 }));
     }
 
     #[test]

@@ -207,6 +207,8 @@ mod tests {
             assert!(manifest.contains("untrustedWorkspaces"));
             let extension = fs::read_to_string(ext.join("extension.js")).unwrap();
             assert!(extension.contains("publishDiagnostics"));
+            assert!(extension.contains("textDocument/formatting"));
+            assert!(manifest.contains("\"editor.formatOnSave\": true"));
             assert!(extension.contains("#F0A35E"));
             assert!(extension.contains("#7EAEF5"));
             assert!(extension.contains("#5ECA8C"));

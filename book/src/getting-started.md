@@ -274,9 +274,9 @@ This is installed on each computer where Quill runs. Set `QUILL_NO_EDITOR_SETUP=
 
 Quill code inside a Markdown file, in a ` ```quill ` block like the ones in a project's `README.md` and `QUILL.md`, gets the same colors.
 
-In a folder VS Code or Cursor doesn't trust yet, the editor shows *Restricted Mode*. Quill's colors and the feather still work there. Underlining mistakes runs the `quill` program, so it starts once you trust the folder: choose **Manage** on the Restricted Mode bar, then **Trust**.
+In a folder VS Code or Cursor doesn't trust yet, the editor shows *Restricted Mode*. Quill's colors and the feather still work there. Underlining mistakes and tidying a file when you save it run the `quill` program, so they start once you trust the folder: choose **Manage** on the Restricted Mode bar, then **Trust**.
 
-Vim, Emacs, and Sublime also know `.quill` files. The files are in the `editors` folder. Any editor that can talk to a language server, including Neovim, Helix, and Zed, gets the underlines from `quill lsp`. That is the same check as `quill check`, and it does not run the program.
+Vim, Emacs, and Sublime also know `.quill` files. The files are in the `editors` folder. Any editor that can talk to a language server, including Neovim, Helix, and Zed, gets the underlines from `quill lsp`. That is the same check as `quill check`, and it does not run the program. The same editors can ask `quill lsp` to tidy a file.
 
 ## Tidying a file: quill format
 
@@ -321,6 +321,24 @@ It puts one space around `=` and `+`, keeps at most one blank line in a row, and
 
 A common mistake is to expect `quill format` to repair a program. It only tidies. When Quill can't read a file, for example because a text never ends, it shows the problem and leaves the file alone.
 
+### Tidying when you save
+
+In Cursor and VS Code you don't need the command: each time you save a `.quill` file, the editor tidies it the same way. A file Quill can't read is saved as you wrote it, with the problem underlined.
+
+Prefer to do it yourself? Choose **Preferences: Open User Settings (JSON)** in the command palette and add this:
+
+```json
+"[quill]": {
+  "editor.formatOnSave": false
+}
+```
+
+**Format Document** in the command palette then tidies the file when you ask. The setting must be inside `"[quill]"`. The same line outside it doesn't change Quill files, a common mistake.
+
+In Neovim, Helix, Zed, and Emacs, use the editor's own command for formatting with a language server. In Emacs with Eglot, that is `M-x eglot-format-buffer`.
+
+If saving changes nothing, the `quill` on your computer may be older than `quill format`. Run `quill format` in the terminal: when it answers that it doesn't know the command, [update Quill](#updating-quill). Then reload the editor window.
+
 ## The commands you'll use
 
 | Command | What it does |
@@ -328,7 +346,7 @@ A common mistake is to expect `quill format` to repair a program. It only tidies
 | `quill run FILE.quill` | Run a program |
 | `quill check FILE.quill` | Look for mistakes without running anything |
 | `quill format FILE.quill` | Tidy the file's layout |
-| `quill lsp` | Underline those mistakes in an editor |
+| `quill lsp` | Underline those mistakes in an editor, and tidy a file there |
 | `quill test` | Run the tests in every file in this folder |
 | `quill explain FILE.quill:N` | Show how Quill understood line N |
 | `quill new NAME` | Start a new project from a template |

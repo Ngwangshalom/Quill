@@ -159,13 +159,82 @@ function startChecker(context) {
   } catch (_err) {
     return;
   }
-  child.on("error", () => {});
+  child.stdin.on("error", () => {});
 
   const problems = vscode.languages.createDiagnosticCollection("quill");
   context.subscriptions.push(problems);
   let buffer = Buffer.alloc(0);
   let nextId = 1;
   const open = new Map();
+  // Requests that wait for an answer, by id. Each gets the result, or null when there is none.
+  const waiting = new Map();
+  let formatter;
+
+  function answer(id, result) {
+    const done = waiting.get(id);
+    if (!done) return;
+    waiting.delete(id);
+    done(result);
+  }
+
+  function request(method, params, done) {
+    const id = nextId++;
+    waiting.set(id, done);
+    send({ jsonrpc: "2.0", id, method, params });
+    return id;
+  }
+
+  // Without the quill program nothing is tidied, and saving still works.
+  function stopped() {
+    if (formatter) formatter.dispose();
+    formatter = undefined;
+    [...waiting.keys()].forEach((id) => answer(id, null));
+  }
+  child.on("error", stopped);
+  child.on("exit", stopped);
+
+  /** Ask Quill for the standard layout. Used on save and by Format Document. */
+  function tidy(document, _options, token) {
+    if (token.isCancellationRequested) return [];
+    const version = document.version;
+    if (!open.has(document.uri.toString())) watch(document);
+    return new Promise((resolve) => {
+      let timer;
+      let cancelled;
+      const id = request(
+        "textDocument/formatting",
+        {
+          textDocument: { uri: document.uri.toString() },
+          options: { tabSize: 2, insertSpaces: true },
+        },
+        (edits) => {
+          clearTimeout(timer);
+          if (cancelled) cancelled.dispose();
+          // Edits for an older text would undo what was typed since.
+          if (!Array.isArray(edits) || document.version !== version) {
+            resolve([]);
+            return;
+          }
+          resolve(
+            edits.map(
+              (edit) =>
+                new vscode.TextEdit(
+                  new vscode.Range(
+                    edit.range.start.line,
+                    edit.range.start.character,
+                    edit.range.end.line,
+                    edit.range.end.character,
+                  ),
+                  edit.newText,
+                ),
+            ),
+          );
+        },
+      );
+      timer = setTimeout(() => answer(id, null), 5000);
+      cancelled = token.onCancellationRequested(() => answer(id, null));
+    });
+  }
 
   function send(message) {
     if (!child.stdin.writable) return;
@@ -224,15 +293,18 @@ function startChecker(context) {
           item.source = "quill";
         });
         problems.set(uri, diagnostics);
+      } else if (message.id !== undefined && !message.method) {
+        answer(message.id, message.error ? null : message.result);
       }
     }
   });
 
-  send({
-    jsonrpc: "2.0",
-    id: nextId++,
-    method: "initialize",
-    params: { processId: process.pid, capabilities: {}, rootUri: null },
+  request("initialize", { processId: process.pid, capabilities: {}, rootUri: null }, (result) => {
+    // A quill from before `quill format` can't tidy, so the editor isn't offered it.
+    if (!result || !result.capabilities || !result.capabilities.documentFormattingProvider) return;
+    formatter = vscode.languages.registerDocumentFormattingEditProvider("quill", {
+      provideDocumentFormattingEdits: tidy,
+    });
   });
   send({ jsonrpc: "2.0", method: "initialized", params: {} });
 
@@ -272,6 +344,7 @@ function startChecker(context) {
   );
   context.subscriptions.push({
     dispose() {
+      stopped();
       send({ jsonrpc: "2.0", method: "exit" });
       child.kill();
     },
@@ -284,7 +357,7 @@ function activate(context) {
     vscode.window.onDidChangeActiveColorTheme((theme) => applyColors(theme.kind)),
   );
   // The checker runs the quill program, so a folder in Restricted Mode gets colors
-  // and the feather now, and underlines once the folder is trusted.
+  // and the feather now, and underlines and tidying once the folder is trusted.
   if (vscode.workspace.isTrusted) {
     startChecker(context);
   } else {
