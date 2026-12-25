@@ -205,13 +205,40 @@ mod tests {
     #[test]
     fn every_example_in_the_gallery_runs() {
         let gallery = gallery();
-        assert!(gallery.len() >= 31, "only {} were found", gallery.len());
+        assert!(gallery.len() >= 50, "only {} were found", gallery.len());
+        // The id is the example's link, so two can't share one.
+        let ids: std::collections::HashSet<_> = gallery.iter().map(|(id, _)| id).collect();
+        assert_eq!(ids.len(), gallery.len(), "two examples have the same id");
         for (id, code) in gallery {
             let value = parsed(&code);
             let problems = value["problems"].as_str().unwrap();
             // One example breaks on purpose, to show what a problem looks like.
             assert_eq!(id == "problem", !problems.is_empty(), "{id}:\n{problems}");
             assert_eq!(id == "problem", value["output"] == "", "{id} says nothing");
+        }
+    }
+
+    #[test]
+    fn every_example_card_has_a_color_and_a_topic() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/playground/index.html");
+        let page = std::fs::read_to_string(path).unwrap();
+        let entries: Vec<_> = page
+            .lines()
+            .filter(|line| line.starts_with("        id: \""))
+            .collect();
+        assert_eq!(entries.len(), gallery().len());
+        for entry in entries {
+            let part = |name: &str| {
+                let rest = entry.split_once(&format!(" {name}: \"")).unwrap().1;
+                rest.split('"').next().unwrap()
+            };
+            let color = format!(".tok-{} {{", part("kind"));
+            assert!(page.contains(&color), "no color for this card: {entry}");
+            let topic = format!("\n      \"{}\": \"", part("group"));
+            assert!(
+                page.replace("\r\n", "\n").contains(&topic),
+                "no line in ABOUT for this topic: {entry}"
+            );
         }
     }
 

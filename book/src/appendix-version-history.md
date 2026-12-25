@@ -7,6 +7,7 @@ What changed in each version of Quill. The newest version is at the top.
 Changes that are finished but not yet in a release.
 
 - **The playground opens with a page of examples.** Each has a card that shows its code, and you can pick a topic or search. Press Run on an example and it gets a tick, **Up next** shows where to go on, and every example has its own link to share. See [Try it in the browser](getting-started.md#try-it-in-the-browser).
+- **18 more examples in the playground, 50 in all.** Many are small steps for a beginner: exact sums, values that change, `and`, `or` and `not`, putting a list in order, and passing a failure on. Others are programs to learn from, such as an invoice with tax, exam results, booking a room, and Roman numerals.
 
 ## v0.8.3 (25 December 2026)
 

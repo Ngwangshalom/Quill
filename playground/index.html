@@ -839,6 +839,34 @@
         code: 'say "Hello, World!"\n\nname = "Amina"\nsay "Welcome, {name}."\n'
       },
       {
+        id: "numbers", group: "Start here", title: "Exact sums", word: "round", kind: "text",
+        blurb: "Decimals are exact in Quill, so 0.1 + 0.2 is 0.3. Round only when you choose to.",
+        tip: "Share the 10 sweets between 4 children.",
+        code: String.raw`say 0.1 + 0.2
+say (2 + 3) * 4
+
+sweets = 10
+children = 3
+say "Each child gets {round down sweets / children}"
+say "Left over: {sweets % children}"
+say "Shared exactly: {round sweets / children to 2 places}"
+`
+      },
+      {
+        id: "changing", group: "Start here", title: "Values that change", word: "var", kind: "bind",
+        blurb: "A value stays the same unless you mark it var. Then set changes it.",
+        tip: "Take the word var away and see what Quill says.",
+        code: String.raw`var lives = 3
+say "You start with {lives} lives."
+
+set lives = lives - 1
+say "Ouch! {lives} left."
+
+set lives = lives + 5
+say "Bonus! Now you have {lives}."
+`
+      },
+      {
         id: "text", group: "Start here", title: "Working with text", word: "trim", kind: "text",
         blurb: "Tidy text, change its case, and ask what it contains.",
         tip: "Change the email so it ends with .com.",
@@ -851,10 +879,39 @@
         code: 'total = 25\n\nwhen\n  total > 100 -> say "Free delivery"\n  total > 20 -> say "Delivery: 5"\n  else -> say "Delivery: 10"\n'
       },
       {
+        id: "logic", group: "Start here", title: "True or false", word: "and", kind: "logic",
+        blurb: "Join questions with and, or and not to make one decision.",
+        tip: "Set has_ticket to false.",
+        code: String.raw`age = 15
+has_ticket = true
+with_parent = true
+
+old_enough = age >= 18 or with_parent
+say "Old enough: {old_enough}"
+
+when
+  not has_ticket -> say "Please buy a ticket first."
+  old_enough -> say "Welcome in!"
+  else -> say "Come back with a parent."
+`
+      },
+      {
         id: "loops", group: "Start here", title: "Repeating", word: "for", kind: "loop",
         blurb: "Go through a range one number at a time, keeping a running total.",
         tip: "Count to 10 instead of 5.",
         code: 'var total = 0\nfor n in 1..5\n  set total = total + n\n  say "After {n}: {total}"\n\nsay "Sum of 1 to 5 is {total}"\n'
+      },
+      {
+        id: "fizzbuzz", group: "Start here", title: "Fizz buzz", word: "%", kind: "when",
+        blurb: "A counting game: say fizz for 3, buzz for 5, and both for 15. A loop and a decision together.",
+        tip: "Count to 30.",
+        code: String.raw`for n in 1..15
+  when
+    n % 15 == 0 -> say "fizz buzz"
+    n % 3 == 0 -> say "fizz"
+    n % 5 == 0 -> say "buzz"
+    else -> say n
+`
       },
       {
         id: "functions", group: "Building blocks", title: "Functions", word: "fn", kind: "fn",
@@ -863,16 +920,65 @@
         code: 'fn fact(n: number) -> number\n  when\n    n <= 1 -> return 1\n    else -> return n * fact(n - 1)\n\nfor n in 1..6\n  say "{n}! = {fact(n)}"\n'
       },
       {
+        id: "giving", group: "Building blocks", title: "A when that gives a value", word: "when", kind: "when",
+        blurb: "Pick a value with when and give it a name, all in one step.",
+        tip: "Add a line for 90 and over that gives A+.",
+        code: String.raw`fn grade(score: number) -> text
+  letter = when
+    score >= 80 -> "A"
+    score >= 65 -> "B"
+    score >= 50 -> "C"
+    else -> "Try again"
+  return letter
+
+for score in list 92, 71, 50, 38
+  say "{score}: {grade(score)}"
+`
+      },
+      {
         id: "lists", group: "Building blocks", title: "Lists and records", word: "list", kind: "list",
         blurb: "Group values, then ask a list for the parts you need.",
         tip: "Add a third school with its own fees.",
         code: 'harvard = record name = "Harvard", fees = 10000\noxford = record name = "Oxford", fees = 12000\nschools = list harvard, oxford\n\nsay get name of schools\nsay sum fees of schools\n\nhobbies = list "coding", "reading", "traveling"\nsay join hobbies with " and "\nsay hobbies contains "chess"\n'
       },
       {
+        id: "sorting", group: "Building blocks", title: "In order", word: "sorted", kind: "list",
+        blurb: "Put a list in order, pick from it, and add it up, without writing a loop.",
+        tip: "Add a score of 60 to the list.",
+        code: String.raw`scores = list 42, 87, 15, 63, 87
+
+say scores sorted
+say scores sorted by highest
+say scores where it > 50
+say "Total {sum of scores}, average {average of scores}"
+
+names = list "Sola", "Amina", "Omar"
+for name in names sorted
+  say name
+`
+      },
+      {
         id: "types", group: "Building blocks", title: "Types", word: "type", kind: "rule",
         blurb: "Describe the shape of your data, with rules on what each field accepts.",
         tip: "Give the hall 600 guests and see Quill refuse it.",
         code: 'type Booking\n  venue: text\n  guests: number where 1..500\n  fee: USD\n\nhall = Booking venue = "Town Hall", guests = 120, fee = 500 USD\ngarden = Booking venue = "Garden", guests = 40, fee = 200 USD\nbookings = list hall, garden\n\nsay get venue of bookings where guests > 100\nsay sum fee of bookings\n'
+      },
+      {
+        id: "copies", group: "Building blocks", title: "A copy with a change", word: "with", kind: "rule",
+        blurb: "Make a new record from an old one and change only what is different. The old one stays as it was.",
+        tip: "Give large its own name, Large latte.",
+        code: String.raw`type Drink
+  name: text
+  size: text
+  price: USD
+
+latte = Drink name = "Latte", size = "small", price = 3.50 USD
+large = latte with size = "large", price = 4.25 USD
+
+say "{large.name}, {large.size}: {large.price}"
+say "{latte.name}, {latte.size}: {latte.price}"
+say "The large one costs {large.price - latte.price} more."
+`
       },
       {
         id: "choices", group: "Building blocks", title: "Choices", word: "one of", kind: "rule",
@@ -918,10 +1024,57 @@ say "Still to come: {get name of guests where not arrived}"
         code: 'fn find_price(name: text) -> maybe number\n  when\n    name == "bread" -> return found 2.50\n    else -> return missing\n\nfor item in list "bread", "milk"\n  when find_price(item)\n    found price -> say "{item}: {price}"\n    missing -> say "{item}: not on the shelf"\n'
       },
       {
+        id: "first", group: "Correctness", title: "The first match", word: "first of", kind: "maybe",
+        blurb: "Look for one record in a list. It might not be there, so Quill asks what to do then.",
+        tip: "Look for a phone under 100 USD.",
+        code: String.raw`type Phone
+  name: text
+  price: USD
+
+nova = Phone name = "Nova", price = 420 USD
+pico = Phone name = "Pico", price = 180 USD
+zen = Phone name = "Zen", price = 260 USD
+phones = list nova, pico, zen
+
+when first of phones where price < 300 USD sorted by highest price
+  found phone -> say "Best under 300 USD: {phone.name} at {phone.price}"
+  missing -> say "Nothing in that price range."
+`
+      },
+      {
         id: "failures", group: "Correctness", title: "Failures", word: "fails", kind: "failure",
         blurb: "A function names how it can fail. The caller says what to do on each one.",
         tip: "Charge 0 USD, then 50 USD.",
         code: 'fn charge(amount: USD) -> text\n  fails Declined, NetworkDown\n  when\n    amount <= 0 USD -> fail Declined\n    amount > 1000 USD -> fail NetworkDown\n  return "paid"\n\nreceipt = charge(5000 USD)\n  on Declined -> "declined"\n  on NetworkDown -> say "The bank is offline. Try again later."\n\nsay "Receipt: {receipt}"\n'
+      },
+      {
+        id: "passing", group: "Correctness", title: "Passing a failure on", word: "try", kind: "failure",
+        blurb: "When a function can't deal with a failure itself, try hands it to whoever called it.",
+        tip: "Change the 0 to 12.",
+        code: String.raw`fn read_age(typed: text) -> number
+  fails NotAnAge
+  age = typed as whole number
+    on Invalid -> fail NotAnAge "{typed} isn't a whole number"
+  when
+    age < 1 or age > 120 -> fail NotAnAge "{age} can't be right"
+  return age
+
+--- Doesn't handle NotAnAge. It passes it on with try.
+fn ticket_price(typed: text) -> USD
+  fails NotAnAge
+  age = try read_age(typed)
+  when
+    age < 12 -> return 5 USD
+    else -> return 9 USD
+
+fn show(typed: text)
+  price = ticket_price(typed)
+    on NotAnAge why -> say "No ticket: {why}"
+  say "Age {typed} pays {price}"
+
+for typed in list "34", "3", "0", "ten"
+  show(typed)
+`
       },
       {
         id: "contracts", group: "Correctness", title: "Contracts", word: "require", kind: "contract",
@@ -968,6 +1121,54 @@ say "Every check passed, and {left} are left."
         code: 'bill = 1000 USD\nsay 20% of bill\nsay split bill by list 70, 30\nsay split 100 USD into 3\nsay convert 100 USD to EUR at 0.92\n'
       },
       {
+        id: "invoice", group: "Business", title: "An invoice with tax", word: "%", kind: "money",
+        blurb: "Add up the lines, work out the tax to the cent, and show the total.",
+        tip: "Change the tax to 20.",
+        code: String.raw`type Line
+  what: text
+  hours: number
+  rate: AED
+
+design = Line what = "Design", hours = 6.5, rate = 180 AED
+build = Line what = "Build", hours = 12, rate = 220 AED
+lines = list design, build
+
+var before_tax = 0 AED
+for line in lines
+  cost = line.hours * line.rate
+  say "{line.what}: {line.hours} hours, {cost}"
+  set before_tax = before_tax + cost
+
+vat = 5
+tax = round vat% of before_tax to cents
+say "Before tax: {before_tax}"
+say "Tax at {vat}%: {tax}"
+say "To pay: {before_tax + tax}"
+`
+      },
+      {
+        id: "savings", group: "Business", title: "Saving for a goal", word: "for", kind: "money",
+        blurb: "Put money aside each month, with interest, and see when you reach your goal.",
+        tip: "Save 250 USD a month.",
+        code: String.raw`--- How many months until there is enough, or missing if it takes over 10 years.
+fn months_to(goal: USD, monthly: USD, yearly_rate: number) -> maybe number
+  var saved = 0 USD
+  for month in 1..120
+    interest = round yearly_rate% of saved / 12 to cents
+    set saved = saved + interest + monthly
+    when
+      saved >= goal -> return found month
+  return missing
+
+goal = 2000 USD
+monthly = 150 USD
+
+when months_to(goal, monthly, 4)
+  found months -> say "Saving {monthly} a month, you have {goal} after {months} months."
+  missing -> say "That takes more than 10 years."
+`
+      },
+      {
         id: "draw", group: "Business", title: "A fair draw", word: "random", kind: "chance",
         blurb: "Random numbers and picks. A seed makes the draw the same every run.",
         tip: "Change the seed to 2.",
@@ -978,6 +1179,39 @@ say "Every check passed, and {left} are left."
         blurb: "Times with a time zone, and sums like 2 hours earlier or 1 month later.",
         tip: "Move the show to another day.",
         code: 'show = time "2026-12-05 20:00" in "Asia/Dubai"\nsay show.weekday\nsay "Doors open at {show.hour}:00 on {show.weekday}."\nsay show - 2 hours\nsay date "2026-01-31" + 1 month\n'
+      },
+      {
+        id: "deadlines", group: "Business", title: "Library books", word: "between", kind: "clock",
+        blurb: "Count the days between dates to find which books are late, and what they cost.",
+        tip: "Change the day to 2026-03-20.",
+        code: String.raw`type Loan
+  book: text
+  due: date
+
+atlas = Loan book = "World Atlas", due = date "2026-03-02"
+poems = Loan book = "Poems", due = date "2026-03-14"
+today_is = date "2026-03-10"
+
+for loan in list atlas, poems
+  late = days between loan.due and today_is
+  when
+    late > 0 -> say "{loan.book}: {late} days late, pay {late * 0.25 USD}"
+    else -> say "{loan.book}: bring it back by {loan.due.weekday}"
+`
+      },
+      {
+        id: "cities", group: "Business", title: "One call, four cities", word: "in", kind: "clock",
+        blurb: "The same moment, shown on the clock of each city. Quill knows the time zones.",
+        tip: "Move the call to 21:00 and see who is on the next day.",
+        code: String.raw`call = time "2026-06-18 15:00" in "Europe/London"
+
+for zone in list "Europe/London", "Africa/Lagos", "Asia/Dubai", "Asia/Tokyo"
+  there = call in zone
+  minutes = when
+    there.minute < 10 -> "0{there.minute}"
+    else -> "{there.minute}"
+  say "{zone}: {there.weekday} {there.hour}:{minutes}"
+`
       },
       {
         id: "report", group: "Working with data", title: "A sales report", word: "sum by", kind: "list",
@@ -1008,6 +1242,50 @@ say "Average sale: {average amount of sales}"
 when first of sales sorted by highest amount
   found best -> say "Biggest sale: {best.item} in {best.city}, {best.amount}"
   missing -> say "No sales yet."
+`
+      },
+      {
+        id: "words", group: "Working with data", title: "Counting words", word: "count by", kind: "text",
+        blurb: "Split a sentence into words and count how often each one is used.",
+        tip: "Put in a sentence of your own.",
+        code: String.raw`type Word
+  word: text
+
+sentence = "the sun is up and the sky is blue and the day is long"
+
+var words = list of Word
+for part in split sentence by " "
+  add (Word word = part) to words
+
+say "{count of words} words"
+for row in count of words by word sorted by highest count
+  when
+    row.count > 1 -> say "  {row.word}: {row.count} times"
+`
+      },
+      {
+        id: "results", group: "Working with data", title: "Exam results", word: "average by", kind: "list",
+        blurb: "Averages for each class, who passed, and the best score, straight from the list.",
+        tip: "Give Omar a score of 90.",
+        code: String.raw`type Result
+  name: text
+  class: text
+  score: number where 0..100
+
+var results = list (Result name = "Amina", class = "Blue", score = 91)
+add (Result name = "Omar", class = "Blue", score = 48) to results
+add (Result name = "Sola", class = "Green", score = 77) to results
+add (Result name = "Kofi", class = "Green", score = 64) to results
+
+for row in average score of results by class
+  say "{row.class}: average {row.score}"
+
+passed = results where score >= 50
+say "{count of passed} of {count of results} passed: {get name of passed}"
+
+when first of results sorted by highest score
+  found best -> say "Top of the school: {best.name} with {best.score}"
+  missing -> say "No results yet."
 `
       },
       {
@@ -1380,6 +1658,103 @@ for account in accounts
 
 check sum balance of accounts == before
 say "In all: {sum balance of accounts}, the same as before."
+`
+      },
+      {
+        id: "rooms", group: "Whole programs", title: "Booking a room", word: "fail", kind: "failure",
+        blurb: "A small hotel. Two guests can't have the same room on the same night.",
+        tip: "Move Sola's stay to start on 2026-07-05.",
+        code: String.raw`type Stay
+  guest: text
+  room: whole number where 1..20
+  from_day: date
+  to_day: date
+
+--- Adds a stay, unless someone has the room on one of those nights.
+--- A guest leaves in the morning, so the next one can arrive that day.
+fn book(stays: list of Stay, stay: Stay) -> list of Stay
+  require stay.from_day < stay.to_day
+  ensure count of result == count of stays + 1
+  fails Taken
+  for other in stays where room == stay.room
+    when
+      stay.from_day < other.to_day and other.from_day < stay.to_day -> fail Taken "{other.guest} has room {other.room} until {other.to_day}"
+  return stays + (list stay)
+
+--- Says why, and gives the stays back as they were.
+fn refuse(stays: list of Stay, guest: text, why: text) -> list of Stay
+  say "Sorry {guest}, {why}."
+  return stays
+
+fn attempt(stays: list of Stay, guest: text, room: whole number, from_day: date, nights: whole number) -> list of Stay
+  stay = Stay guest = guest, room = room, from_day = from_day, to_day = from_day + nights days
+  after = book(stays, stay)
+    on Taken why -> return refuse(stays, guest, why)
+  say "{guest} has room {room} from {from_day}, {nights} nights."
+  return after
+
+var stays = list of Stay
+set stays = attempt(stays, "Amina", 1, date "2026-07-01", 4)
+set stays = attempt(stays, "Omar", 2, date "2026-07-02", 2)
+set stays = attempt(stays, "Sola", 1, date "2026-07-03", 2)
+set stays = attempt(stays, "Kofi", 1, date "2026-07-05", 3)
+
+say ""
+for stay in stays sorted by room
+  say "Room {stay.room}: {stay.guest}, {stay.from_day} to {stay.to_day}"
+`
+      },
+      {
+        id: "primes", group: "Hard ones", title: "Prime numbers", word: "%", kind: "loop",
+        blurb: "Find the numbers that only 1 and themselves divide, by trying the primes found so far.",
+        tip: "Look up to 100.",
+        code: String.raw`--- example: is_prime(9, list 2, 3, 5, 7) == false
+--- example: is_prime(11, list 2, 3, 5, 7) == true
+fn is_prime(n: number, smaller: list of number) -> true/false
+  for prime in smaller
+    when
+      -- Past the square root there is nothing new to find.
+      prime * prime > n -> return true
+      n % prime == 0 -> return false
+  return true
+
+limit = 50
+var primes = list of number
+for n in 2..limit
+  when
+    is_prime(n, primes) -> add n to primes
+
+say "{count of primes} primes up to {limit}:"
+say primes
+`
+      },
+      {
+        id: "roman", group: "Hard ones", title: "Roman numerals", word: "set", kind: "bind",
+        blurb: "Turn numbers into Roman numerals by taking away the biggest piece that fits, again and again.",
+        tip: "Add the year you were born.",
+        code: String.raw`type Piece
+  letters: text
+  worth: number
+
+names = list "M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"
+sizes = list 1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1
+var pieces = list of Piece
+for i in 1..count of names
+  add (Piece letters = names at i, worth = sizes at i) to pieces
+
+fn roman(n: whole number where 1..3999, pieces: list of Piece) -> text
+  var left = n
+  var written = ""
+  for piece in pieces
+    for turn in 1..round down left / piece.worth
+      set written = "{written}{piece.letters}"
+    set left = left % piece.worth
+  return written
+
+check roman(1994, pieces) == "MCMXCIV"
+
+for n in list 4, 9, 14, 40, 2026
+  say "{n} = {roman(n, pieces)}"
 `
       },
       {
