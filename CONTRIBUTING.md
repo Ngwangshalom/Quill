@@ -209,6 +209,10 @@ wasm-bindgen --target web --out-dir playground/pkg \
 
 It needs `rustup target add wasm32-unknown-unknown` and the `wasm-bindgen` tool, in the version that `Cargo.lock` names.
 
+## Adding a playground example
+
+The examples page is made from the `EXAMPLES` list in `playground/index.html`. Add an entry there and it gets its card; nothing else has to change. Put it with the others of its `group`, in the order a learner should meet it. `word` is the key word on the card, `kind` that word's color, and `tip` a small change to try. `cargo test --lib playground` runs every example.
+
 ## Good first issues
 
 Look for the [`good first issue`](../../labels/good%20first%20issue) label. Some ideas that fit well:
