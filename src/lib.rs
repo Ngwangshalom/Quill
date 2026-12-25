@@ -17,6 +17,7 @@ pub mod habits;
 pub mod json;
 pub mod layout;
 pub mod lexer;
+pub mod look;
 pub mod math;
 pub mod native;
 pub mod parser;

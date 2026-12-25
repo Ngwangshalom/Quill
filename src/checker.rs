@@ -50,6 +50,64 @@ pub enum Kind {
 pub struct FieldKind {
     pub name: String,
     pub kind: Kind,
+    /// Where the field was written: in its type, or in the record. Line 0 when Quill made
+    /// it itself. Two kinds are the same wherever their fields were written.
+    pub span: Span,
+}
+
+/// How a value came to be, for the editor to say.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Origin {
+    /// `name = value`, or `var name = value`.
+    Line,
+    /// The name a `for` gives each item or number.
+    Loop,
+    /// A parameter of this function.
+    Parameter(String),
+    /// `found price`.
+    Found,
+    /// `why` in `on Declined why -> ...`, with the failure's name.
+    Reason(String),
+    /// A field, inside `where`, written here.
+    Field(Span),
+    /// `it`, inside `where`.
+    Item,
+    /// `result`, inside `ensure`, with the function's name.
+    Result(String),
+}
+
+/// A name in the program, for an editor that asks about it.
+#[derive(Debug, Clone)]
+pub struct Seen {
+    pub name: String,
+    /// Where the name is.
+    pub span: Span,
+    /// Where it was made. Absent for what Quill itself gives.
+    pub made: Option<Span>,
+    pub what: What,
+}
+
+/// What a name in the program stands for.
+#[derive(Debug, Clone)]
+pub enum What {
+    Value {
+        kind: Kind,
+        mutable: bool,
+        origin: Origin,
+    },
+    Field(Kind),
+    Function {
+        /// Absent when the function gives nothing back.
+        result: Option<Kind>,
+        fails: Vec<String>,
+        /// How one of Quill's own functions is written, as no file shows it.
+        written: Option<String>,
+    },
+    Type,
+    /// A choice of the type with this name.
+    Choice(String),
+    /// The file a `bring` line names.
+    File,
 }
 
 impl PartialEq for Kind {
@@ -151,6 +209,7 @@ pub struct KnownValue {
     pub mutable: bool,
     /// `true` when a `for` owns this name and moves it to the next number itself.
     pub loop_counter: bool,
+    pub origin: Origin,
     /// The line that created it, as Quill code.
     pub created: String,
 }
@@ -166,6 +225,17 @@ pub fn check(program: &Program) -> Result<(), Vec<Diagnostic>> {
     } else {
         Err(checker.problems)
     }
+}
+
+/// Every name in the program that Quill could make out, in no special order. Problems in
+/// the program don't stop it, so an editor can ask about the rest.
+pub fn names_seen(program: &Program) -> Vec<Seen> {
+    let mut checker = Checker::new(program);
+    checker.seen = Some(Vec::new());
+    for statement in &program.statements {
+        checker.statement(statement);
+    }
+    checker.seen.unwrap_or_default()
 }
 
 /// The values created before `line`, with their kinds.
@@ -294,6 +364,8 @@ struct Checker<'a> {
     giving: usize,
     /// See `where_reads`.
     where_reads: Vec<(Span, WhereReads)>,
+    /// See `names_seen`. Absent when nobody asked, so a check doesn't spend time on it.
+    seen: Option<Vec<Seen>>,
     /// Every `type` in the program, so a type can be used above the line that writes it.
     types: Vec<KnownType>,
     /// Every `permit`, so a call that names a file or a setting can be checked before running.
@@ -369,50 +441,61 @@ fn native_signatures(modules: &[String]) -> Vec<KnownFn> {
                     FieldKind {
                         name: "status".to_string(),
                         kind: Kind::Number,
+                        span: Span::default(),
                     },
                     FieldKind {
                         name: "body".to_string(),
                         kind: Kind::Text,
+                        span: Span::default(),
                     },
                     FieldKind {
                         name: "kind".to_string(),
                         kind: Kind::Text,
+                        span: Span::default(),
                     },
                     FieldKind {
                         name: "headers".to_string(),
                         kind: Kind::List(Box::new(Kind::Text)),
+                        span: Span::default(),
                     },
                 ]),
                 native::Kind::Request => Kind::Record(vec![
                     FieldKind {
                         name: "method".to_string(),
                         kind: Kind::Text,
+                        span: Span::default(),
                     },
                     FieldKind {
                         name: "path".to_string(),
                         kind: Kind::Text,
+                        span: Span::default(),
                     },
                     FieldKind {
                         name: "query".to_string(),
                         kind: Kind::Text,
+                        span: Span::default(),
                     },
                     FieldKind {
                         name: "body".to_string(),
                         kind: Kind::Text,
+                        span: Span::default(),
                     },
                     FieldKind {
                         name: "headers".to_string(),
                         kind: Kind::Record(vec![]),
+                        span: Span::default(),
                     },
                 ]),
                 native::Kind::Answer => Kind::Record(vec![
                     FieldKind {
                         name: "status".to_string(),
                         kind: Kind::Number,
+                        span: Span::default(),
                     },
                     FieldKind {
                         name: "body".to_string(),
                         kind: Kind::Text,
+                        span: Span::default(),
                     },
                 ]),
             };
@@ -448,6 +531,8 @@ pub struct KnownType {
     pub fields: Vec<Param>,
     /// The choices of `type Status is one of pending, paid`. Empty for a type with fields.
     pub choices: Vec<String>,
+    /// Where each choice is written, in the same order.
+    pub choice_spans: Vec<Span>,
 }
 
 /// Every `type` written at the top of the program, and the types a brought module gives.
@@ -469,12 +554,14 @@ pub fn program_types(program: &Program) -> Vec<KnownType> {
             name: "Headers".to_string(),
             span: Span::default(),
             choices: Vec::new(),
+            choice_spans: Vec::new(),
             fields: vec![],
         });
         types.push(KnownType {
             name: "Request".to_string(),
             span: Span::default(),
             choices: Vec::new(),
+            choice_spans: Vec::new(),
             fields: vec![
                 field("method", SigKind::Text),
                 field("path", SigKind::Text),
@@ -487,6 +574,7 @@ pub fn program_types(program: &Program) -> Vec<KnownType> {
             name: "Response".to_string(),
             span: Span::default(),
             choices: Vec::new(),
+            choice_spans: Vec::new(),
             fields: vec![
                 field("status", SigKind::Number),
                 field("body", SigKind::Text),
@@ -514,6 +602,7 @@ fn written_types(program: &Program) -> Vec<KnownType> {
                 span: *name_span,
                 fields: fields.clone(),
                 choices: choices.iter().map(|(choice, _)| choice.clone()).collect(),
+                choice_spans: choices.iter().map(|(_, span)| *span).collect(),
             }),
             _ => None,
         })
@@ -538,10 +627,92 @@ impl<'a> Checker<'a> {
             gives: Vec::new(),
             giving: 0,
             where_reads: Vec::new(),
+            seen: None,
             types: program_types(program),
             permits: program_permits(program),
             modules: program_modules(program),
         }
+    }
+
+    /// Keeps a name for `names_seen`.
+    fn see(&mut self, name: &str, span: Span, made: Span, what: What) {
+        if let Some(seen) = &mut self.seen {
+            seen.push(Seen {
+                name: name.to_string(),
+                span,
+                made: (made.line > 0).then_some(made),
+                what,
+            });
+        }
+    }
+
+    /// Keeps a name that reads, changes or creates the value `known`.
+    fn see_value(&mut self, span: Span, known: &KnownValue) {
+        if self.seen.is_none() {
+            return;
+        }
+        let made = match known.origin {
+            Origin::Field(field) => field,
+            Origin::Item => Span::default(),
+            _ => known.span,
+        };
+        let what = What::Value {
+            kind: known.kind.clone(),
+            mutable: known.mutable,
+            origin: known.origin.clone(),
+        };
+        self.see(&known.name, span, made, what);
+    }
+
+    /// Keeps the name of the value created last, where it is created.
+    fn see_created(&mut self) {
+        if self.seen.is_none() {
+            return;
+        }
+        let Some(known) = self.defined.last().cloned() else {
+            return;
+        };
+        // A route's parameters are placed at its whole path, or at the word route.
+        let of_route = matches!(&known.origin, Origin::Parameter(function)
+            if function.starts_with(parser::ROUTE));
+        if !of_route {
+            self.see_value(known.span, &known);
+        }
+    }
+
+    fn see_function(&mut self, span: Span, func: &KnownFn) {
+        // A route has no name to ask about.
+        if self.seen.is_none() || func.name.starts_with(parser::ROUTE) {
+            return;
+        }
+        let quills_own = func.span == Span::default();
+        // `ask` and `as` are words, not functions with a list of parameters.
+        let word = func.name == parser::ASK
+            || parser::kind_asked(&func.name).is_some()
+            || parser::kind_read_as(&func.name).is_some();
+        let what = What::Function {
+            result: func.result.clone(),
+            fails: func.fails.clone(),
+            written: (quills_own && !word).then(|| func.written.clone()),
+        };
+        self.see(&func.name, span, func.span, what);
+    }
+
+    /// Keeps a choice of the type `type_name`, as in `Status.paid` or a case `paid ->`.
+    fn see_choice(&mut self, type_name: &str, choice: &str, span: Span) {
+        if self.seen.is_none() {
+            return;
+        }
+        let made = self
+            .types
+            .iter()
+            .find(|known| known.name == type_name)
+            .and_then(|known| {
+                let index = known.choices.iter().position(|name| name == choice)?;
+                known.choice_spans.get(index).copied()
+            })
+            .unwrap_or_default();
+        self.see(choice, span, made, What::Choice(type_name.to_string()));
     }
 
     /// Checks `statement`. Returns true when the walk reached `stop_before`.
@@ -643,14 +814,18 @@ impl<'a> Checker<'a> {
                         };
                         self.problems.push(Diagnostic::new(*name_span, message));
                     }
-                    None => self.defined.push(KnownValue {
-                        name: name.clone(),
-                        span: *name_span,
-                        kind,
-                        mutable: *mutable,
-                        loop_counter: false,
-                        created: statement.to_string(),
-                    }),
+                    None => {
+                        self.defined.push(KnownValue {
+                            name: name.clone(),
+                            span: *name_span,
+                            kind,
+                            mutable: *mutable,
+                            loop_counter: false,
+                            origin: Origin::Line,
+                            created: statement.to_string(),
+                        });
+                        self.see_created();
+                    }
                 }
             }
             Statement::Set {
@@ -772,8 +947,10 @@ impl<'a> Checker<'a> {
                     kind: item_kind,
                     mutable: false,
                     loop_counter: true,
+                    origin: Origin::Loop,
                     created: statement.to_string(),
                 });
+                self.see_created();
                 let known = self.defined.len();
                 for statement in body {
                     if self.statement(statement) {
@@ -847,8 +1024,14 @@ impl<'a> Checker<'a> {
                 name,
                 name_span,
                 fields,
+                choices,
                 ..
-            } => self.type_statement(name, *name_span, fields),
+            } => {
+                self.type_statement(name, *name_span, fields);
+                for (choice, span) in choices {
+                    self.see_choice(name, choice, *span);
+                }
+            }
             // The loader has already brought in the file's functions and types.
             Statement::Bring { .. } => {}
             Statement::Permit {
@@ -1088,8 +1271,10 @@ impl<'a> Checker<'a> {
             kind: Kind::Text,
             mutable: false,
             loop_counter: false,
+            origin: Origin::Reason(handler.name.clone()),
             created: format!("on {} {name}", handler.name),
         });
+        self.see_created();
         let done = work(self);
         self.defined.pop();
         self.restore(saved);
@@ -1191,6 +1376,7 @@ impl<'a> Checker<'a> {
             self.known_types(result, name_span);
         }
         let known = known_function(name, name_span, params, result, fails, &self.types);
+        self.see_function(name_span, &known);
         self.functions.push(known.clone());
         self.outer = std::mem::take(&mut self.defined);
         self.ended.clear();
@@ -1203,11 +1389,13 @@ impl<'a> Checker<'a> {
                 kind: kind.clone(),
                 mutable: false,
                 loop_counter: false,
+                origin: Origin::Parameter(name.to_string()),
                 created: format!(
                     "{param_name}: {}",
                     param.map(|param| param.kind.written()).unwrap_or_default()
                 ),
             });
+            self.see_created();
         }
         for param in params {
             if let Some(rule) = &param.rule {
@@ -1341,6 +1529,15 @@ impl<'a> Checker<'a> {
             }
         }
         for field in fields {
+            if self.seen.is_some() {
+                let kind = sig_kind(&field.kind, &self.types);
+                self.see(
+                    &field.name,
+                    field.name_span,
+                    field.name_span,
+                    What::Field(kind),
+                );
+            }
             self.known_types(&field.kind, field.kind_span);
             if let Some(rule) = &field.rule {
                 self.rule(field, rule);
@@ -1408,6 +1605,8 @@ impl<'a> Checker<'a> {
                 continue;
             };
             let expected_kind = sig_kind(&expected.kind, &self.types);
+            let what = What::Field(expected_kind.clone());
+            self.see(&field.name, field.name_span, expected.name_span, what);
             let kind = self.infer(&field.value, context);
             let fits = matches!(field.value.kind, ExprKind::Missing)
                 && matches!(expected_kind, Kind::Maybe(_));
@@ -1877,6 +2076,7 @@ impl<'a> Checker<'a> {
                 kind: result_kind.clone(),
                 mutable: false,
                 loop_counter: false,
+                origin: Origin::Result(name.to_string()),
                 created: format!("the value {name} gives back"),
             });
             added_result = true;
@@ -2574,6 +2774,8 @@ impl<'a> Checker<'a> {
                     });
                 continue;
             };
+            let what = What::Field(expected.kind.clone());
+            self.see(&field.name, field.name_span, expected.span, what);
             let fits = matches!(field.value.kind, ExprKind::Missing)
                 && matches!(expected.kind, Kind::Maybe(_));
             if !fits && value_kind.known() && expected.kind.known() && value_kind != expected.kind {
@@ -2628,6 +2830,13 @@ impl<'a> Checker<'a> {
             );
             return Some(Kind::Unknown);
         }
+        self.see_choice(type_name, name, name_span);
+        let made = self
+            .types
+            .iter()
+            .find(|known| &known.name == type_name)
+            .map_or(Span::default(), |known| known.span);
+        self.see(type_name, record.span, made, What::Type);
         Some(Kind::Choice(type_name.clone()))
     }
 
@@ -2690,6 +2899,7 @@ impl<'a> Checker<'a> {
                                 ),
                             ));
                         } else {
+                            self.see_choice(type_name, name, *name_span);
                             handled.push((name.clone(), *name_span));
                         }
                     }
@@ -2824,8 +3034,10 @@ impl<'a> Checker<'a> {
                         kind: inner.clone(),
                         mutable: false,
                         loop_counter: false,
+                        origin: Origin::Found,
                         created: format!("found {name}"),
                     });
+                    self.see_created();
                     let _ = self.statement(&arm.body);
                     self.defined.pop();
                     self.restore(saved);
@@ -3049,6 +3261,7 @@ impl<'a> Checker<'a> {
     }
 
     fn check_args(&mut self, name: &str, span: Span, args: &[Expr], func: &KnownFn) {
+        self.see_function(span, func);
         let optional = func.span == Span::default()
             && native::last_is_optional(name)
             && args.len() + 1 == func.params.len();
@@ -3490,6 +3703,7 @@ impl<'a> Checker<'a> {
             return None;
         };
 
+        self.see_value(name_span, &target);
         if target.loop_counter {
             self.problems.push(Diagnostic::new(
                 name_span,
@@ -3849,9 +4063,13 @@ impl<'a> Checker<'a> {
             ExprKind::Record { fields } => {
                 let mut kinds = Vec::new();
                 for field in fields {
+                    let kind = self.infer(&field.value, context);
+                    let what = What::Field(kind.clone());
+                    self.see(&field.name, field.name_span, field.name_span, what);
                     kinds.push(FieldKind {
                         name: field.name.clone(),
-                        kind: self.infer(&field.value, context),
+                        kind,
+                        span: field.name_span,
                     });
                 }
                 Kind::Record(kinds)
@@ -4301,6 +4519,7 @@ impl<'a> Checker<'a> {
             kinds.push(FieldKind {
                 name: field.name.clone(),
                 kind: self.field_kind(&fields, &field.name, field.span),
+                span: written_at(&fields, &field.name),
             });
         }
         if kinds.iter().any(|field| !field.kind.known()) {
@@ -4348,6 +4567,7 @@ impl<'a> Checker<'a> {
                 let it = FieldKind {
                     name: IT.to_string(),
                     kind: item.clone(),
+                    span: Span::default(),
                 };
                 (vec![it], true)
             }
@@ -4430,6 +4650,11 @@ impl<'a> Checker<'a> {
                 kind: field.kind.clone(),
                 mutable: false,
                 loop_counter: false,
+                origin: if plain {
+                    Origin::Item
+                } else {
+                    Origin::Field(field.span)
+                },
                 created: if plain {
                     format!("each item in {list}")
                 } else {
@@ -4921,8 +5146,13 @@ impl<'a> Checker<'a> {
             FieldKind {
                 name: by.to_string(),
                 kind: key,
+                span: written_at(&fields, by),
             },
-            FieldKind { name, kind: value },
+            FieldKind {
+                span: written_at(&fields, &name),
+                name,
+                kind: value,
+            },
         ])))
     }
 
@@ -5177,10 +5407,12 @@ impl<'a> Checker<'a> {
 
     fn field_kind(&mut self, fields: &[FieldKind], name: &str, span: Span) -> Kind {
         if let Some(field) = fields.iter().find(|field| field.name == name) {
+            self.see(name, span, field.span, What::Field(field.kind.clone()));
             return field.kind.clone();
         }
         // An open record (request headers) accepts any field as text.
         if fields.is_empty() {
+            self.see(name, span, Span::default(), What::Field(Kind::Text));
             return Kind::Text;
         }
         let known = fields.iter().map(|field| field.name.as_str());
@@ -5276,19 +5508,14 @@ impl<'a> Checker<'a> {
     fn clock_field(&mut self, kind: &Kind, record: &Expr, name: &str, span: Span) -> Kind {
         let found = |fields: &[(&str, &str)]| fields.iter().any(|(field, _)| *field == name);
         let is_time = *kind == Kind::Time;
-        if found(clock::DATE_FIELDS) {
-            return if name == "weekday" {
-                Kind::Text
-            } else {
-                Kind::Number
-            };
-        }
-        if is_time && found(clock::TIME_FIELDS) {
-            return match name {
+        if found(clock::DATE_FIELDS) || (is_time && found(clock::TIME_FIELDS)) {
+            let kind = match name {
                 "date" => Kind::Date,
-                "zone" => Kind::Text,
+                "weekday" | "zone" => Kind::Text,
                 _ => Kind::Number,
             };
+            self.see(name, span, Span::default(), What::Field(kind.clone()));
+            return kind;
         }
         let mut fields: Vec<&str> = clock::DATE_FIELDS.iter().map(|(field, _)| *field).collect();
         if is_time {
@@ -5670,7 +5897,12 @@ impl<'a> Checker<'a> {
 
     fn name(&mut self, expr: &Expr, name: &str, context: &Context) -> Kind {
         if let Some(known) = self.lookup(name) {
-            return known.kind.clone();
+            let kind = known.kind.clone();
+            if self.seen.is_some() {
+                let known = known.clone();
+                self.see_value(expr.span, &known);
+            }
+            return kind;
         }
         if let Some(choices) = self.choices_of(name) {
             let first = choices.first().cloned().unwrap_or_default();
@@ -5857,6 +6089,14 @@ impl<'a> Checker<'a> {
     }
 }
 
+/// Where the field `name` was written. See `FieldKind::span`.
+fn written_at(fields: &[FieldKind], name: &str) -> Span {
+    fields
+        .iter()
+        .find(|field| field.name == name)
+        .map_or(Span::default(), |field| field.span)
+}
+
 fn known_function(
     name: &str,
     span: Span,
@@ -5960,6 +6200,7 @@ fn sig_kind_inside(kind: &SigKind, types: &[KnownType], inside: &mut Vec<String>
                 .map(|field| FieldKind {
                     name: field.name.clone(),
                     kind: sig_kind_inside(&field.kind, types, inside),
+                    span: field.name_span,
                 })
                 .collect();
             inside.pop();
@@ -6519,7 +6760,7 @@ fn capital(text: &str) -> String {
 }
 
 /// `a Status`, `an Order`: the name with the article English needs.
-fn with_a(name: &str) -> String {
+pub(crate) fn with_a(name: &str) -> String {
     let vowel = name
         .chars()
         .next()

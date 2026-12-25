@@ -168,7 +168,8 @@ function startChecker(context) {
   const open = new Map();
   // Requests that wait for an answer, by id. Each gets the result, or null when there is none.
   const waiting = new Map();
-  let formatter;
+  // What the editor can ask Quill for, once Quill says it can answer.
+  let providers = [];
 
   function answer(id, result) {
     const done = waiting.get(id);
@@ -186,54 +187,69 @@ function startChecker(context) {
 
   // Without the quill program nothing is tidied, and saving still works.
   function stopped() {
-    if (formatter) formatter.dispose();
-    formatter = undefined;
+    providers.forEach((provider) => provider.dispose());
+    providers = [];
     [...waiting.keys()].forEach((id) => answer(id, null));
   }
   child.on("error", stopped);
   child.on("exit", stopped);
 
-  /** Ask Quill for the standard layout. Used on save and by Format Document. */
-  function tidy(document, _options, token) {
-    if (token.isCancellationRequested) return [];
+  /** Ask Quill about a document. Null when there is no answer, or when the text has changed. */
+  function ask(method, document, more, token) {
+    if (token.isCancellationRequested) return Promise.resolve(null);
     const version = document.version;
     if (!open.has(document.uri.toString())) watch(document);
     return new Promise((resolve) => {
       let timer;
       let cancelled;
       const id = request(
-        "textDocument/formatting",
-        {
-          textDocument: { uri: document.uri.toString() },
-          options: { tabSize: 2, insertSpaces: true },
-        },
-        (edits) => {
+        method,
+        { textDocument: { uri: document.uri.toString() }, ...more },
+        (result) => {
           clearTimeout(timer);
           if (cancelled) cancelled.dispose();
-          // Edits for an older text would undo what was typed since.
-          if (!Array.isArray(edits) || document.version !== version) {
-            resolve([]);
-            return;
-          }
-          resolve(
-            edits.map(
-              (edit) =>
-                new vscode.TextEdit(
-                  new vscode.Range(
-                    edit.range.start.line,
-                    edit.range.start.character,
-                    edit.range.end.line,
-                    edit.range.end.character,
-                  ),
-                  edit.newText,
-                ),
-            ),
-          );
+          // An answer for an older text would point at the wrong place, or undo what
+          // was typed since.
+          resolve(document.version === version ? result : null);
         },
       );
       timer = setTimeout(() => answer(id, null), 5000);
       cancelled = token.onCancellationRequested(() => answer(id, null));
     });
+  }
+
+  function rangeOf(range) {
+    return new vscode.Range(
+      range.start.line,
+      range.start.character,
+      range.end.line,
+      range.end.character,
+    );
+  }
+
+  /** The standard layout. Used on save and by Format Document. */
+  async function tidy(document, _options, token) {
+    const options = { tabSize: 2, insertSpaces: true };
+    const edits = await ask("textDocument/formatting", document, { options }, token);
+    if (!Array.isArray(edits)) return [];
+    return edits.map((edit) => new vscode.TextEdit(rangeOf(edit.range), edit.newText));
+  }
+
+  /** What the name under the pointer is. */
+  async function hover(document, position, token) {
+    const { line, character } = position;
+    const more = { position: { line, character } };
+    const found = await ask("textDocument/hover", document, more, token);
+    if (!found) return null;
+    return new vscode.Hover(new vscode.MarkdownString(found.contents.value), rangeOf(found.range));
+  }
+
+  /** Where the name under the cursor was made. */
+  async function definition(document, position, token) {
+    const { line, character } = position;
+    const more = { position: { line, character } };
+    const place = await ask("textDocument/definition", document, more, token);
+    return place ? new vscode.Location(vscode.Uri.parse(place.uri), rangeOf(place.range)) : null;
   }
 
   function send(message) {
@@ -300,11 +316,20 @@ function startChecker(context) {
   });
 
   request("initialize", { processId: process.pid, capabilities: {}, rootUri: null }, (result) => {
-    // A quill from before `quill format` can't tidy, so the editor isn't offered it.
-    if (!result || !result.capabilities || !result.capabilities.documentFormattingProvider) return;
-    formatter = vscode.languages.registerDocumentFormattingEditProvider("quill", {
-      provideDocumentFormattingEdits: tidy,
-    });
+    // An older quill can't do all of this, so the editor is offered only what it can.
+    const can = (result && result.capabilities) || {};
+    const languages = vscode.languages;
+    if (can.documentFormattingProvider) {
+      const provider = { provideDocumentFormattingEdits: tidy };
+      providers.push(languages.registerDocumentFormattingEditProvider("quill", provider));
+    }
+    if (can.hoverProvider) {
+      providers.push(languages.registerHoverProvider("quill", { provideHover: hover }));
+    }
+    if (can.definitionProvider) {
+      const provider = { provideDefinition: definition };
+      providers.push(languages.registerDefinitionProvider("quill", provider));
+    }
   });
   send({ jsonrpc: "2.0", method: "initialized", params: {} });
 
@@ -357,7 +382,7 @@ function activate(context) {
     vscode.window.onDidChangeActiveColorTheme((theme) => applyColors(theme.kind)),
   );
   // The checker runs the quill program, so a folder in Restricted Mode gets colors
-  // and the feather now, and underlines and tidying once the folder is trusted.
+  // and the feather now, and the rest once the folder is trusted.
   if (vscode.workspace.isTrusted) {
     startChecker(context);
   } else {

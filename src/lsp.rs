@@ -3,8 +3,8 @@
 //! Cursor, VS Code, Vim, Neovim, Emacs, Helix, Zed, and Sublime can all use it.
 //! Quill checks the file the same way `quill check` does, and sends each problem
 //! back so the editor can underline it. When the editor asks to tidy a file, on save
-//! for example, Quill answers with the layout `quill format` gives. The program is not
-//! run.
+//! for example, Quill answers with the layout `quill format` gives. It also says what a
+//! name is, and where it was made. The program is not run.
 
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
@@ -13,8 +13,9 @@ use std::process::ExitCode;
 use serde_json::{json, Value};
 
 use quill::compile_file;
-use quill::diagnostic::Diagnostic;
+use quill::diagnostic::{Diagnostic, Span};
 use quill::layout;
+use quill::look::{self, Look};
 
 const MAX_MESSAGE: usize = 2_000_000;
 
@@ -54,7 +55,9 @@ fn dispatch(message: &Value, open: &mut Open, output: &mut impl Write) -> bool {
                 json!({
                     "capabilities": {
                         "textDocumentSync": 1,
-                        "documentFormattingProvider": true
+                        "documentFormattingProvider": true,
+                        "hoverProvider": true,
+                        "definitionProvider": true
                     }
                 }),
             );
@@ -90,6 +93,30 @@ fn dispatch(message: &Value, open: &mut Open, output: &mut impl Write) -> bool {
             let edits = open.get(uri).map_or(Value::Null, |text| tidy(text));
             reply(output, message.get("id").cloned(), edits);
         }
+        "textDocument/hover" => {
+            let answer = asked(message, open).map_or(Value::Null, |(_, source, look)| {
+                json!({
+                    "contents": { "kind": "markdown", "value": look.about },
+                    "range": range_of(source, look.span)
+                })
+            });
+            reply(output, message.get("id").cloned(), answer);
+        }
+        "textDocument/definition" => {
+            let answer = asked(message, open)
+                .and_then(|(uri, source, look)| {
+                    let made = look.made?;
+                    Some(match &made.file {
+                        None => json!({ "uri": uri, "range": range_of(source, made.span) }),
+                        Some(file) => json!({
+                            "uri": uri_of(&file.path),
+                            "range": range_of(&file.source, made.span)
+                        }),
+                    })
+                })
+                .unwrap_or(Value::Null);
+            reply(output, message.get("id").cloned(), answer);
+        }
         "textDocument/didClose" => {
             let uri = message["params"]["textDocument"]["uri"]
                 .as_str()
@@ -119,6 +146,59 @@ fn dispatch(message: &Value, open: &mut Open, output: &mut impl Write) -> bool {
         _ => {}
     }
     false
+}
+
+/// What Quill knows about the position a hover or definition request names, with the
+/// document's URI and text.
+fn asked<'a>(message: &'a Value, open: &'a Open) -> Option<(&'a str, &'a str, Look)> {
+    let params = &message["params"];
+    let uri = params["textDocument"]["uri"].as_str()?;
+    let source = open.get(uri)?;
+    let line = usize::try_from(params["position"]["line"].as_u64()?).ok()?;
+    let units = usize::try_from(params["position"]["character"].as_u64()?).ok()?;
+    let column = chars_before(source.lines().nth(line)?, units) + 1;
+    let look = look::at(&path_of(uri), source, line + 1, column)?;
+    Some((uri, source, look))
+}
+
+/// How many characters the first `units` UTF-16 code units of a line hold.
+fn chars_before(line: &str, units: usize) -> usize {
+    let mut passed = 0;
+    line.chars()
+        .take_while(|c| {
+            passed += c.len_utf16();
+            passed <= units
+        })
+        .count()
+}
+
+fn range_of(source: &str, span: Span) -> Value {
+    let start = span.column.saturating_sub(1);
+    json!({
+        "start": position(source, span.line, start),
+        "end": position(source, span.line, start + span.length)
+    })
+}
+
+/// The `file://` URI of a path, the other way round from `path_of`.
+fn uri_of(path: &str) -> String {
+    let whole = std::path::absolute(path)
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| path.to_string());
+    let whole = if cfg!(windows) {
+        format!("/{}", whole.replace('\\', "/"))
+    } else {
+        whole
+    };
+    let mut uri = "file://".to_string();
+    for byte in whole.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-_.~:".contains(&byte) {
+            uri.push(byte as char);
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri
 }
 
 /// The edits that give a file Quill's layout: none when it has it already, and null
@@ -437,6 +517,72 @@ mod tests {
                 "newText": "price = 3\nsay \"🪶\"\n"
             }])
         );
+    }
+
+    /// What the server answers to `method` at a position of shop.quill.
+    fn answer_at(text: &str, method: &str, line: usize, character: usize) -> Value {
+        let mut input = frame(opened(text));
+        input.extend(frame(json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": method,
+            "params": {
+                "textDocument": { "uri": "file:///shop.quill" },
+                "position": { "line": line, "character": character }
+            }
+        })));
+        let mut output = Vec::new();
+        serve_with(&mut Cursor::new(input), &mut output);
+        messages_from(&output)
+            .into_iter()
+            .find(|message| message["id"] == 9)
+            .expect("an answer")["result"]
+            .clone()
+    }
+
+    #[test]
+    fn a_name_says_what_it_is_and_where_it_was_made() {
+        // The feather counts as two places for the editor, and as one letter for Quill.
+        let text = "price = 3\nsay \"🪶 {price}\"\n";
+        let hover = answer_at(text, "textDocument/hover", 1, 9);
+        assert_eq!(
+            hover["contents"]["value"],
+            "```quill\nprice = 3\n```\n\n`price` is a number."
+        );
+        let range = json!({
+            "start": { "line": 1, "character": 9 },
+            "end": { "line": 1, "character": 14 }
+        });
+        assert_eq!(hover["range"], range);
+        assert_eq!(
+            answer_at(text, "textDocument/definition", 1, 13),
+            json!({
+                "uri": "file:///shop.quill",
+                "range": {
+                    "start": { "line": 0, "character": 0 },
+                    "end": { "line": 0, "character": 5 }
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn a_place_without_a_name_gets_an_empty_answer() {
+        for method in ["textDocument/hover", "textDocument/definition"] {
+            assert_eq!(answer_at("say 1\n", method, 0, 0), Value::Null);
+            assert_eq!(answer_at("say 1\n", method, 90, 90), Value::Null);
+        }
+    }
+
+    #[test]
+    fn a_path_and_its_uri_match() {
+        let path = if cfg!(windows) {
+            "C:/a b/50%é.quill"
+        } else {
+            "/a b/50%é.quill"
+        };
+        assert!(uri_of(path).ends_with("/a%20b/50%25%C3%A9.quill"));
+        assert_eq!(path_of(&uri_of(path)), path);
     }
 
     #[test]

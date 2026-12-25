@@ -57,4 +57,4 @@ check double(21) == 42          -- a test, right next to the code
 - The language specification says exactly what each line means: <https://ngwangshalom.github.io/Quill/appendix-specification.html>
 - Questions, ideas, and bugs: <https://github.com/Ngwangshalom/Quill/issues>
 
-Your editor colors Quill and underlines mistakes as you type, in Cursor and VS Code, and in Vim, Emacs, and Sublime with the files in Quill's `editors` folder. Cursor and VS Code also tidy a file when you save it, like `quill format`.
+Your editor colors Quill and underlines mistakes as you type, in Cursor and VS Code, and in Vim, Emacs, and Sublime with the files in Quill's `editors` folder. Cursor and VS Code also tidy a file when you save it, like `quill format`, and show what a name is when you point at it.

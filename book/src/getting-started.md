@@ -274,9 +274,35 @@ This is installed on each computer where Quill runs. Set `QUILL_NO_EDITOR_SETUP=
 
 Quill code inside a Markdown file, in a ` ```quill ` block like the ones in a project's `README.md` and `QUILL.md`, gets the same colors.
 
-In a folder VS Code or Cursor doesn't trust yet, the editor shows *Restricted Mode*. Quill's colors and the feather still work there. Underlining mistakes and tidying a file when you save it run the `quill` program, so they start once you trust the folder: choose **Manage** on the Restricted Mode bar, then **Trust**.
+In a folder VS Code or Cursor doesn't trust yet, the editor shows *Restricted Mode*. Quill's colors and the feather still work there. Underlining mistakes, tidying a file when you save it, and [saying what a name is](#asking-about-a-name) run the `quill` program, so they start once you trust the folder: choose **Manage** on the Restricted Mode bar, then **Trust**.
 
-Vim, Emacs, and Sublime also know `.quill` files. The files are in the `editors` folder. Any editor that can talk to a language server, including Neovim, Helix, and Zed, gets the underlines from `quill lsp`. That is the same check as `quill check`, and it does not run the program. The same editors can ask `quill lsp` to tidy a file.
+Vim, Emacs, and Sublime also know `.quill` files. The files are in the `editors` folder. Any editor that can talk to a language server, including Neovim, Helix, and Zed, gets the underlines from `quill lsp`. That is the same check as `quill check`, and it does not run the program. The same editors can ask `quill lsp` to tidy a file, and what a name is.
+
+### Asking about a name
+
+In a longer program it's easy to forget what a name holds, or where it came from. In Cursor and VS Code, your editor can tell you.
+
+```quill
+type Booking
+  venue: text
+  fee: USD
+
+fn total_of(bookings: list of Booking) -> USD
+  return sum fee of bookings
+
+booked = list Booking venue = "Town Hall", fee = 250 USD
+say total_of(booked)
+```
+
+```output
+250 USD
+```
+
+Rest the pointer on `booked` in the last line. A small box shows the line that created it, says that it is a list of `Booking`, and lists what each one has. On `total_of` it shows the `fn` line, what the function gives back, and any failures it can leave with.
+
+To go to the place where a name was made, hold Cmd on a Mac, or Ctrl on Windows and Linux, and click the name. You can also put the cursor on it and press F12. It works for values, functions, types, choices and fields, also when they are in a file you `bring`.
+
+A common mistake is to try this while the program has a line Quill can't read, such as text that never ends. The box stays away until you fix the underlined line. A problem of another sort, like a misspelled name, doesn't get in the way.
 
 ## Tidying a file: quill format
 
@@ -346,7 +372,7 @@ If saving changes nothing, the `quill` on your computer may be older than `quill
 | `quill run FILE.quill` | Run a program |
 | `quill check FILE.quill` | Look for mistakes without running anything |
 | `quill format FILE.quill` | Tidy the file's layout |
-| `quill lsp` | Underline those mistakes in an editor, and tidy a file there |
+| `quill lsp` | Underline those mistakes in an editor, tidy a file there, and say what a name is |
 | `quill test` | Run the tests in every file in this folder |
 | `quill explain FILE.quill:N` | Show how Quill understood line N |
 | `quill new NAME` | Start a new project from a template |
